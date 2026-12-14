@@ -110,7 +110,7 @@ export async function lookupApplicationStatus(tenantSlug: string, query: string)
   // Fetch applicants matching tenant_id
   const { data: applicants, error } = await supabaseAdmin
     .from('applicants')
-    .select('id, first_name, last_name, target_grade, stage, created_at, docs_verified, interview_score, assessment_score, parent_name, parent_email, parent_phone, phone, email, status, rejection_reason, documents, interview_date, interview_location, assessment_date, assessment_location, assessment_details, offer_accepted, accepted_at, parent_signature, offer_expiration_date, fee_breakdown, policy_agreements, payment_cleared, receipt_number, payment_method, payment_receipt_url, payment_phone, transaction_id, class_arm, student_id_number, student_username, student_password_temp, parent_username, parent_password_temp, account_provisioned, student_password_changed, parent_password_changed')
+    .select('id, first_name, last_name, target_grade, stage, created_at, docs_verified, interview_score, assessment_score, parent_name, parent_email, parent_phone, phone, email, status, rejection_reason, documents, interview_date, interview_location, assessment_date, assessment_location, assessment_details, offer_accepted, accepted_at, parent_signature, offer_expiration_date, fee_breakdown, policy_agreements, payment_cleared, receipt_number, payment_method, payment_receipt_url, payment_phone, transaction_id, class_arm, student_id_number, student_username, parent_username, account_provisioned, student_password_changed, parent_password_changed')
     .eq('tenant_id', tenantData.id);
 
   if (error || !applicants || applicants.length === 0) {
@@ -148,7 +148,7 @@ export async function lookupApplicationStatus(tenantSlug: string, query: string)
     .from('students')
     .select('admission_number, guardian_email, guardian_phone')
     .eq('tenant_id', tenantData.id)
-    .or(`guardian_email.eq.${match.parent_email || 'none'},phone.eq.${match.phone || 'none'}`)
+    .eq('guardian_email', match.parent_email)
     .maybeSingle();
 
   if (matchedStudent) {
@@ -172,7 +172,7 @@ export async function lookupApplicationStatus(tenantSlug: string, query: string)
       .from('profiles')
       .select('requires_password_change')
       .eq('tenant_id', tenantData.id)
-      .or(`id.eq.${stuUser},email.ilike.${stuUser}`)
+      .eq('id', stuUser)
       .maybeSingle();
     if (stuProf && stuProf.requires_password_change === false) {
       isStudentPasswordChanged = true;
@@ -184,7 +184,7 @@ export async function lookupApplicationStatus(tenantSlug: string, query: string)
       .from('profiles')
       .select('requires_password_change')
       .eq('tenant_id', tenantData.id)
-      .or(`email.ilike.${parUser},phone.ilike.${parUser}`)
+      .eq('email', parUser)
       .maybeSingle();
     if (parProf && parProf.requires_password_change === false) {
       isParentPasswordChanged = true;
@@ -233,10 +233,9 @@ export async function lookupApplicationStatus(tenantSlug: string, query: string)
       classArm: match.class_arm || null,
       studentIdNumber: match.student_id_number || null,
       studentUsername: liveStudentNumber || match.student_username || match.student_id_number || `STU-${match.id.substring(0, 8).toUpperCase()}`,
-      studentPasswordTemp: isStudentPasswordChanged ? null : (match.student_password_temp || `Welcome${new Date(match.created_at || new Date()).getFullYear()}!`),
+      // Password fields removed - credentials are never exposed via public endpoints
       studentPasswordChanged: isStudentPasswordChanged,
       parentUsername: liveParentUser || match.parent_username || match.parent_email || match.parent_phone || match.parent_name,
-      parentPasswordTemp: isParentPasswordChanged ? null : (match.parent_password_temp || `Parent${new Date(match.created_at || new Date()).getFullYear()}!`),
       parentPasswordChanged: isParentPasswordChanged,
       accountProvisioned: match.account_provisioned || false,
     },

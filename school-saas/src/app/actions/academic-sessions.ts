@@ -68,21 +68,12 @@ function formatDt(d: any): string {
 
 /**
  * Helper to resolve tenant UUID from slug or UUID.
+ * Fails closed - does not return arbitrary tenant when input is missing/invalid.
  */
 async function resolveTenantId(slugOrId?: string | null): Promise<string | null> {
+  // Fail closed - require valid tenant identifier
   if (!slugOrId || slugOrId === 'undefined' || slugOrId === 'null') {
-    const pool = getPgPool();
-    if (pool) {
-      const res = await pool.query('SELECT id FROM tenants LIMIT 1');
-      if (res.rows.length > 0) return res.rows[0].id;
-    }
-    const supabase = createAdminClient();
-    const { data: firstTenant } = await supabase
-      .from('tenants')
-      .select('id')
-      .limit(1)
-      .maybeSingle();
-    return firstTenant?.id || null;
+    return null;
   }
 
   const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(slugOrId);

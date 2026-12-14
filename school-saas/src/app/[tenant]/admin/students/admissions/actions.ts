@@ -403,13 +403,31 @@ export async function updateTenantBursarySettings(
   return { success: true };
 }
 
+/**
+ * Generate a secure temporary password (12 chars: uppercase, lowercase, number, special)
+ */
+function generateSecureTempPassword(): string {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // excluded O, I for clarity
+  const lower = 'abcdefghijkmnpqrstuvwxyz'; // excluded l, o for clarity
+  const nums = '23456789';
+  const special = '!@#$%^&*';
+  const all = upper + lower + nums + special;
+
+  const shuffle = (arr: string) => Array.from(arr).sort(() => Math.random() - 0.5);
+  const chars = shuffle(upper + lower + nums + special);
+  let pwd = '';
+  for (let i = 0; i < 12; i++) {
+    pwd += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return pwd;
+}
+
 export async function allocateAndMatriculateApplicant(
   tenantSlug: string,
   applicantId: string,
   classArm: string,
-  studentIdNumber: string,
-  studentPasswordTemp?: string,
-  parentPasswordTemp?: string
+  studentIdNumber: string
+  // REMOVED: studentPasswordTemp and parentPasswordTemp parameters were a credential leak vector
 ) {
   const supabase = await createClient();
 
@@ -438,9 +456,10 @@ export async function allocateAndMatriculateApplicant(
     return { success: false, error: 'Applicant record not found.' };
   }
 
-  const matNumber = studentIdNumber || `STU-2026-${Math.floor(1000 + Math.random() * 9000)}`;
-  const stuPass = studentPasswordTemp || 'Welcome2026!';
-  const parPass = parentPasswordTemp || 'Parent2026!';
+  // Generate secure random temp passwords instead of hardcoded patterns
+  const matNumber = studentIdNumber || `STU-${Math.floor(1000 + Math.random() * 9000)}`;
+  const stuPass = generateSecureTempPassword();
+  const parPass = generateSecureTempPassword();
   const parentUser = applicant.parent_phone || applicant.parent_email || applicant.phone || 'parent@school.edu.sl';
 
   // Note: The database RPC (public.enroll_applicant) is the authoritative security boundary
@@ -481,7 +500,7 @@ export async function allocateAndMatriculateApplicant(
     applicant_id: applicantId,
     from_stage: applicant.stage,
     to_stage: 'Allocation',
-    comment: `Class Arm Allocated: ${classArm}. Student Matriculation No: ${matNumber}. Student & Parent Portal credentials provisioned. Welcome SMS dispatched to ${parentUser}.`,
+    comment: `Class Arm Allocated: ${classArm}. Student Matriculation No: ${matNumber}. Portal credentials provisioned. Welcome SMS dispatched to ${parentUser}.`,
     created_by: user?.id || null,
   });
 
@@ -489,14 +508,13 @@ export async function allocateAndMatriculateApplicant(
   revalidatePath(`/${tenantSlug}/admin/students/applications`);
   revalidatePath(`/${tenantSlug}/admin/students`);
   revalidatePath(`/${tenantSlug}/apply/status`);
+  // REMOVED: studentPassword and parentPassword from response - they should never be returned to callers
   return {
     success: true,
     classArm,
     matriculationNo: matNumber,
     studentUsername: matNumber,
-    studentPassword: stuPass,
-    parentUsername: parentUser,
-    parentPassword: parPass
+    parentUsername: parentUser
   };
 }
 

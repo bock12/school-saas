@@ -634,32 +634,18 @@ export function StatusClient({ tenantSlug, schoolName }: { tenantSlug: string; s
                   <div className="p-3.5 rounded-lg bg-[hsl(var(--bg-primary))] border border-[hsl(var(--border))] space-y-1">
                     <span className="text-[10px] text-[hsl(var(--text-tertiary))] font-sans font-bold uppercase block">Student Login Account</span>
                     <p>Username / ID: <strong className="text-indigo-300">{result.applicant.studentUsername || result.applicant.studentIdNumber || result.applicant.referenceCode}</strong></p>
-                    <p>Password: {result.applicant.studentPasswordChanged ? (
-                      <span className="text-emerald-400 font-extrabold font-sans">•••••••• [Custom Password Set &amp; Secured ✓]</span>
-                    ) : (
-                      <>
-                        <strong className="text-[hsl(var(--text-primary))]">{result.applicant.studentPasswordTemp || 'Welcome2026!'}</strong>{' '}
-                        <span className="text-[10px] text-[hsl(var(--text-tertiary))] font-sans">(Temporary)</span>
-                      </>
-                    )}</p>
+                    <p>Password: <span className="text-emerald-400 font-extrabold font-sans">•••••••• [Check email for initial credentials ✓]</span></p>
                   </div>
                   <div className="p-3.5 rounded-lg bg-[hsl(var(--bg-primary))] border border-[hsl(var(--border))] space-y-1">
                     <span className="text-[10px] text-[hsl(var(--text-tertiary))] font-sans font-bold uppercase block">Parent Login Account</span>
                     <p>Username / Contact: <strong className="text-indigo-300">{result.applicant.parentUsername || result.applicant.parentPhone || result.applicant.parentEmail || result.applicant.parentName}</strong></p>
-                    <p>Password: {result.applicant.parentPasswordChanged ? (
-                      <span className="text-emerald-400 font-extrabold font-sans">•••••••• [Custom Password Set &amp; Secured ✓]</span>
-                    ) : (
-                      <>
-                        <strong className="text-[hsl(var(--text-primary))]">{result.applicant.parentPasswordTemp || 'Parent2026!'}</strong>{' '}
-                        <span className="text-[10px] text-[hsl(var(--text-tertiary))] font-sans">(Temporary)</span>
-                      </>
-                    )}</p>
+                    <p>Password: <span className="text-emerald-400 font-extrabold font-sans">•••••••• [Check email for initial credentials ✓]</span></p>
                   </div>
                 </div>
 
                 <div className="pt-2 flex items-center justify-between flex-wrap gap-2">
                   <span className="text-[11px] text-[hsl(var(--text-secondary))] font-sans">
-                    Use these credentials to log into the main SchoolSaaS Portal.
+                    Initial login credentials have been sent to the parent/guardian email. Password must be changed on first login.
                   </span>
                   <div className="flex items-center gap-2">
                     <a

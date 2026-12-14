@@ -122,6 +122,12 @@ export async function getCurriculumVersions(
   filters: { subject_id?: string; academic_year_id?: string; grade_level?: string; status?: CurriculumStatus } = {}
 ): Promise<{ success: boolean; data: CurriculumVersionRecord[]; error?: string }> {
   try {
+    // Authorization gate: verify caller has permission to view curriculum
+    await requireServerActionAuthorization({
+      permission: 'curriculum.view',
+      requestedTenantSlug: tenantSlug,
+    });
+
     const tenantId = await resolveTenantId(tenantSlug);
     if (!tenantId) return { success: false, data: [], error: 'Tenant not found.' };
 
@@ -453,6 +459,12 @@ export async function getCurriculumTopics(
   versionId: string
 ): Promise<{ success: boolean; data: CurriculumTopicRecord[]; error?: string }> {
   try {
+    // Authorization gate: verify caller has permission to view curriculum
+    await requireServerActionAuthorization({
+      permission: 'curriculum.view',
+      requestedTenantSlug: tenantSlug,
+    });
+
     const pool = getPgPool();
     if (!pool) return { success: false, data: [], error: 'Database unavailable.' };
 

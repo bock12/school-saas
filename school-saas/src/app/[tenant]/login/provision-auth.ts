@@ -29,24 +29,20 @@ export async function provisionApplicantAuth(
 
   if (authErr) {
     if (authErr.status === 422 || (authErr.message && authErr.message.toLowerCase().includes('already registered'))) {
-      // User already exists — update password via official Auth Admin API
-      const { data: existingUsers } = await adminSupabase.auth.admin.listUsers({ perPage: 1000 }).catch(() => ({ data: null }));
-      const existingUser = existingUsers?.users?.find((u: any) => u.email === email);
-      if (existingUser) {
-        await adminSupabase.auth.admin.updateUserById(existingUser.id, { password: passwordUsed }).catch(() => {});
-        return { email };
-      }
+      // User already exists — return existing email without overwriting password
+      console.warn('[provisionApplicantAuth] User already registered for email:', email);
+      return { email };
     }
 
     console.error('[provisionApplicantAuth] Auth Admin API user creation failed:', authErr.message);
-    return { email };
+    throw new Error(`Failed to create auth user: ${authErr.message}`);
   }
 
   if (authData?.user) {
     authUserId = authData.user.id;
 
     try {
-      await adminSupabase.from('profiles').insert({
+      const { error: profileInsErr } = await adminSupabase.from('profiles').insert({
         id: authUserId,
         tenant_id: applicant.tenant_id,
         role: role,
@@ -55,18 +51,28 @@ export async function provisionApplicantAuth(
         phone: role === 'student' ? applicant.phone : applicant.parent_phone,
         requires_password_change: true
       });
-    } catch (_) {}
+      if (profileInsErr) {
+        console.error('[provisionApplicantAuth] Failed to insert profile:', profileInsErr.message);
+      }
+    } catch (err) {
+      console.error('[provisionApplicantAuth] Profile insert exception:', err);
+    }
 
     if (role === 'student') {
       if (applicant.is_direct_student) {
         try {
-          await adminSupabase.from('students')
+          const { error: stuUpdErr } = await adminSupabase.from('students')
             .update({ profile_id: authUserId, email })
             .eq('id', applicant.id);
-        } catch (_) {}
+          if (stuUpdErr) {
+            console.error('[provisionApplicantAuth] Failed to update direct student:', stuUpdErr.message);
+          }
+        } catch (err) {
+          console.error('[provisionApplicantAuth] Direct student update exception:', err);
+        }
       } else {
         try {
-          await adminSupabase.from('students').insert({
+          const { error: stuInsErr } = await adminSupabase.from('students').insert({
             tenant_id: applicant.tenant_id,
             profile_id: authUserId,
             admission_number: applicant.student_id_number,
@@ -81,11 +87,16 @@ export async function provisionApplicantAuth(
             guardian_email: applicant.parent_email,
             is_active: true
           });
-        } catch (_) {}
+          if (stuInsErr) {
+            console.error('[provisionApplicantAuth] Failed to insert student:', stuInsErr.message);
+          }
+        } catch (err) {
+          console.error('[provisionApplicantAuth] Student insert exception:', err);
+        }
       }
     } else {
       try {
-        await adminSupabase.from('parents').insert({
+        const { error: parInsErr } = await adminSupabase.from('parents').insert({
           tenant_id: applicant.tenant_id,
           profile_id: authUserId,
           first_name: fullName.split(' ')[0] || 'Parent',
@@ -95,7 +106,12 @@ export async function provisionApplicantAuth(
           address: applicant.address,
           is_active: true
         });
-      } catch (_) {}
+        if (parInsErr) {
+          console.error('[provisionApplicantAuth] Failed to insert parent:', parInsErr.message);
+        }
+      } catch (err) {
+        console.error('[provisionApplicantAuth] Parent insert exception:', err);
+      }
     }
   }
 

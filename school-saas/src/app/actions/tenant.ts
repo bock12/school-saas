@@ -3,8 +3,21 @@
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import { createAuthoritativeInvitation } from '@/lib/auth/invitations';
+import { requireServerActionAuthorization } from '@/lib/auth/server-action-guard';
 
 export type AdminRole = 'school_admin' | 'org_admin' | 'super_admin';
+
+/**
+ * Authorization gate for tenant management actions.
+ * Requires tenant admin, org admin, or super admin role with appropriate tenant scope.
+ */
+async function requireTenantAuthorization(tenantId: string, permission: string) {
+  const authorization = await requireServerActionAuthorization({
+    permission,
+    requestedTenantId: tenantId,
+  });
+  return authorization;
+}
 
 /**
  * Invites a user to be an admin or staff member for a tenant.
@@ -18,6 +31,9 @@ export async function inviteTenantAdmin(
   tempPassword?: string,
   redirectTo?: string
 ) {
+  // Authorization gate: verify caller has permission to invite to this tenant
+  await requireTenantAuthorization(tenantId, 'tenant.admin.invite');
+
   if (!email) throw new Error('Email is required');
   if (!tenantId) throw new Error('Tenant ID is required');
 
@@ -128,6 +144,13 @@ export async function inviteTenantAdmin(
  * Kept for backwards compatibility. Creates a user with a password directly.
  */
 export async function createTenantAdmin(email: string, name: string, tempPassword?: string, tenantId?: string) {
+  // Authorization gate: verify caller has permission to create admin for this tenant
+  if (tenantId) {
+    await requireTenantAuthorization(tenantId, 'tenant.admin.create');
+  } else {
+    await requireServerActionAuthorization({ permission: 'tenant.admin.create', requestedTenantId: undefined });
+  }
+
   if (!email) throw new Error('Email is required');
 
   const supabaseAdmin = createAdminClient();
@@ -166,6 +189,12 @@ export async function createTenantAdmin(email: string, name: string, tempPasswor
  * their actual Supabase Auth accounts before deleting the tenant rows.
  */
 export async function deleteTenantCompletely(tenantId: string) {
+  // Authorization gate: only org_admin, super_admin, or tenant_admin can delete
+  await requireServerActionAuthorization({
+    permission: 'tenant.delete',
+    requestedTenantId: tenantId,
+  });
+
   if (!tenantId) throw new Error('Tenant ID is required');
 
   const supabaseAdmin = createAdminClient();
@@ -230,6 +259,9 @@ export async function addSchoolToOrg(
     adminPassword?: string;
   }
 ) {
+  // Authorization gate: verify caller has permission to add schools to this org
+  await requireTenantAuthorization(orgId, 'tenant.org.add_school');
+
   const { hierarchyApi } = await import('@/features/tenant-management/api/hierarchy.api');
   try {
     const result = await hierarchyApi.addSchoolToOrganization(orgId, opts);
@@ -270,6 +302,9 @@ export async function assignSchoolAdmin(
     tempPassword?: string;     // if provided, use password mode; otherwise invite
   }
 ) {
+  // Authorization gate: verify caller has permission to assign admin to this school
+  await requireTenantAuthorization(schoolId, 'tenant.school.assign_admin');
+
   if (!schoolId) return { success: false, error: 'School ID is required.' };
   if (!opts.profileId && !opts.email) return { success: false, error: 'Either a staff profile or email is required.' };
 
@@ -316,6 +351,9 @@ export async function addStaffMember(
     avatarUrl?: string;
   }
 ) {
+  // Authorization gate: verify caller has permission to add staff to this tenant
+  await requireTenantAuthorization(opts.tenantId, 'tenant.staff.add');
+
   if (!opts.email) return { success: false, error: 'Email is required.' };
 
   const appDomain = process.env.NEXT_PUBLIC_APP_DOMAIN ?? 'localhost:3000';
@@ -373,6 +411,13 @@ export async function updateStaffProfile(
     avatarUrl?: string;
   }
 ) {
+  // Authorization gate: verify caller has permission to update this profile
+  if (opts.tenantId) {
+    await requireTenantAuthorization(opts.tenantId, 'tenant.staff.update');
+  } else {
+    await requireServerActionAuthorization({ permission: 'tenant.staff.update', requestedTenantId: undefined });
+  }
+
   if (!userId) return { success: false, error: 'User ID is required.' };
 
   const supabaseAdmin = createAdminClient();
@@ -431,6 +476,13 @@ export async function bulkImportStaff(
     department?: string;
   }[]
 ) {
+  // Authorization gate: verify caller has permission on the tenant
+  if (rows.length > 0) {
+    await requireTenantAuthorization(rows[0].tenantId, 'tenant.staff.bulk_import');
+  } else {
+    await requireServerActionAuthorization({ permission: 'tenant.staff.bulk_import', requestedTenantId: undefined });
+  }
+
   const results: { email: string; success: boolean; error?: string }[] = [];
 
   for (const row of rows) {
@@ -467,6 +519,9 @@ export async function saveBrandingSettings(
     login_bg_url?: string;
   }
 ) {
+  // Authorization gate: verify caller has permission to modify branding
+  await requireTenantAuthorization(tenantId, 'tenant.settings.update');
+
   if (!tenantId) return { success: false, error: 'Tenant ID required.' };
   const supabaseAdmin = createAdminClient();
 
@@ -498,6 +553,9 @@ export async function saveOrgSettings(
   tenantId: string,
   data: Record<string, unknown>
 ) {
+  // Authorization gate: verify caller has permission to modify org settings
+  await requireTenantAuthorization(tenantId, 'tenant.settings.update');
+
   if (!tenantId) return { success: false, error: 'Tenant ID required.' };
   const supabaseAdmin = createAdminClient();
 
