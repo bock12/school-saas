@@ -2,7 +2,12 @@ This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-
 
 ## Getting Started
 
-First, run the development server:
+First, configure your environment:
+
+1. Copy `.env.example` to `.env.local` and fill in your Supabase credentials
+2. Set `SUPERADMIN_PASSWORD` for initial admin account creation
+
+Then run the development server:
 
 ```bash
 npm run dev
@@ -18,7 +23,18 @@ Open [http://localhost:3000](http://localhost:3000) with your browser to see the
 
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family from Vercel.
+
+## Setup Scripts
+
+Use these scripts for initial setup and administration:
+
+| Command | Description |
+|---------|-------------|
+| `npm run setup:admin` | Create super admin account from `SUPERADMIN_PASSWORD` |
+| `npm run migrate` | Run database migrations |
+| `npm run setup:tenant` | Seed a demo tenant |
+| `npm run setup:admin:tenant` | Create tenant admin after seeding |
 
 ## Learn More
 

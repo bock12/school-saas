@@ -313,7 +313,7 @@ export const hierarchyApi = {
       schoolLevels?: string[];
       schoolShifts?: string[];
     }
-  ): Promise<{ id: string }> => {
+  ): Promise<{ id: string; slug: string | null }> => {
     const supabase = createClient();
 
     // 1. Fetch organization details to get plan_id and region
@@ -370,14 +370,14 @@ export const hierarchyApi = {
         school_levels: opts.schoolLevels ?? [],
         school_shifts: opts.schoolShifts ?? [],
       })
-      .select('id')
+      .select('id, slug')
       .single();
 
     if (insertErr || !newSchool) {
       throw new Error(insertErr?.message ?? 'Failed to add school');
     }
 
-    return { id: newSchool.id };
+    return { id: newSchool.id, slug: newSchool.slug };
   },
 
   /** Flat search/filter — for Tenant Directory page */

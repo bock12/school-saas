@@ -1,6 +1,6 @@
 'use client';
 
-import { School, Plus, X, Globe, Building2, Loader2, CheckCircle2 } from 'lucide-react';
+import { School, Plus, X, Loader2, CheckCircle2 } from 'lucide-react';
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { addSchoolToOrg } from '@/app/actions/tenant';
@@ -12,7 +12,7 @@ interface AddSchoolButtonProps {
   orgId: string;
 }
 
-export function AddSchoolButton({ orgId }: AddSchoolButtonProps) {
+export function AddSchoolButton({ tenantSlug, orgId }: AddSchoolButtonProps) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
@@ -23,7 +23,7 @@ export function AddSchoolButton({ orgId }: AddSchoolButtonProps) {
   const [adminName, setAdminName] = useState('');
   const [sendInvite, setSendInvite] = useState(true);
   const [adminPassword, setAdminPassword] = useState('');
-  
+
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
   const [isPending, startTransition] = useTransition();
@@ -68,22 +68,18 @@ export function AddSchoolButton({ orgId }: AddSchoolButtonProps) {
       });
 
       if (!res.success) {
-        setError(res.error || 'Failed to create school');
+        setError(('error' in res && res.error) || 'Failed to create school');
       } else {
+        // Redirect to the new school's admin portal
+        const appDomain = process.env.NEXT_PUBLIC_APP_DOMAIN ?? 'localhost:3000';
+        const protocol = appDomain.includes('localhost') ? 'http' : 'https';
+        const schoolSlug = ('schoolSlug' in res && res.schoolSlug) || slug;
+        const redirectUrl = `${protocol}://${schoolSlug}.${appDomain}/admin`;
+
         setSuccess(true);
         setTimeout(() => {
-          setOpen(false);
-          setSuccess(false);
-          setName('');
-          setSlug('');
-          setAdminEmail('');
-          setAdminName('');
-          setAdminPassword('');
-          setSendInvite(true);
-          setLevels([]);
-          setShifts([]);
-          router.refresh();
-        }, 2000);
+          router.push(redirectUrl);
+        }, 1500);
       }
     });
   };
@@ -101,7 +97,7 @@ export function AddSchoolButton({ orgId }: AddSchoolButtonProps) {
       {open && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => !isPending && setOpen(false)} />
-          
+
           <div className="relative w-full max-w-lg glass-card p-6 animate-fade-in-scale max-h-[90vh] overflow-y-auto">
             <button
               onClick={() => setOpen(false)}
@@ -129,7 +125,7 @@ export function AddSchoolButton({ orgId }: AddSchoolButtonProps) {
                 <div>
                   <h3 className="text-lg font-bold text-[hsl(var(--text-primary))]">School Created!</h3>
                   <p className="text-sm text-[hsl(var(--text-secondary))] mt-1">
-                    The school has been added to your organization.
+                    Redirecting to your new school portal...
                   </p>
                 </div>
               </div>
@@ -216,6 +212,28 @@ export function AddSchoolButton({ orgId }: AddSchoolButtonProps) {
                     </div>
                   </div>
 
+                  <div>
+                    <label className="text-xs font-semibold text-[hsl(var(--text-secondary))] mb-1.5 block">
+                      School Shifts
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {SCHOOL_SHIFTS.map(s => (
+                        <label
+                          key={s.value}
+                          className={cn(
+                            'flex items-center gap-1.5 p-2 rounded-lg border cursor-pointer transition-all text-[11px] font-semibold',
+                            shifts.includes(s.value)
+                              ? 'border-indigo-500/60 bg-indigo-500/10 text-indigo-400'
+                              : 'border-[hsl(var(--border))] hover:border-[hsl(var(--border-hover))] text-[hsl(var(--text-secondary))]'
+                          )}
+                        >
+                          <input type="checkbox" className="sr-only" checked={shifts.includes(s.value)} onChange={() => toggleShift(s.value)} disabled={isPending} />
+                          {s.label}
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+
                   {/* Divider */}
                   <div className="border-t border-[hsl(var(--border))]" />
 
@@ -249,7 +267,7 @@ export function AddSchoolButton({ orgId }: AddSchoolButtonProps) {
                           disabled={isPending}
                         />
                       </div>
-                      
+
                       {adminEmail && (
                         <>
                           <label className="flex items-center gap-2 cursor-pointer mt-2">
@@ -302,7 +320,7 @@ export function AddSchoolButton({ orgId }: AddSchoolButtonProps) {
                   <button
                     onClick={handleCreate}
                     disabled={isPending}
-                    className="flex-1 py-2.5 rounded-xl bg-[hsl(var(--text-primary))] text-[hsl(var(--bg-primary))] text-sm font-bold hover:opacity-90 transition-opacity flex items-center justify-center gap-2 disabled:opacity-70"
+                    className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-sm font-bold hover:opacity-90 transition-opacity flex items-center justify-center gap-2 disabled:opacity-70"
                   >
                     {isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Create School'}
                   </button>

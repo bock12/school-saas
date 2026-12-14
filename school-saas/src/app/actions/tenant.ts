@@ -281,7 +281,7 @@ export async function addSchoolToOrg(
       );
     }
 
-    return { success: true, schoolId: result.id };
+    return { success: true, schoolId: result.id, schoolSlug: result.slug };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Failed to add school.';
     return { success: false, error: message };
