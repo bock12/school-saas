@@ -94,6 +94,11 @@ function formatIsoStr(d: any): string | undefined {
 }
 
 async function resolveTenantId(slugOrId: string): Promise<string | null> {
+  // Fail closed - require valid tenant identifier
+  if (!slugOrId || slugOrId === 'undefined' || slugOrId === 'null') {
+    return null;
+  }
+
   const pool = getPgPool();
   if (!pool) return null;
   const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(slugOrId);
@@ -465,8 +470,21 @@ export async function getCurriculumTopics(
       requestedTenantSlug: tenantSlug,
     });
 
+    // Resolve tenant ID to verify ownership
+    const tenantId = await resolveTenantId(tenantSlug);
+    if (!tenantId) return { success: false, data: [], error: 'Tenant not found.' };
+
     const pool = getPgPool();
     if (!pool) return { success: false, data: [], error: 'Database unavailable.' };
+
+    // Verify the curriculum version belongs to this tenant
+    const versionCheck = await pool.query(
+      'SELECT id FROM curriculum_versions WHERE id = $1 AND tenant_id = $2',
+      [versionId, tenantId]
+    );
+    if (versionCheck.rows.length === 0) {
+      return { success: false, data: [], error: 'Curriculum version not found or access denied.' };
+    }
 
     const topicsRes = await pool.query(
       `SELECT t.*,

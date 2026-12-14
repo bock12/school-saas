@@ -12,6 +12,11 @@ import {
 } from '@/lib/types/curriculum';
 
 async function resolveTenantId(slugOrId: string): Promise<string | null> {
+  // Fail closed - require valid tenant identifier
+  if (!slugOrId || slugOrId === 'undefined' || slugOrId === 'null') {
+    return null;
+  }
+
   const pool = getPgPool();
   if (!pool) return null;
   const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(slugOrId);
