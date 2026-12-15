@@ -592,6 +592,53 @@ export function StatusClient({ tenantSlug, schoolName }: { tenantSlug: string; s
             </div>
           )}
 
+          {/* Stream Allocation Banner - for SSS students */}
+          {result.applicant.schoolLevel === 'SSS' && (result.applicant.targetStream || result.applicant.streamAutoPlaced) && (
+            <div className="p-6 rounded-2xl bg-violet-500/10 border-2 border-violet-500/30 text-violet-300 space-y-4 animate-fade-in shadow-xl">
+              <div className="flex items-center justify-between flex-wrap gap-3 border-b border-violet-500/20 pb-4">
+                <div className="flex items-center gap-3 font-bold text-xl text-violet-200">
+                  <div className="p-2.5 rounded-xl bg-violet-500/20 border border-violet-500/30 text-violet-400">
+                    <Award className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <h3>Stream Allocation Result</h3>
+                    <p className="text-xs text-violet-400 font-normal">
+                      {result.applicant.streamAutoPlaced ? 'Automatically assigned based on BECE results' : 'Selected stream confirmed'}
+                    </p>
+                  </div>
+                </div>
+                <span className="px-3.5 py-1 rounded-full text-xs font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
+                  <CheckCircle2 className="w-4 h-4" /> Stream Confident
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                <div className="p-4 rounded-xl bg-violet-950/40 border border-violet-500/30 space-y-1">
+                  <span className="text-[10px] text-violet-400 font-semibold uppercase block">Assigned Stream</span>
+                  <p className="font-extrabold text-violet-100 text-base">{result.applicant.targetStream || 'Not Yet Placed'}</p>
+                </div>
+                {result.applicant.beceAggregate && (
+                  <div className="p-4 rounded-xl bg-violet-950/40 border border-violet-500/30 space-y-1">
+                    <span className="text-[10px] text-violet-400 font-semibold uppercase block">BECE Aggregate</span>
+                    <p className="font-extrabold text-violet-100 font-mono text-sm">{result.applicant.beceAggregate}</p>
+                  </div>
+                )}
+                <div className="p-4 rounded-xl bg-violet-950/40 border border-violet-500/30 space-y-1">
+                  <span className="text-[10px] text-violet-400 font-semibold uppercase block">Allocation Method</span>
+                  <p className="font-extrabold text-violet-100 text-sm">
+                    {result.applicant.streamAutoPlaced ? 'Auto (BECE)' : 'Manual'}
+                  </p>
+                </div>
+              </div>
+
+              {result.applicant.streamPlacedAt && (
+                <p className="text-[11px] text-violet-300/80">
+                  Stream assigned on: {new Date(result.applicant.streamPlacedAt).toLocaleDateString()}
+                </p>
+              )}
+            </div>
+          )}
+
           {/* Stage 7 Allocation: Final Class Arm & Portal Credentials Certificate */}
           {(result.applicant.stage === 'Allocation' || result.applicant.classArm) && (
             <div className="p-6 sm:p-8 rounded-2xl bg-indigo-500/10 border-2 border-indigo-500/30 text-indigo-300 space-y-5 animate-fade-in shadow-2xl">

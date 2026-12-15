@@ -3,6 +3,25 @@
 import { createAdminClient } from '@/lib/supabase/admin';
 import { revalidatePath } from 'next/cache';
 
+type BeceSubjectResult = { subject: string; grade: string; points: number };
+
+const CREDIT_GRADES = new Set(['A1', 'B2', 'B3', 'C4', 'C5', 'C6']);
+const PASS_GRADES = new Set(['A1', 'B2', 'B3', 'C4', 'C5', 'C6', 'D7', 'E8']);
+
+function allocateStream(beceSubjects: BeceSubjectResult[]): string | null {
+  if (!beceSubjects || beceSubjects.length === 0) return null;
+  const gradeMap: Record<string, string> = {};
+  for (const s of beceSubjects) {
+    gradeMap[s.subject] = s.grade;
+  }
+  const hasCredit = (subject: string) => CREDIT_GRADES.has(gradeMap[subject] ?? 'F9');
+  const hasPass = (subject: string) => PASS_GRADES.has(gradeMap[subject] ?? 'F9');
+  if (hasCredit('Mathematics') && hasCredit('Integrated Science')) return 'Science';
+  if (hasCredit('English Language') && hasCredit('Social Studies')) return 'Arts';
+  if (hasCredit('Mathematics') && hasCredit('English Language')) return 'Commercial';
+  if (hasPass('Mathematics')) return 'Technical';
+  return null;
+}
 
 export async function submitPublicApplication(formData: FormData) {
   const supabaseAdmin = createAdminClient();
@@ -21,11 +40,53 @@ export async function submitPublicApplication(formData: FormData) {
   const tenantId = tenantData.id;
 
   const rawDocs = formData.get('documents') as string;
-  let parsedDocs = [];
+  let parsedDocs: Array<{ type: string; name: string; url: string }> = [];
   try {
     parsedDocs = JSON.parse(rawDocs || '[]');
   } catch (e) {
     parsedDocs = [];
+  }
+
+  // Get additional fields for enrollment/credentials
+  const selectedLevel = formData.get('selected_level') as string;
+  const preferredStreamRaw = formData.get('preferred_stream') as string;
+  // Empty string means auto-allocate, otherwise use the specified stream
+  const preferredStream = preferredStreamRaw && preferredStreamRaw.trim() !== '' ? preferredStreamRaw : null;
+  const examMeta = formData.get('exam_meta') as string;
+  let parsedExamMeta: Record<string, unknown> = {};
+  try {
+    parsedExamMeta = JSON.parse(examMeta || '{}');
+  } catch (e) {
+    parsedExamMeta = {};
+  }
+
+  // Process BECE subjects for SSS stream allocation
+  let targetStream: string | null = null;
+  let streamAutoPlaced = false;
+  let beceAggregateVal: number | null = null;
+  let beceSubjectsVal: BeceSubjectResult[] = [];
+
+  if (selectedLevel === 'SSS' && parsedExamMeta?.bece) {
+    const beceData = parsedExamMeta.bece as any;
+    beceSubjectsVal = beceData?.subjects || [];
+    beceAggregateVal = beceData?.aggregate ?? null;
+
+    // Auto-allocate when preferredStream is empty (user checked auto-allocate)
+    // OR prioritize user's selected stream when provided
+    if (!preferredStream) {
+      // Auto-allocate based on BECE subjects
+      if (beceSubjectsVal.length > 0) {
+        const autoStream = allocateStream(beceSubjectsVal);
+        if (autoStream) {
+          targetStream = autoStream;
+          streamAutoPlaced = true;
+        }
+      }
+    } else {
+      targetStream = preferredStream;
+    }
+  } else if (preferredStream) {
+    targetStream = preferredStream;
   }
 
   // 2. Insert the applicant
@@ -54,6 +115,16 @@ export async function submitPublicApplication(formData: FormData) {
       stage: 'Application',
       status: 'active',
       source: 'online',
+      school_level: selectedLevel,
+      target_stream: targetStream,
+      stream_auto_placed: streamAutoPlaced,
+      stream_placed_at: streamAutoPlaced ? new Date().toISOString() : null,
+      bece_aggregate: beceAggregateVal,
+      bece_subjects: beceSubjectsVal.length > 0 ? JSON.stringify(beceSubjectsVal) : null,
+      docs_verified: false,
+      account_provisioned: false,
+      student_password_changed: false,
+      parent_password_changed: false,
     })
     .select('id, first_name, last_name')
     .single();
@@ -107,10 +178,9 @@ export async function lookupApplicationStatus(tenantSlug: string, query: string)
   let rawIdPrefix = cleanQuery.toUpperCase().replace(/^APP-/, '').toLowerCase();
 
   // Fetch applicants matching tenant_id
-  // Fetch applicants matching tenant_id
   const { data: applicants, error } = await supabaseAdmin
     .from('applicants')
-    .select('id, first_name, last_name, target_grade, stage, created_at, docs_verified, interview_score, assessment_score, parent_name, parent_email, parent_phone, phone, email, status, rejection_reason, documents, interview_date, interview_location, assessment_date, assessment_location, assessment_details, offer_accepted, accepted_at, parent_signature, offer_expiration_date, fee_breakdown, policy_agreements, payment_cleared, receipt_number, payment_method, payment_receipt_url, payment_phone, transaction_id, class_arm, student_id_number, student_username, parent_username, account_provisioned, student_password_changed, parent_password_changed')
+    .select('id, first_name, last_name, target_grade, stage, created_at, docs_verified, interview_score, assessment_score, parent_name, parent_email, parent_phone, phone, email, status, rejection_reason, documents, interview_date, interview_location, assessment_date, assessment_location, assessment_details, offer_accepted, accepted_at, parent_signature, offer_expiration_date, fee_breakdown, policy_agreements, payment_cleared, receipt_number, payment_method, payment_receipt_url, payment_phone, transaction_id, class_arm, student_id_number, student_username, parent_username, account_provisioned, student_password_changed, parent_password_changed, school_level, target_stream, stream_auto_placed, stream_placed_at, bece_aggregate, bece_subjects, wassce_credits, wassce_subjects, admission_letter_sent, admission_letter_sent_at')
     .eq('tenant_id', tenantData.id);
 
   if (error || !applicants || applicants.length === 0) {
@@ -238,6 +308,17 @@ export async function lookupApplicationStatus(tenantSlug: string, query: string)
       parentUsername: liveParentUser || match.parent_username || match.parent_email || match.parent_phone || match.parent_name,
       parentPasswordChanged: isParentPasswordChanged,
       accountProvisioned: match.account_provisioned || false,
+      // Sierra Leone national exam fields
+      schoolLevel: match.school_level || null,
+      targetStream: match.target_stream || null,
+      streamAutoPlaced: match.stream_auto_placed || false,
+      streamPlacedAt: match.stream_placed_at || null,
+      beceAggregate: match.bece_aggregate || null,
+      beceSubjects: match.bece_subjects || [],
+      wassceCredits: match.wassce_credits || null,
+      wassceSubjects: match.wassce_subjects || [],
+      admissionLetterSent: match.admission_letter_sent || false,
+      admissionLetterSentAt: match.admission_letter_sent_at || null,
     },
     history: history || [],
     bursarySettings: tenantData.bursary_settings || null,

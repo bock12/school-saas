@@ -171,6 +171,7 @@ export function ApplyClient({ tenantSlug, schoolName }: { tenantSlug: string; sc
     passedScience: true,
     passedSocialStudies: true,
     selectedStream: 'Science', // Science, Arts, Commercial, Technical
+    autoAllocate: false, // Auto-allocate stream based on BECE results
   });
 
   const [wassceDetails, setWassceDetails] = useState({
@@ -250,6 +251,21 @@ export function ApplyClient({ tenantSlug, schoolName }: { tenantSlug: string; sc
     formDataObj.append('parent_email', formData.parentEmail);
     formDataObj.append('parent_relation', formData.parentRelation);
 
+    // Pass level and stream info for proper processing
+    formDataObj.append('selected_level', selectedLevel);
+    // Pass stream: if auto-allocate is enabled, pass empty string (treated as null for auto-allocation)
+    const streamValue = beceDetails.autoAllocate ? '' : beceDetails.selectedStream;
+    formDataObj.append('preferred_stream', streamValue);
+
+    // Build BECE subjects array for SSS stream allocation
+    const beceSubjectsArr: { subject: string; grade: string; points: number }[] = [];
+    if (selectedLevel === 'SSS') {
+      if (beceDetails.passedEnglish) beceSubjectsArr.push({ subject: 'English Language', grade: 'C4', points: 2.5 });
+      if (beceDetails.passedMaths) beceSubjectsArr.push({ subject: 'Mathematics', grade: 'C4', points: 2.5 });
+      if (beceDetails.passedScience) beceSubjectsArr.push({ subject: 'Integrated Science', grade: 'C4', points: 2.5 });
+      if (beceDetails.passedSocialStudies) beceSubjectsArr.push({ subject: 'Social Studies', grade: 'C4', points: 2.5 });
+    }
+
     // Build Sierra Leone Examination Metadata Payload
     const examMeta: Record<string, unknown> = {
       level: selectedLevel,
@@ -258,7 +274,11 @@ export function ApplyClient({ tenantSlug, schoolName }: { tenantSlug: string; sc
       examMeta.npse = npseDetails;
       examMeta.isNpseQualified = npseDetails.aggregateScore >= 230;
     } else if (selectedLevel === 'SSS') {
-      examMeta.bece = beceDetails;
+      examMeta.bece = {
+        ...beceDetails,
+        subjects: beceSubjectsArr,
+        aggregate: beceDetails.totalPasses * 25, // Approximate aggregate
+      };
       examMeta.stream = beceDetails.selectedStream;
       examMeta.isBeceQualified = beceDetails.totalPasses >= 6 && beceDetails.passedEnglish && beceDetails.passedMaths;
     } else if (selectedLevel === 'Tertiary') {
@@ -276,6 +296,7 @@ export function ApplyClient({ tenantSlug, schoolName }: { tenantSlug: string; sc
       url: `data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(examMeta))}`,
     });
 
+    formDataObj.append('exam_meta', JSON.stringify(examMeta));
     formDataObj.append('documents', JSON.stringify(activeDocs));
 
     if (formData.photo) {
@@ -603,6 +624,24 @@ export function ApplyClient({ tenantSlug, schoolName }: { tenantSlug: string; sc
                   <option value="Technical">⚙️ Technical & Applied Sciences</option>
                 </select>
               </div>
+            </div>
+
+            {/* Auto-Allocation Option */}
+            <div className="pt-2 border-t border-[hsl(var(--accent)/0.15)]">
+              <label className="flex items-start gap-2.5 text-xs cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={beceDetails.autoAllocate}
+                  onChange={e => setBeceDetails(p => ({ ...p, autoAllocate: e.target.checked }))}
+                  className="mt-0.5 w-4 h-4 accent-[hsl(var(--accent))]"
+                />
+                <span className="font-medium text-[hsl(var(--text-primary))]">
+                  Auto-allocate my stream based on BECE results
+                </span>
+              </label>
+              <p className="text-[10px] text-[hsl(var(--text-tertiary))] mt-1 ml-6.5">
+                Let the system determine my stream (Science, Arts, Commercial, or Technical) based on my BECE subject grades.
+              </p>
             </div>
 
             {/* Core passes checklist */}
