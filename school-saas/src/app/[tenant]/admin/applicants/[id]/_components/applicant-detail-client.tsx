@@ -2,9 +2,6 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   User,
   Mail,
@@ -139,23 +136,31 @@ const STAGE_ORDER = [
   'allocation',
 ];
 
-const STATUS_COLORS: Record<string, 'default' | 'secondary' | 'destructive' | 'outline'> = {
-  pending: 'secondary',
-  approved: 'default',
-  rejected: 'destructive',
-  cancelled: 'outline',
-  active: 'default',
-  enrolled: 'default',
-  waitlisted: 'secondary',
-  withdrawn: 'destructive',
+const STATUS_COLORS: Record<string, string> = {
+  pending: 'bg-amber-500/15 text-amber-400 border-amber-500/20',
+  approved: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/20',
+  rejected: 'bg-rose-500/15 text-rose-400 border-rose-500/20',
+  cancelled: 'bg-slate-500/15 text-slate-400 border-slate-500/20',
+  active: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/20',
+  enrolled: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/20',
+  waitlisted: 'bg-amber-500/15 text-amber-400 border-amber-500/20',
+  withdrawn: 'bg-rose-500/15 text-rose-400 border-rose-500/20',
 };
 
-const PRIORITY_COLORS: Record<string, 'default' | 'secondary' | 'destructive' | 'outline'> = {
-  low: 'outline',
-  medium: 'secondary',
-  high: 'default',
-  urgent: 'destructive',
+const PRIORITY_COLORS: Record<string, string> = {
+  low: 'bg-slate-500/15 text-slate-400 border-slate-500/20',
+  medium: 'bg-amber-500/15 text-amber-400 border-amber-500/20',
+  high: 'bg-indigo-500/15 text-indigo-400 border-indigo-500/20',
+  urgent: 'bg-rose-500/15 text-rose-400 border-rose-500/20',
 };
+
+const TABS = [
+  { id: 'overview', label: 'Overview', icon: Info },
+  { id: 'documents', label: 'Documents', icon: FileText },
+  { id: 'interview', label: 'Interview', icon: Users },
+  { id: 'assessment', label: 'Assessment', icon: Award },
+  { id: 'approvals', label: 'Approvals', icon: Shield },
+] as const;
 
 export function ApplicantDetailClient({ applicant, tenant }: ApplicantDetailClientProps) {
   const [activeTab, setActiveTab] = useState('overview');
@@ -179,6 +184,9 @@ export function ApplicantDetailClient({ applicant, tenant }: ApplicantDetailClie
       return dateStr;
     }
   };
+
+  const getStatusClass = (status: string) => STATUS_COLORS[status] || 'bg-slate-500/15 text-slate-400 border-slate-500/20';
+  const getPriorityClass = (priority: string) => PRIORITY_COLORS[priority] || 'bg-slate-500/15 text-slate-400 border-slate-500/20';
 
   return (
     <div className="space-y-6">
@@ -205,10 +213,14 @@ export function ApplicantDetailClient({ applicant, tenant }: ApplicantDetailClie
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Badge variant={STATUS_COLORS[applicant.status] || 'secondary'}>
+          <span className={`text-[9px] font-bold px-2 py-0.5 rounded border ${getStatusClass(applicant.status)} uppercase`}>
             {applicant.status}
-          </Badge>
-          {applicant.school_level && <Badge variant="outline">{applicant.school_level}</Badge>}
+          </span>
+          {applicant.school_level && (
+            <span className="text-[9px] px-2 py-0.5 bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-tertiary))] font-semibold rounded border border-[hsl(var(--border))]">
+              {applicant.school_level}
+            </span>
+          )}
           {applicant.matchedStudent && (
             <Link
               href={`/${tenant}/admin/students/${applicant.matchedStudent.id}`}
@@ -222,293 +234,283 @@ export function ApplicantDetailClient({ applicant, tenant }: ApplicantDetailClie
       </div>
 
       {/* Progress Pipeline */}
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="flex items-center gap-2">
-            <GraduationCap className="w-5 h-5" />
-            Admission Pipeline
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="flex items-start relative">
-            {/* Connecting line */}
-            <div className="absolute top-5 left-[10%] right-[10%] h-0.5 bg-muted" />
-            {STAGE_ORDER.map((stage, index) => {
-              const isCompleted = index < currentStageIndex;
-              const isCurrent = index === currentStageIndex;
-              const label = STAGE_LABELS[stage] || stage;
-              return (
-                <div key={stage} className="relative flex flex-col items-center flex-1">
-                  <div
-                    className={`relative w-10 h-10 rounded-full border-2 flex items-center justify-center z-10 transition-all ${
-                      isCompleted
-                        ? 'bg-primary border-primary text-primary-foreground'
-                        : isCurrent
-                        ? 'bg-primary border-primary text-primary-foreground ring-4 ring-primary/20'
-                        : 'bg-background border-muted text-muted-foreground'
-                    }`}
-                  >
-                    {isCompleted ? (
-                      <CheckCircle className="w-5 h-5" />
-                    ) : (
-                      <span className="text-xs font-medium">{index + 1}</span>
-                    )}
-                  </div>
-                  <span
-                    className={`mt-2 text-xs text-center font-medium ${
-                      isCompleted || isCurrent ? 'text-foreground' : 'text-muted-foreground'
-                    }`}
-                  >
-                    {label}
-                  </span>
+      <div className="glass-card p-5 border border-[hsl(var(--border))]">
+        <div className="flex items-center gap-2 mb-4">
+          <GraduationCap className="w-5 h-5" />
+          <h3 className="text-base font-bold text-[hsl(var(--text-primary))]">Admission Pipeline</h3>
+        </div>
+        <div className="flex items-start relative">
+          {/* Connecting line */}
+          <div className="absolute top-5 left-[10%] right-[10%] h-0.5 bg-[hsl(var(--border))]" />
+          {STAGE_ORDER.map((stage, index) => {
+            const isCompleted = index < currentStageIndex;
+            const isCurrent = index === currentStageIndex;
+            const label = STAGE_LABELS[stage] || stage;
+            return (
+              <div key={stage} className="relative flex flex-col items-center flex-1">
+                <div
+                  className={`relative w-10 h-10 rounded-full border-2 flex items-center justify-center z-10 transition-all ${
+                    isCompleted
+                      ? 'bg-[hsl(var(--accent))] border-[hsl(var(--accent))] text-[hsl(var(--accent-foreground))]'
+                      : isCurrent
+                      ? 'bg-[hsl(var(--accent))] border-[hsl(var(--accent))] text-[hsl(var(--accent-foreground))] ring-4 ring-[hsl(var(--accent))/0.2]'
+                      : 'bg-[hsl(var(--bg-secondary))] border-[hsl(var(--border))] text-[hsl(var(--text-tertiary))]'
+                  }`}
+                >
+                  {isCompleted ? (
+                    <CheckCircle className="w-5 h-5" />
+                  ) : (
+                    <span className="text-xs font-medium">{index + 1}</span>
+                  )}
                 </div>
-              );
-            })}
-          </div>
-        </CardContent>
-      </Card>
+                <span
+                  className={`mt-2 text-xs text-center font-medium ${
+                    isCompleted || isCurrent ? 'text-[hsl(var(--text-primary))]' : 'text-[hsl(var(--text-tertiary))]'
+                  }`}
+                >
+                  {label}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
 
       {/* Tabs */}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-        <TabsList className="grid w-full grid-cols-5">
-          <TabsTrigger value="overview">Overview</TabsTrigger>
-          <TabsTrigger value="documents">Documents</TabsTrigger>
-          <TabsTrigger value="interview">Interview</TabsTrigger>
-          <TabsTrigger value="assessment">Assessment</TabsTrigger>
-          <TabsTrigger value="approvals">Approvals</TabsTrigger>
-        </TabsList>
+      <div className="space-y-4">
+        {/* Tab Buttons */}
+        <div className="flex flex-wrap gap-1 p-1 bg-[hsl(var(--bg-tertiary))] rounded-xl border border-[hsl(var(--border))]">
+          {TABS.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-all ${
+                  isActive
+                    ? 'bg-[hsl(var(--accent))] text-[hsl(var(--accent-foreground))]'
+                    : 'text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-secondary))]'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
 
         {/* Overview Tab */}
-        <TabsContent value="overview" className="space-y-4">
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {/* Personal Info */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
+        {activeTab === 'overview' && (
+          <div className="space-y-4 animate-fade-in">
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {/* Personal Info */}
+              <div className="glass-card p-4 border border-[hsl(var(--border))]">
+                <div className="flex items-center gap-2 mb-3">
                   <User className="w-4 h-4" />
-                  Personal Information
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-2">
-                <InfoRow label="Full Name" value={`${applicant.first_name} ${applicant.last_name}`} />
-                <InfoRow label="Date of Birth" value={formatDate(applicant.dob)} />
-                <InfoRow label="Gender" value={applicant.gender} />
-                <InfoRow label="Blood Group" value={applicant.blood_group} />
-                <InfoRow label="NIN" value={applicant.nin} />
-              </CardContent>
-            </Card>
+                  <h4 className="text-sm font-bold text-[hsl(var(--text-primary))]">Personal Information</h4>
+                </div>
+                <div className="space-y-2">
+                  <InfoRow label="Full Name" value={`${applicant.first_name} ${applicant.last_name}`} />
+                  <InfoRow label="Date of Birth" value={formatDate(applicant.dob)} />
+                  <InfoRow label="Gender" value={applicant.gender} />
+                  <InfoRow label="Blood Group" value={applicant.blood_group} />
+                  <InfoRow label="NIN" value={applicant.nin} />
+                </div>
+              </div>
 
-            {/* Contact Info */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
+              {/* Contact Info */}
+              <div className="glass-card p-4 border border-[hsl(var(--border))]">
+                <div className="flex items-center gap-2 mb-3">
                   <Mail className="w-4 h-4" />
-                  Contact Information
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-2">
-                <InfoRow label="Email" value={applicant.email} />
-                <InfoRow label="Phone" value={applicant.phone} />
-                <InfoRow label="Address" value={applicant.address} />
-                <InfoRow label="City" value={applicant.city} />
-              </CardContent>
-            </Card>
+                  <h4 className="text-sm font-bold text-[hsl(var(--text-primary))]">Contact Information</h4>
+                </div>
+                <div className="space-y-2">
+                  <InfoRow label="Email" value={applicant.email} />
+                  <InfoRow label="Phone" value={applicant.phone} />
+                  <InfoRow label="Address" value={applicant.address} />
+                  <InfoRow label="City" value={applicant.city} />
+                </div>
+              </div>
 
-            {/* Parent/Guardian Info */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
+              {/* Parent/Guardian Info */}
+              <div className="glass-card p-4 border border-[hsl(var(--border))]">
+                <div className="flex items-center gap-2 mb-3">
                   <Users className="w-4 h-4" />
-                  Parent/Guardian
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-2">
-                <InfoRow label="Name" value={applicant.parent_name} />
-                <InfoRow label="Phone" value={applicant.parent_phone} />
-                <InfoRow label="Email" value={applicant.parent_email} />
-                <InfoRow label="Relationship" value={applicant.parent_relation} />
-              </CardContent>
-            </Card>
+                  <h4 className="text-sm font-bold text-[hsl(var(--text-primary))]">Parent/Guardian</h4>
+                </div>
+                <div className="space-y-2">
+                  <InfoRow label="Name" value={applicant.parent_name} />
+                  <InfoRow label="Phone" value={applicant.parent_phone} />
+                  <InfoRow label="Email" value={applicant.parent_email} />
+                  <InfoRow label="Relationship" value={applicant.parent_relation} />
+                </div>
+              </div>
 
-            {/* Academic Info */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
+              {/* Academic Info */}
+              <div className="glass-card p-4 border border-[hsl(var(--border))]">
+                <div className="flex items-center gap-2 mb-3">
                   <BookOpen className="w-4 h-4" />
-                  Academic Information
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-2">
-                <InfoRow label="Target Grade" value={applicant.target_grade} />
-                <InfoRow label="Previous School" value={applicant.previous_school} />
-                <div>
-                  <p className="text-xs text-muted-foreground">Target Stream</p>
-                  <p className="flex items-center gap-2">
-                    {applicant.target_stream || '—'}
-                    {applicant.stream_auto_placed && (
-                      <Badge variant="secondary" className="text-xs">
-                        Auto-placed
-                      </Badge>
-                    )}
-                  </p>
+                  <h4 className="text-sm font-bold text-[hsl(var(--text-primary))]">Academic Information</h4>
                 </div>
-                <InfoRow
-                  label="BECE Aggregate"
-                  value={applicant.bece_aggregate != null ? String(applicant.bece_aggregate) : null}
-                />
-                <InfoRow
-                  label="WASSCE Credits"
-                  value={applicant.wassce_credits != null ? String(applicant.wassce_credits) : null}
-                />
-              </CardContent>
-            </Card>
-
-            {/* Status & Dates */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <Info className="w-4 h-4" />
-                  Status & Dates
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-2">
-                <div>
-                  <p className="text-xs text-muted-foreground">Current Stage</p>
-                  <p className="font-medium">
-                    {STAGE_LABELS[applicant.stage] || applicant.stage}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs text-muted-foreground">Application Status</p>
-                  <Badge variant={STATUS_COLORS[applicant.status] || 'secondary'}>
-                    {applicant.status}
-                  </Badge>
-                </div>
-                <div>
-                  <p className="text-xs text-muted-foreground">Documents Verified</p>
-                  {applicant.docs_verified ? (
-                    <span className="flex items-center gap-1 text-green-600">
-                      <CheckCircle className="w-4 h-4" /> Yes
-                    </span>
-                  ) : (
-                    <span className="flex items-center gap-1 text-muted-foreground">
-                      <XCircle className="w-4 h-4" /> No
-                    </span>
-                  )}
-                </div>
-                <InfoRow label="Applied On" value={formatDateTime(applicant.created_at)} />
-                <InfoRow label="Last Updated" value={formatDateTime(applicant.updated_at)} />
-              </CardContent>
-            </Card>
-
-            {/* Payment & Enrollment */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <Wallet className="w-4 h-4" />
-                  Payment & Enrollment
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-2">
-                <div>
-                  <p className="text-xs text-muted-foreground">Payment Cleared</p>
-                  {applicant.payment_cleared ? (
-                    <span className="flex items-center gap-1 text-green-600">
-                      <CheckCircle className="w-4 h-4" /> Yes
-                    </span>
-                  ) : (
-                    <span className="flex items-center gap-1 text-muted-foreground">
-                      <XCircle className="w-4 h-4" /> No
-                    </span>
-                  )}
-                </div>
-                <InfoRow label="Receipt Number" value={applicant.receipt_number} />
-                <InfoRow label="Payment Method" value={applicant.payment_method} />
-                <InfoRow label="Transaction ID" value={applicant.transaction_id} />
-                <div>
-                  <p className="text-xs text-muted-foreground">Offer Accepted</p>
-                  {applicant.offer_accepted ? (
-                    <span className="flex items-center gap-1 text-green-600">
-                      <CheckCircle className="w-4 h-4" /> Yes
-                    </span>
-                  ) : (
-                    <span className="flex items-center gap-1 text-muted-foreground">
-                      <XCircle className="w-4 h-4" /> No
-                    </span>
-                  )}
-                </div>
-                <InfoRow label="Offer Expires" value={formatDate(applicant.offer_expiration_date)} />
-              </CardContent>
-            </Card>
-
-            {/* Class Allocation */}
-            {applicant.class_arm && (
-              <Card>
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2 text-base">
-                    <Building2 className="w-4 h-4" />
-                    Class Allocation
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-2">
-                  <InfoRow label="Class/Arm" value={applicant.class_arm} />
-                  <InfoRow label="Student ID" value={applicant.student_id_number} />
-                  <InfoRow label="Student Username" value={applicant.student_username} />
-                  <InfoRow label="Parent Username" value={applicant.parent_username} />
+                <div className="space-y-2">
+                  <InfoRow label="Target Grade" value={applicant.target_grade} />
+                  <InfoRow label="Previous School" value={applicant.previous_school} />
                   <div>
-                    <p className="text-xs text-muted-foreground">Account Provisioned</p>
-                    {applicant.account_provisioned ? (
-                      <span className="flex items-center gap-1 text-green-600">
+                    <p className="text-xs text-[hsl(var(--text-tertiary))]">Target Stream</p>
+                    <p className="flex items-center gap-2">
+                      {applicant.target_stream || '—'}
+                      {applicant.stream_auto_placed && (
+                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded border border-amber-500/20 bg-amber-500/10 text-amber-400 uppercase">
+                          Auto-placed
+                        </span>
+                      )}
+                    </p>
+                  </div>
+                  <InfoRow
+                    label="BECE Aggregate"
+                    value={applicant.bece_aggregate != null ? String(applicant.bece_aggregate) : null}
+                  />
+                  <InfoRow
+                    label="WASSCE Credits"
+                    value={applicant.wassce_credits != null ? String(applicant.wassce_credits) : null}
+                  />
+                </div>
+              </div>
+
+              {/* Status & Dates */}
+              <div className="glass-card p-4 border border-[hsl(var(--border))]">
+                <div className="flex items-center gap-2 mb-3">
+                  <Info className="w-4 h-4" />
+                  <h4 className="text-sm font-bold text-[hsl(var(--text-primary))]">Status & Dates</h4>
+                </div>
+                <div className="space-y-2">
+                  <div>
+                    <p className="text-xs text-[hsl(var(--text-tertiary))]">Current Stage</p>
+                    <p className="font-medium">{STAGE_LABELS[applicant.stage] || applicant.stage}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-[hsl(var(--text-tertiary))]">Application Status</p>
+                    <span className={`text-[9px] font-bold px-2 py-0.5 rounded border ${getStatusClass(applicant.status)} uppercase`}>
+                      {applicant.status}
+                    </span>
+                  </div>
+                  <div>
+                    <p className="text-xs text-[hsl(var(--text-tertiary))]">Documents Verified</p>
+                    {applicant.docs_verified ? (
+                      <span className="flex items-center gap-1 text-emerald-400">
                         <CheckCircle className="w-4 h-4" /> Yes
                       </span>
                     ) : (
-                      <span className="flex items-center gap-1 text-muted-foreground">
+                      <span className="flex items-center gap-1 text-[hsl(var(--text-tertiary))]">
                         <XCircle className="w-4 h-4" /> No
                       </span>
                     )}
                   </div>
-                </CardContent>
-              </Card>
-            )}
+                  <InfoRow label="Applied On" value={formatDateTime(applicant.created_at)} />
+                  <InfoRow label="Last Updated" value={formatDateTime(applicant.updated_at)} />
+                </div>
+              </div>
 
-            {/* Rejection Reason */}
-            {applicant.status === 'rejected' && applicant.rejection_reason && (
-              <Card className="border-destructive">
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2 text-base text-destructive">
-                    <XCircle className="w-4 h-4" />
-                    Rejection Reason
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
+              {/* Payment & Enrollment */}
+              <div className="glass-card p-4 border border-[hsl(var(--border))]">
+                <div className="flex items-center gap-2 mb-3">
+                  <Wallet className="w-4 h-4" />
+                  <h4 className="text-sm font-bold text-[hsl(var(--text-primary))]">Payment & Enrollment</h4>
+                </div>
+                <div className="space-y-2">
+                  <div>
+                    <p className="text-xs text-[hsl(var(--text-tertiary))]">Payment Cleared</p>
+                    {applicant.payment_cleared ? (
+                      <span className="flex items-center gap-1 text-emerald-400">
+                        <CheckCircle className="w-4 h-4" /> Yes
+                      </span>
+                    ) : (
+                      <span className="flex items-center gap-1 text-[hsl(var(--text-tertiary))]">
+                        <XCircle className="w-4 h-4" /> No
+                      </span>
+                    )}
+                  </div>
+                  <InfoRow label="Receipt Number" value={applicant.receipt_number} />
+                  <InfoRow label="Payment Method" value={applicant.payment_method} />
+                  <InfoRow label="Transaction ID" value={applicant.transaction_id} />
+                  <div>
+                    <p className="text-xs text-[hsl(var(--text-tertiary))]">Offer Accepted</p>
+                    {applicant.offer_accepted ? (
+                      <span className="flex items-center gap-1 text-emerald-400">
+                        <CheckCircle className="w-4 h-4" /> Yes
+                      </span>
+                    ) : (
+                      <span className="flex items-center gap-1 text-[hsl(var(--text-tertiary))]">
+                        <XCircle className="w-4 h-4" /> No
+                      </span>
+                    )}
+                  </div>
+                  <InfoRow label="Offer Expires" value={formatDate(applicant.offer_expiration_date)} />
+                </div>
+              </div>
+
+              {/* Class Allocation */}
+              {applicant.class_arm && (
+                <div className="glass-card p-4 border border-[hsl(var(--border))]">
+                  <div className="flex items-center gap-2 mb-3">
+                    <Building2 className="w-4 h-4" />
+                    <h4 className="text-sm font-bold text-[hsl(var(--text-primary))]">Class Allocation</h4>
+                  </div>
+                  <div className="space-y-2">
+                    <InfoRow label="Class/Arm" value={applicant.class_arm} />
+                    <InfoRow label="Student ID" value={applicant.student_id_number} />
+                    <InfoRow label="Student Username" value={applicant.student_username} />
+                    <InfoRow label="Parent Username" value={applicant.parent_username} />
+                    <div>
+                      <p className="text-xs text-[hsl(var(--text-tertiary))]">Account Provisioned</p>
+                      {applicant.account_provisioned ? (
+                        <span className="flex items-center gap-1 text-emerald-400">
+                          <CheckCircle className="w-4 h-4" /> Yes
+                        </span>
+                      ) : (
+                        <span className="flex items-center gap-1 text-[hsl(var(--text-tertiary))]">
+                          <XCircle className="w-4 h-4" /> No
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Rejection Reason */}
+              {applicant.status === 'rejected' && applicant.rejection_reason && (
+                <div className="glass-card p-4 border border-rose-500/20 bg-rose-500/5">
+                  <div className="flex items-center gap-2 mb-3">
+                    <XCircle className="w-4 h-4 text-rose-400" />
+                    <h4 className="text-sm font-bold text-rose-400">Rejection Reason</h4>
+                  </div>
                   <p>{applicant.rejection_reason}</p>
-                </CardContent>
-              </Card>
-            )}
+                </div>
+              )}
+            </div>
           </div>
-        </TabsContent>
+        )}
 
         {/* Documents Tab */}
-        <TabsContent value="documents" className="space-y-4">
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
+        {activeTab === 'documents' && (
+          <div className="space-y-4 animate-fade-in">
+            <div className="glass-card p-4 border border-[hsl(var(--border))]">
+              <div className="flex items-center gap-2 mb-4">
                 <FileText className="w-5 h-5" />
-                Uploaded Documents
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
+                <h4 className="text-sm font-bold text-[hsl(var(--text-primary))]">Uploaded Documents</h4>
+              </div>
               {applicant.documents && applicant.documents.length > 0 ? (
                 <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
                   {applicant.documents.map((doc: any, index: number) => (
                     <div
                       key={index}
-                      className="border rounded-lg p-4 hover:bg-muted/50 transition-colors"
+                      className="border rounded-lg p-4 hover:bg-[hsl(var(--bg-tertiary))/0.5] transition-colors"
                     >
                       <div className="flex items-start justify-between">
                         <div className="flex-1 min-w-0">
                           <p className="font-medium truncate">{doc.name || doc.type || 'Document'}</p>
-                          <p className="text-sm text-muted-foreground">
+                          <p className="text-sm text-[hsl(var(--text-tertiary))]">
                             {doc.type || 'Unknown type'}
                           </p>
                           {doc.url && (
@@ -524,13 +526,17 @@ export function ApplicantDetailClient({ applicant, tenant }: ApplicantDetailClie
                           )}
                         </div>
                         {doc.verified !== undefined && (
-                          <Badge variant={doc.verified ? 'default' : 'secondary'}>
+                          <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${
+                            doc.verified
+                              ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/20'
+                              : 'bg-amber-500/15 text-amber-400 border-amber-500/20'
+                          } uppercase`}>
                             {doc.verified ? 'Verified' : 'Pending'}
-                          </Badge>
+                          </span>
                         )}
                       </div>
                       {doc.uploaded_at && (
-                        <p className="text-xs text-muted-foreground mt-2">
+                        <p className="text-xs text-[hsl(var(--text-tertiary))] mt-2">
                           Uploaded: {formatDateTime(doc.uploaded_at)}
                         </p>
                       )}
@@ -538,175 +544,171 @@ export function ApplicantDetailClient({ applicant, tenant }: ApplicantDetailClie
                   ))}
                 </div>
               ) : (
-                <div className="text-center py-8 text-muted-foreground">
+                <div className="text-center py-8 text-[hsl(var(--text-tertiary))]">
                   <FileText className="w-12 h-12 mx-auto mb-4 opacity-50" />
                   <p>No documents uploaded yet.</p>
                 </div>
               )}
-            </CardContent>
-          </Card>
-        </TabsContent>
+            </div>
+          </div>
+        )}
 
         {/* Interview & Assessment Tab */}
-        <TabsContent value="interview" className="space-y-4">
-          <div className="grid gap-4 md:grid-cols-2">
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
+        {activeTab === 'interview' && (
+          <div className="space-y-4 animate-fade-in">
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="glass-card p-4 border border-[hsl(var(--border))]">
+                <div className="flex items-center gap-2 mb-3">
                   <Users className="w-5 h-5" />
-                  Interview Details
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-2">
-                <div>
-                  <p className="text-xs text-muted-foreground">Status</p>
-                  {applicant.interview_score !== null ? (
-                    <Badge variant="default">Completed</Badge>
-                  ) : applicant.interview_date ? (
-                    <Badge variant="secondary">Scheduled</Badge>
-                  ) : (
-                    <Badge variant="outline">Not Scheduled</Badge>
-                  )}
+                  <h4 className="text-sm font-bold text-[hsl(var(--text-primary))]">Interview Details</h4>
                 </div>
-                <InfoRow label="Date" value={formatDate(applicant.interview_date)} />
-                <InfoRow label="Location" value={applicant.interview_location} />
-                <div>
-                  <p className="text-xs text-muted-foreground">Score</p>
-                  <p className="font-medium text-lg">
-                    {applicant.interview_score !== null ? `${applicant.interview_score}/100` : '—'}
-                  </p>
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <Award className="w-5 h-5" />
-                  Assessment Details
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-2">
-                <div>
-                  <p className="text-xs text-muted-foreground">Status</p>
-                  {applicant.assessment_score !== null ? (
-                    <Badge variant="default">Completed</Badge>
-                  ) : applicant.assessment_date ? (
-                    <Badge variant="secondary">Scheduled</Badge>
-                  ) : (
-                    <Badge variant="outline">Not Scheduled</Badge>
-                  )}
-                </div>
-                <InfoRow label="Date" value={formatDate(applicant.assessment_date)} />
-                <InfoRow label="Location" value={applicant.assessment_location} />
-                <div>
-                  <p className="text-xs text-muted-foreground">Score</p>
-                  <p className="font-medium text-lg">
-                    {applicant.assessment_score !== null
-                      ? `${applicant.assessment_score}/100`
-                      : '—'}
-                  </p>
-                </div>
-                {applicant.assessment_details && (
+                <div className="space-y-2">
                   <div>
-                    <p className="text-xs text-muted-foreground">Details</p>
-                    <p className="text-sm">{applicant.assessment_details}</p>
+                    <p className="text-xs text-[hsl(var(--text-tertiary))]">Status</p>
+                    {applicant.interview_score !== null ? (
+                      <span className="text-[9px] font-bold px-2 py-0.5 rounded border bg-emerald-500/15 text-emerald-400 border-emerald-500/20 uppercase">Completed</span>
+                    ) : applicant.interview_date ? (
+                      <span className="text-[9px] font-bold px-2 py-0.5 rounded border bg-amber-500/15 text-amber-400 border-amber-500/20 uppercase">Scheduled</span>
+                    ) : (
+                      <span className="text-[9px] font-bold px-2 py-0.5 rounded border bg-slate-500/15 text-slate-400 border-slate-500/20 uppercase">Not Scheduled</span>
+                    )}
                   </div>
-                )}
-              </CardContent>
-            </Card>
+                  <InfoRow label="Date" value={formatDate(applicant.interview_date)} />
+                  <InfoRow label="Location" value={applicant.interview_location} />
+                  <div>
+                    <p className="text-xs text-[hsl(var(--text-tertiary))]">Score</p>
+                    <p className="font-medium text-lg">
+                      {applicant.interview_score !== null ? `${applicant.interview_score}/100` : '—'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="glass-card p-4 border border-[hsl(var(--border))]">
+                <div className="flex items-center gap-2 mb-3">
+                  <Award className="w-5 h-5" />
+                  <h4 className="text-sm font-bold text-[hsl(var(--text-primary))]">Assessment Details</h4>
+                </div>
+                <div className="space-y-2">
+                  <div>
+                    <p className="text-xs text-[hsl(var(--text-tertiary))]">Status</p>
+                    {applicant.assessment_score !== null ? (
+                      <span className="text-[9px] font-bold px-2 py-0.5 rounded border bg-emerald-500/15 text-emerald-400 border-emerald-500/20 uppercase">Completed</span>
+                    ) : applicant.assessment_date ? (
+                      <span className="text-[9px] font-bold px-2 py-0.5 rounded border bg-amber-500/15 text-amber-400 border-amber-500/20 uppercase">Scheduled</span>
+                    ) : (
+                      <span className="text-[9px] font-bold px-2 py-0.5 rounded border bg-slate-500/15 text-slate-400 border-slate-500/20 uppercase">Not Scheduled</span>
+                    )}
+                  </div>
+                  <InfoRow label="Date" value={formatDate(applicant.assessment_date)} />
+                  <InfoRow label="Location" value={applicant.assessment_location} />
+                  <div>
+                    <p className="text-xs text-[hsl(var(--text-tertiary))]">Score</p>
+                    <p className="font-medium text-lg">
+                      {applicant.assessment_score !== null
+                        ? `${applicant.assessment_score}/100`
+                        : '—'}
+                    </p>
+                  </div>
+                  {applicant.assessment_details && (
+                    <div>
+                      <p className="text-xs text-[hsl(var(--text-tertiary))]">Details</p>
+                      <p className="text-sm">{applicant.assessment_details}</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
           </div>
-        </TabsContent>
+        )}
 
         {/* Assessment Breakdown Tab */}
-        <TabsContent value="assessment" className="space-y-4">
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
+        {activeTab === 'assessment' && (
+          <div className="space-y-4 animate-fade-in">
+            <div className="glass-card p-4 border border-[hsl(var(--border))]">
+              <div className="flex items-center gap-2 mb-4">
                 <BookOpen className="w-5 h-5" />
-                Subject Details
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
+                <h4 className="text-sm font-bold text-[hsl(var(--text-primary))]">Subject Details</h4>
+              </div>
               {applicant.bece_subjects ? (
                 <div>
-                  <h4 className="font-medium mb-2">BECE Subjects</h4>
+                  <h5 className="font-medium mb-2">BECE Subjects</h5>
                   <SubjectTable subjects={applicant.bece_subjects} />
                 </div>
               ) : null}
               {applicant.wassce_subjects ? (
                 <div className="mt-4">
-                  <h4 className="font-medium mb-2">WASSCE Subjects</h4>
+                  <h5 className="font-medium mb-2">WASSCE Subjects</h5>
                   <SubjectTable subjects={applicant.wassce_subjects} />
                 </div>
               ) : null}
               {!applicant.bece_subjects && !applicant.wassce_subjects && (
-                <p className="text-muted-foreground">No subject details available.</p>
+                <p className="text-[hsl(var(--text-tertiary))]">No subject details available.</p>
               )}
-            </CardContent>
-          </Card>
-        </TabsContent>
+            </div>
+          </div>
+        )}
 
         {/* Approvals Tab */}
-        <TabsContent value="approvals" className="space-y-4">
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
+        {activeTab === 'approvals' && (
+          <div className="space-y-4 animate-fade-in">
+            <div className="glass-card p-4 border border-[hsl(var(--border))]">
+              <div className="flex items-center gap-2 mb-4">
                 <Shield className="w-5 h-5" />
-                Approval Workflow
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
+                <h4 className="text-sm font-bold text-[hsl(var(--text-primary))]">Approval Workflow</h4>
+              </div>
               {applicant.approvalWorkflow && applicant.approvalWorkflow.length > 0 ? (
                 <div className="space-y-4">
                   {applicant.approvalWorkflow.map((approval) => (
                     <div
                       key={approval.id}
-                      className="border rounded-lg p-4 hover:bg-muted/50 transition-colors"
+                      className="border rounded-lg p-4 hover:bg-[hsl(var(--bg-tertiary))/0.5] transition-colors"
                     >
                       <div className="flex items-center gap-2 mb-2 flex-wrap">
                         <span className="font-medium">{approval.title}</span>
-                        <Badge variant={STATUS_COLORS[approval.status] || 'secondary'}>
+                        <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${getStatusClass(approval.status)} uppercase`}>
                           {approval.status}
-                        </Badge>
-                        <Badge variant={PRIORITY_COLORS[approval.priority] || 'secondary'}>
+                        </span>
+                        <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${getPriorityClass(approval.priority)} uppercase`}>
                           {approval.priority}
-                        </Badge>
-                        <Badge variant="outline">{approval.type}</Badge>
+                        </span>
+                        <span className="text-[9px] px-1.5 py-0.5 bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-tertiary))] font-semibold rounded border border-[hsl(var(--border))]">
+                          {approval.type}
+                        </span>
                       </div>
                       {approval.description && (
-                        <p className="text-sm text-muted-foreground mb-2">
+                        <p className="text-sm text-[hsl(var(--text-tertiary))] mb-2">
                           {approval.description}
                         </p>
                       )}
                       <div className="grid gap-1 md:grid-cols-3 text-sm">
                         <p>
-                          <span className="text-muted-foreground">Stage: </span>
+                          <span className="text-[hsl(var(--text-tertiary))]">Stage: </span>
                           {approval.current_stage || '—'}
                         </p>
                         <p>
-                          <span className="text-muted-foreground">Requested by: </span>
+                          <span className="text-[hsl(var(--text-tertiary))]">Requested by: </span>
                           {approval.requester_name || '—'}
                         </p>
                         <p>
-                          <span className="text-muted-foreground">Created: </span>
+                          <span className="text-[hsl(var(--text-tertiary))]">Created: </span>
                           {formatDateTime(approval.created_at)}
                         </p>
                         {approval.due_at && (
                           <p>
-                            <span className="text-muted-foreground">Due: </span>
+                            <span className="text-[hsl(var(--text-tertiary))]">Due: </span>
                             {formatDateTime(approval.due_at)}
                           </p>
                         )}
                         {approval.resolved_at && (
                           <p>
-                            <span className="text-muted-foreground">Resolved: </span>
+                            <span className="text-[hsl(var(--text-tertiary))]">Resolved: </span>
                             {formatDateTime(approval.resolved_at)}
                           </p>
                         )}
                       </div>
                       {approval.notes && (
-                        <div className="mt-2 p-2 bg-muted rounded text-sm">
+                        <div className="mt-2 p-2 bg-[hsl(var(--bg-tertiary))] rounded text-sm">
                           <span className="font-medium">Notes: </span>
                           {approval.notes}
                         </div>
@@ -715,56 +717,52 @@ export function ApplicantDetailClient({ applicant, tenant }: ApplicantDetailClie
                   ))}
                 </div>
               ) : (
-                <div className="text-center py-8 text-muted-foreground">
+                <div className="text-center py-8 text-[hsl(var(--text-tertiary))]">
                   <Shield className="w-12 h-12 mx-auto mb-4 opacity-50" />
                   <p>No approval workflow found for this application.</p>
                 </div>
               )}
-            </CardContent>
-          </Card>
-        </TabsContent>
-      </Tabs>
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* Admission History */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <History className="w-5 h-5" />
-            Admission History
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {applicant.admissionHistory && applicant.admissionHistory.length > 0 ? (
-            <div className="space-y-3">
-              {applicant.admissionHistory.map((entry, index) => (
-                <div key={index} className="flex items-start gap-4 p-3 border rounded-lg">
-                  <div className="flex-shrink-0 w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center">
-                    <ArrowRight className="w-4 h-4 text-primary" />
-                  </div>
-                  <div className="flex-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-medium">
-                        {STAGE_LABELS[entry.from_stage] || entry.from_stage}
-                      </span>
-                      <ArrowRight className="w-4 h-4 text-muted-foreground" />
-                      <span className="font-medium text-primary">
-                        {STAGE_LABELS[entry.to_stage] || entry.to_stage}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-4 mt-1 text-sm text-muted-foreground">
-                      <span>{formatDateTime(entry.created_at)}</span>
-                      {entry.created_by && <span>By: {entry.created_by}</span>}
-                    </div>
-                    {entry.comment && <p className="mt-2 text-sm">{entry.comment}</p>}
-                  </div>
+      <div className="glass-card p-5 border border-[hsl(var(--border))]">
+        <div className="flex items-center gap-2 mb-4">
+          <History className="w-5 h-5" />
+          <h3 className="text-base font-bold text-[hsl(var(--text-primary))]">Admission History</h3>
+        </div>
+        {applicant.admissionHistory && applicant.admissionHistory.length > 0 ? (
+          <div className="space-y-3">
+            {applicant.admissionHistory.map((entry, index) => (
+              <div key={index} className="flex items-start gap-4 p-3 border rounded-lg border-[hsl(var(--border))]">
+                <div className="flex-shrink-0 w-8 h-8 rounded-full bg-[hsl(var(--accent))/0.1] flex items-center justify-center">
+                  <ArrowRight className="w-4 h-4 text-[hsl(var(--accent))]" />
                 </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-muted-foreground text-center py-4">No history entries yet.</p>
-          )}
-        </CardContent>
-      </Card>
+                <div className="flex-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-medium">
+                      {STAGE_LABELS[entry.from_stage] || entry.from_stage}
+                    </span>
+                    <ArrowRight className="w-4 h-4 text-[hsl(var(--text-tertiary))]" />
+                    <span className="font-medium text-[hsl(var(--accent))]">
+                      {STAGE_LABELS[entry.to_stage] || entry.to_stage}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-4 mt-1 text-sm text-[hsl(var(--text-tertiary))]">
+                    <span>{formatDateTime(entry.created_at)}</span>
+                    {entry.created_by && <span>By: {entry.created_by}</span>}
+                  </div>
+                  {entry.comment && <p className="mt-2 text-sm">{entry.comment}</p>}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-[hsl(var(--text-tertiary))] text-center py-4">No history entries yet.</p>
+        )}
+      </div>
     </div>
   );
 }
@@ -772,7 +770,7 @@ export function ApplicantDetailClient({ applicant, tenant }: ApplicantDetailClie
 function InfoRow({ label, value }: { label: string; value: string | null | undefined }) {
   return (
     <div>
-      <p className="text-xs text-muted-foreground">{label}</p>
+      <p className="text-xs text-[hsl(var(--text-tertiary))]">{label}</p>
       <p>{value || '—'}</p>
     </div>
   );
@@ -786,22 +784,22 @@ function SubjectTable({ subjects }: { subjects: any }) {
     : [];
 
   if (entries.length === 0) {
-    return <p className="text-muted-foreground">No subject data.</p>;
+    return <p className="text-[hsl(var(--text-tertiary))]">No subject data.</p>;
   }
 
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm">
         <thead>
-          <tr className="border-b">
-            <th className="text-left py-2 pr-4">Subject</th>
-            <th className="text-left py-2 pr-4">Grade</th>
-            <th className="text-left py-2">Details</th>
+          <tr className="border-b border-[hsl(var(--border))]">
+            <th className="text-left py-2 pr-4 text-[hsl(var(--text-tertiary))]">Subject</th>
+            <th className="text-left py-2 pr-4 text-[hsl(var(--text-tertiary))]">Grade</th>
+            <th className="text-left py-2 text-[hsl(var(--text-tertiary))]">Details</th>
           </tr>
         </thead>
         <tbody>
           {entries.map((s: any, i: number) => (
-            <tr key={i} className="border-b last:border-0">
+            <tr key={i} className="border-b border-[hsl(var(--border))] last:border-0">
               <td className="py-2 pr-4">{s.name || s.subject || '—'}</td>
               <td className="py-2 pr-4">{s.grade ?? s.score ?? '—'}</td>
               <td className="py-2">{s.details || s.qualification || '—'}</td>
