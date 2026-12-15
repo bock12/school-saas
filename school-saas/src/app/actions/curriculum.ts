@@ -129,7 +129,7 @@ export async function getCurriculumVersions(
   try {
     // Authorization gate: verify caller has permission to view curriculum
     await requireServerActionAuthorization({
-      permission: 'curriculum.view',
+      permission: 'curriculum.version.review',
       requestedTenantSlug: tenantSlug,
     });
 
@@ -466,7 +466,7 @@ export async function getCurriculumTopics(
   try {
     // Authorization gate: verify caller has permission to view curriculum
     await requireServerActionAuthorization({
-      permission: 'curriculum.view',
+      permission: 'curriculum.version.review',
       requestedTenantSlug: tenantSlug,
     });
 

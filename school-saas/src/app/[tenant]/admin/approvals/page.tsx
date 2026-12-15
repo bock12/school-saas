@@ -5,7 +5,8 @@ import { useParams, useRouter } from 'next/navigation';
 import {
   ClipboardList, CheckCircle2, XCircle, Clock, UserPlus, GraduationCap, DollarSign,
   CalendarCheck, Edit2, FileText, ChevronRight, Play, AlertOctagon, HelpCircle, Save,
-  Search, Shield, Users, Layers, Brain, Zap, Link2, Download, History, Sparkles, Menu, Plus, Loader2
+  Search, Shield, Users, Layers, Brain, Zap, Link2, Download, History, Sparkles, Menu, Plus, Loader2,
+  User, ExternalLink
 } from 'lucide-react';
 import { resolveApprovalRequest, createApprovalRequest, getApprovalRequests } from '@/app/actions/approvals';
 
@@ -62,8 +63,24 @@ export default function ApprovalsPage() {
   const [showNewForm, setShowNewForm] = useState(false);
   const [newReqSubmitting, setNewReqSubmitting] = useState(false);
 
+  // Transform approval request for display
+  const transformRequestForDisplay = (req: any) => ({
+    id: req.id,
+    title: req.title,
+    details: req.description || req.title,
+    type: req.type,
+    priority: req.priority,
+    stage: req.current_stage || req.stage,
+    status: req.status,
+    date: req.created_at ? new Date(req.created_at).toLocaleDateString() : '-',
+    due: req.due_at ? new Date(req.due_at).toLocaleDateString() : 'No deadline',
+    requester: req.requester_name || 'System',
+    applicantId: (req.metadata as any)?.application_id,
+    tenant_id: req.tenant_id,
+  });
+
   // Pending requests: use DB data if available, otherwise empty list
-  const pendingRequests = dbRequests.filter(r => r.status === 'pending');
+  const pendingRequests = dbRequests.filter(r => r.status === 'pending').map(transformRequestForDisplay);
 
   const loadRequests = useCallback(async () => {
     setLoadingRequests(true);
@@ -126,7 +143,7 @@ export default function ApprovalsPage() {
     admission: { icon: UserPlus, color: 'text-blue-400', bg: 'bg-blue-500/10', label: 'Admissions' },
     grade_change: { icon: Edit2, color: 'text-purple-400', bg: 'bg-purple-500/10', label: 'Academics' },
     leave: { icon: CalendarCheck, color: 'text-amber-400', bg: 'bg-amber-500/10', label: 'Staff HR' },
-    fee_discount: { icon: DollarSign, color: 'text-emerald-400', bg: 'bg-emerald-500/10', label: 'Finance' },
+    fee_waiver: { icon: DollarSign, color: 'text-emerald-400', bg: 'bg-emerald-500/10', label: 'Finance' },
   };
 
   return (
@@ -298,6 +315,7 @@ export default function ApprovalsPage() {
             {pendingRequests.map(req => {
               const typeCfg = typeConfig[req.type] || { icon: ClipboardList, color: 'text-indigo-400', bg: 'bg-indigo-500/10', label: 'Generic' };
               const Icon = typeCfg.icon;
+              const canNavigateToApplicant = req.applicantId && req.applicantId !== '';
               return (
                 <div key={req.id} className="glass-card p-5 border border-[hsl(var(--border))] space-y-4">
                   <div className="flex flex-col sm:flex-row sm:items-center gap-4 justify-between">
@@ -307,7 +325,16 @@ export default function ApprovalsPage() {
                       </div>
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
-                          <p className="text-xs font-bold text-[hsl(var(--text-primary))]">{req.title}</p>
+                          {canNavigateToApplicant ? (
+                            <button
+                              onClick={() => router.push(`/${tenant}/admin/applicants/${req.applicantId}`)}
+                              className="text-xs font-bold text-[hsl(var(--text-primary))] hover:text-[hsl(var(--accent))] transition-colors cursor-pointer underline-offset-2 hover:underline"
+                            >
+                              {req.title}
+                            </button>
+                          ) : (
+                            <p className="text-xs font-bold text-[hsl(var(--text-primary))]">{req.title}</p>
+                          )}
                           <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border border-red-500/20 bg-red-500/10 text-red-400 uppercase`}>{req.priority}</span>
                           <span className="text-[9px] px-1.5 py-0.5 bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-tertiary))] font-semibold rounded">{req.id}</span>
                         </div>
@@ -324,7 +351,18 @@ export default function ApprovalsPage() {
                   </p>
 
                   <div className="flex justify-between items-center flex-wrap gap-2 pt-2 border-t border-[hsl(var(--border))/0.4]">
-                    <span className="text-[10px] text-[hsl(var(--text-tertiary))]">Requested by: <strong>{req.requester}</strong></span>
+                    <div className="flex items-center gap-3">
+                      <span className="text-[10px] text-[hsl(var(--text-tertiary))]">Requested by: <strong>{req.requester}</strong></span>
+                      {canNavigateToApplicant && (
+                        <button
+                          onClick={() => router.push(`/${tenant}/admin/applicants/${req.applicantId}`)}
+                          className="flex items-center gap-1 text-[10px] text-[hsl(var(--accent))] hover:text-[hsl(var(--accent-hover))] font-medium"
+                        >
+                          <User className="w-3.5 h-3.5" />
+                          View Applicant
+                        </button>
+                      )}
+                    </div>
                     <div className="flex gap-2">
                       <button onClick={() => handleAction('approved', req.id)} className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500 hover:text-white transition-all">Approve Request</button>
                       <button onClick={() => handleAction('rejected', req.id)} className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-rose-500/15 text-rose-400 hover:bg-rose-500 hover:text-white transition-all">Reject</button>

@@ -1,7 +1,11 @@
 'use client';
 
 import { useState } from 'react';
-import { Search, CheckCircle2, Clock, AlertCircle, Calendar, GraduationCap, User, FileText, ArrowRight, RefreshCw, X, Upload, Award, FileCheck, Printer, ShieldCheck, DollarSign } from 'lucide-react';
+import {
+  Search, CheckCircle2, XCircle, HelpCircle, Clock, AlertCircle, Calendar, GraduationCap, User, FileText,
+  ArrowRight, RefreshCw, X, Upload, Award, FileCheck, Printer, ShieldCheck,
+  DollarSign, Shield, ExternalLink, Users, UserPlus
+} from 'lucide-react';
 import { lookupApplicationStatus, resubmitApplication, acceptAdmissionOffer, uploadPaymentReceipt } from '../actions';
 
 function compressFileToBase64(file: File): Promise<string> {
@@ -746,6 +750,167 @@ export function StatusClient({ tenantSlug, schoolName }: { tenantSlug: string; s
               </p>
             </div>
           </div>
+
+          {/* Approval Workflow Tracker - Shows the 5-stage admin approval process */}
+          {result.approvalWorkflow && result.approvalWorkflow.length > 0 && (
+            <div className="glass-card p-6 sm:p-8 space-y-6 animate-fade-in">
+              <h4 className="text-lg font-bold text-[hsl(var(--text-primary))] flex items-center gap-2">
+                <ShieldCheck className="w-5 h-5 text-emerald-400" /> Admin Approval Workflow Status
+              </h4>
+              <p className="text-xs text-[hsl(var(--text-secondary))]">
+                Your application is being reviewed through our multi-stage approval process. Each stage must be completed before moving to the next.
+              </p>
+
+              <div className="space-y-4 relative before:absolute before:left-4 before:top-3 before:bottom-3 before:w-0.5 before:bg-[hsl(var(--border))] pl-2">
+                {result.approvalWorkflow.map((approval: any, idx: number) => {
+                  const isCompleted = approval.status === 'approved';
+                  const isCurrent = approval.status === 'pending' && !result.approvalWorkflow.slice(0, idx).some((a: any) => a.status === 'pending');
+                  const isRejected = approval.status === 'rejected';
+
+                  // Stage-specific icons and colors
+                  const getStageConfig = (stage: string) => {
+                    const stageLower = stage.toLowerCase();
+                    if (stageLower.includes('document') || stageLower.includes('verification')) {
+                      return { icon: FileText, color: 'text-blue-400', bg: 'bg-blue-500/10', label: 'Document Verification' };
+                    }
+                    if (stageLower.includes('interview')) {
+                      return { icon: User, color: 'text-purple-400', bg: 'bg-purple-500/10', label: 'Interview Review' };
+                    }
+                    if (stageLower.includes('principal') || stageLower.includes('approval')) {
+                      return { icon: GraduationCap, color: 'text-amber-400', bg: 'bg-amber-500/10', label: 'Principal Approval' };
+                    }
+                    if (stageLower.includes('offer') || stageLower.includes('generation')) {
+                      return { icon: Award, color: 'text-emerald-400', bg: 'bg-emerald-500/10', label: 'Offer Generation' };
+                    }
+                    if (stageLower.includes('payment') || stageLower.includes('financial')) {
+                      return { icon: DollarSign, color: 'text-cyan-400', bg: 'bg-cyan-500/10', label: 'Payment Review' };
+                    }
+                    return { icon: CheckCircle2, color: 'text-indigo-400', bg: 'bg-indigo-500/10', label: 'Review' };
+                  };
+
+                  const stageConfig = getStageConfig(approval.current_stage || '');
+
+                  return (
+                    <div key={approval.id} className="relative flex items-start gap-4 pl-6 group">
+                      {/* Status Dot / Icon */}
+                      <div
+                        className={`absolute left-0 top-1 w-8 h-8 rounded-full flex items-center justify-center -translate-x-1/2 transition-colors ${
+                          isCompleted
+                            ? 'bg-emerald-500 text-white shadow-md shadow-emerald-500/20'
+                            : isRejected
+                            ? 'bg-rose-500 text-white shadow-md shadow-rose-500/20'
+                            : isCurrent
+                            ? 'bg-[hsl(var(--accent))] text-white shadow-lg shadow-[hsl(var(--accent)/0.3)] ring-4 ring-[hsl(var(--accent)/0.15)] animate-pulse'
+                            : 'bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-tertiary))] border border-[hsl(var(--border))]'
+                        }`}
+                      >
+                        {isCompleted ? (
+                          <CheckCircle2 className="w-5 h-5" />
+                        ) : isRejected ? (
+                          <XCircle className="w-5 h-5" />
+                        ) : isCurrent ? (
+                          <Clock className="w-5 h-5" />
+                        ) : (
+                          <stageConfig.icon className={`w-5 h-5 ${stageConfig.color}`} />
+                        )}
+                      </div>
+
+                      <div className="flex-1 space-y-1">
+                        <div className="flex items-center gap-3">
+                          <div className={`flex items-center gap-2 px-3 py-1 rounded-xl ${stageConfig.bg} border border-[hsl(var(--border))]`}>
+                            <stageConfig.icon className={`w-4 h-4 ${stageConfig.color}`} />
+                            <span className="text-xs font-bold text-[hsl(var(--text-primary))]">{stageConfig.label}</span>
+                          </div>
+                          {isCompleted && (
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] uppercase tracking-wider font-extrabold bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">
+                              Approved
+                            </span>
+                          )}
+                          {isCurrent && !isRejected && (
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] uppercase tracking-wider font-extrabold bg-[hsl(var(--accent)/0.1)] text-[hsl(var(--accent))] border border-[hsl(var(--accent)/0.2)]">
+                              In Progress
+                            </span>
+                          )}
+                          {isRejected && (
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] uppercase tracking-wider font-extrabold bg-rose-500/10 text-rose-500 border border-rose-500/20">
+                              Rejected
+                            </span>
+                          )}
+                          {!isCompleted && !isCurrent && !isRejected && (
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] uppercase tracking-wider font-extrabold bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-tertiary))] border border-[hsl(var(--border))]">
+                              Pending
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-[hsl(var(--text-secondary))] ml-10">
+                          {approval.description || approval.title}
+                        </p>
+                        {approval.notes && (
+                          <p className="text-xs text-[hsl(var(--accent))] ml-10 font-medium flex items-center gap-1">
+                            <HelpCircle className="w-3 h-3" /> Note: {approval.notes}
+                          </p>
+                        )}
+                        <p className="text-[10px] text-[hsl(var(--text-tertiary))] ml-10 flex items-center gap-1">
+                          <Clock className="w-3 h-3" />
+                          Submitted: {approval.created_at ? new Date(approval.created_at).toLocaleDateString() : 'N/A'}
+                          {approval.due_at && (
+                            <> | Due: {new Date(approval.due_at).toLocaleDateString()}</>
+                          )}
+                          {approval.resolved_at && (
+                            <> | Resolved: {new Date(approval.resolved_at).toLocaleDateString()}</>
+                          )}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Overall workflow status summary */}
+              <div className="p-4 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))]">
+                {(() => {
+                  const total = result.approvalWorkflow.length;
+                  const approved = result.approvalWorkflow.filter((a: any) => a.status === 'approved').length;
+                  const pending = result.approvalWorkflow.filter((a: any) => a.status === 'pending').length;
+                  const rejected = result.approvalWorkflow.filter((a: any) => a.status === 'rejected').length;
+
+                  if (rejected > 0) {
+                    return (
+                      <div className="flex items-center gap-2 text-rose-400">
+                        <AlertCircle className="w-5 h-5" />
+                        <span className="text-sm font-semibold">Application requires attention</span>
+                        <span className="text-xs text-[hsl(var(--text-tertiary))]"> - One or more approval stages were rejected. Please check for updates from the school.</span>
+                      </div>
+                    );
+                  }
+                  if (pending > 0) {
+                    return (
+                      <div className="flex items-center gap-2 text-[hsl(var(--accent))]">
+                        <Clock className="w-5 h-5" />
+                        <span className="text-sm font-semibold">Application under review</span>
+                        <span className="text-xs text-[hsl(var(--text-tertiary))]"> - {pending} of {total} approval stages remaining.</span>
+                      </div>
+                    );
+                  }
+                  if (approved === total && total > 0) {
+                    return (
+                      <div className="flex items-center gap-2 text-emerald-400">
+                        <CheckCircle2 className="w-5 h-5" />
+                        <span className="text-sm font-semibold">All approvals completed!</span>
+                        <span className="text-xs text-[hsl(var(--text-tertiary))]"> - Your application has passed all review stages.</span>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className="flex items-center gap-2 text-[hsl(var(--text-secondary))]">
+                      <Clock className="w-5 h-5" />
+                      <span className="text-sm">Approval workflow initialized</span>
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
+          )}
 
           {/* 7-Stage Live Pipeline Tracker */}
           <div className="glass-card p-6 sm:p-8 space-y-6">

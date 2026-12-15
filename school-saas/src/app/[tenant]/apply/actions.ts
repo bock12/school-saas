@@ -1,9 +1,33 @@
 'use server';
 
 import { createAdminClient } from '@/lib/supabase/admin';
+import { getApprovalWorkflowByApplicationId } from '@/app/actions/approvals';
 import { revalidatePath } from 'next/cache';
 
 type BeceSubjectResult = { subject: string; grade: string; points: number };
+
+type ApprovalType = 'admission' | 'leave' | 'grade_change' | 'purchase' | 'fee_waiver' | 'custom';
+type ApprovalPriority = 'low' | 'medium' | 'high' | 'urgent';
+
+interface ApprovalWorkflowItem {
+  title: string;
+  description: string;
+  type: ApprovalType;
+  priority: ApprovalPriority;
+  requester_name: string;
+  current_stage: string;
+  due_at?: string;
+  notes?: string;
+  metadata: {
+    application_id: string;
+    tenant_id: string;
+    applicant_name: string;
+    school_level: string;
+    target_stream?: string | null;
+    documents_submitted: number;
+    [key: string]: string | number | boolean | null | undefined;
+  };
+}
 
 const CREDIT_GRADES = new Set(['A1', 'B2', 'B3', 'C4', 'C5', 'C6']);
 const PASS_GRADES = new Set(['D7', 'E8']); // D7+ = Pass grades only (not credits)
@@ -26,6 +50,141 @@ function allocateStream(beceSubjects: BeceSubjectResult[]): string | null {
   if (hasCredit('English Language') && hasCredit('Social Studies')) return 'Arts';
   if (hasPass('Mathematics')) return 'Technical';
   return null;
+}
+
+/**
+ * Creates a multi-stage approval workflow for a newly submitted public application.
+ * This implements the 5-stage approval pipeline:
+ * 1. Document Verification - Registrar Officer verifies submitted documents
+ * 2. Interview Review - Admissions Committee reviews assessment scores
+ * 3. Principal Approval - School Principal approves admission offer
+ * 4. Offer Generation - System generates official admission letter
+ * 5. Payment Review - Finance team verifies payment clearance
+ */
+async function createApprovalWorkflowChain(
+  supabaseAdmin: ReturnType<typeof createAdminClient>,
+  tenantId: string,
+  applicantId: string,
+  applicantName: string,
+  schoolLevel: string,
+  targetStream: string | null,
+  documentsCount: number
+) {
+  const approvalStages: ApprovalWorkflowItem[] = [
+    {
+      title: 'Document Verification Required',
+      description: `Verify submitted documents for ${applicantName} (Application ${applicantId.substring(0, 8).toUpperCase()}). Review: transcripts, certificates, identification, and parental consent forms.`,
+      type: 'admission',
+      priority: 'high',
+      requester_name: 'Public Admissions Portal',
+      current_stage: 'Stage 1: Document Verification',
+      due_at: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString(), // 48 hours SLA
+      metadata: {
+        application_id: applicantId,
+        tenant_id: tenantId,
+        applicant_name: applicantName,
+        school_level: schoolLevel,
+        target_stream: targetStream,
+        documents_submitted: documentsCount,
+      },
+    },
+    {
+      title: 'Interview & Assessment Review',
+      description: `Review admission interview results and assessment scores for ${applicantName}. Approve stream placement and admission recommendation.`,
+      type: 'admission',
+      priority: 'high',
+      requester_name: 'Public Admissions Portal',
+      current_stage: 'Stage 2: Interview Review',
+      due_at: new Date(Date.now() + 4 * 24 * 60 * 60 * 1000).toISOString(), // 96 hours SLA
+      metadata: {
+        application_id: applicantId,
+        tenant_id: tenantId,
+        applicant_name: applicantName,
+        school_level: schoolLevel,
+        target_stream: targetStream,
+        documents_submitted: documentsCount,
+      },
+    },
+    {
+      title: 'Principal Approval & Enrollment',
+      description: `Principal approval required for ${applicantName}'s admission offer. Confirm enrollment readiness and capacity allocation.`,
+      type: 'admission',
+      priority: 'urgent',
+      requester_name: 'Public Admissions Portal',
+      current_stage: 'Stage 3: Principal Approval',
+      due_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(), // 24 hours SLA
+      metadata: {
+        application_id: applicantId,
+        tenant_id: tenantId,
+        applicant_name: applicantName,
+        school_level: schoolLevel,
+        target_stream: targetStream,
+        documents_submitted: documentsCount,
+      },
+    },
+    {
+      title: 'Offer Letter Generation',
+      description: `Generate official admission offer letter for ${applicantName}. Attach fee structure and enrollment instructions.`,
+      type: 'admission',
+      priority: 'medium',
+      requester_name: 'Public Admissions Portal',
+      current_stage: 'Stage 4: Offer Generation',
+      due_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(), // 24 hours SLA
+      metadata: {
+        application_id: applicantId,
+        tenant_id: tenantId,
+        applicant_name: applicantName,
+        school_level: schoolLevel,
+        target_stream: targetStream,
+        documents_submitted: documentsCount,
+      },
+    },
+    {
+      title: 'Payment Clearance Review',
+      description: `Review admission offer acceptance and verify payment clearance for ${applicantName}. Update enrollment status upon successful payment validation.`,
+      type: 'admission',
+      priority: 'high',
+      requester_name: 'Public Admissions Portal',
+      current_stage: 'Stage 5: Payment Review',
+      due_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(), // 7 days SLA
+      metadata: {
+        application_id: applicantId,
+        tenant_id: tenantId,
+        applicant_name: applicantName,
+        school_level: schoolLevel,
+        target_stream: targetStream,
+        documents_submitted: documentsCount,
+        offer_accepted: false,
+      },
+    },
+  ];
+
+  // Insert all approval requests into the database
+  const results = await Promise.all(
+    approvalStages.map(async (stage) => {
+      const { data, error } = await supabaseAdmin
+        .from('approval_requests')
+        .insert({
+          tenant_id: tenantId,
+          title: stage.title,
+          description: stage.description,
+          type: stage.type,
+          priority: stage.priority,
+          status: 'pending',
+          requester_name: stage.requester_name,
+          current_stage: stage.current_stage,
+          due_at: stage.due_at,
+          notes: stage.notes ?? null,
+          metadata: stage.metadata,
+        })
+        .select('id')
+        .single();
+
+      return error ? { error, data: null } : { error: null, data };
+    })
+  );
+
+  return results;
 }
 
 export async function submitPublicApplication(formData: FormData) {
@@ -142,6 +301,8 @@ export async function submitPublicApplication(formData: FormData) {
   // Generate Reference Code (e.g., APP-849201AB)
   const referenceCode = `APP-${applicant.id.substring(0, 8).toUpperCase()}`;
 
+  const applicantName = `${applicant.first_name} ${applicant.last_name}`;
+
   // 3. Record admission history
   await supabaseAdmin
     .from('admission_history')
@@ -152,11 +313,32 @@ export async function submitPublicApplication(formData: FormData) {
       comment: 'Submitted via Public Admissions Portal',
     });
 
+  // 4. Create approval workflow chain for administrative review
+  const documentsCount = parsedDocs?.length || 0;
+  const approvalResults = await createApprovalWorkflowChain(
+    supabaseAdmin,
+    tenantId,
+    applicant.id,
+    applicantName,
+    selectedLevel,
+    targetStream,
+    documentsCount
+  );
+
+  // Check for approval creation errors
+  const failedApprovals = approvalResults.filter(r => r.error);
+  if (failedApprovals.length > 0) {
+    console.error('Failed to create approval requests:', failedApprovals);
+    // Application was still created, but approvals failed - log and continue
+  }
+
   return {
     success: true,
     referenceCode,
     applicantId: applicant.id,
-    applicantName: `${applicant.first_name} ${applicant.last_name}`,
+    applicantName,
+    approvalStagesCreated: approvalResults.filter(r => !r.error).length,
+    approvalErrors: failedApprovals.length > 0 ? failedApprovals.map(f => f.error?.message) : [],
   };
 }
 
@@ -266,6 +448,9 @@ export async function lookupApplicationStatus(tenantSlug: string, query: string)
     }
   }
 
+  // Fetch approval workflow for this applicant
+  const { data: approvalWorkflow } = await getApprovalWorkflowByApplicationId(tenantData.id, match.id);
+
   return {
     success: true,
     applicant: {
@@ -327,6 +512,7 @@ export async function lookupApplicationStatus(tenantSlug: string, query: string)
     },
     history: history || [],
     bursarySettings: tenantData.bursary_settings || null,
+    approvalWorkflow: approvalWorkflow || [],
   };
 }
 
