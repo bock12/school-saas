@@ -47,11 +47,23 @@ export default async function StudentDetailPage({
     .eq('tenant_id', tenantId)
     .order('enrolled_at', { ascending: false });
 
+  type EnrollmentRow = {
+    id: string;
+    academic_year_id: string;
+    section_id: string;
+    roll_number: number | null;
+    enrolled_at: string;
+    sections: Array<{ id: string; name: string; classes: Array<{ id: string; name: string }> }>;
+    academic_years: Array<{ id: string; name: string; is_current: boolean }>;
+  };
+
+  const enrollmentsTyped = (enrollments || []) as EnrollmentRow[];
+
   // Fetch current enrollment (for current academic year)
-  const currentEnrollment = enrollments?.find(e => e.academic_years?.is_current);
-  const currentSection = currentEnrollment?.sections;
-  const currentClass = currentSection?.classes;
-  const currentAcademicYear = currentEnrollment?.academic_years;
+  const currentEnrollment = enrollmentsTyped.find(e => e.academic_years?.[0]?.is_current);
+  const currentSection = currentEnrollment?.sections?.[0];
+  const currentClass = currentSection?.classes?.[0];
+  const currentAcademicYear = currentEnrollment?.academic_years?.[0];
 
   // Fetch attendance summary and recent logs
   const { data: attendanceLogs } = await supabase
@@ -83,20 +95,37 @@ export default async function StudentDetailPage({
     .eq('tenant_id', tenantId)
     .order('terms(sort_order)', { ascending: true });
 
+  type GradeRow = {
+    id: string;
+    score: number | null;
+    max_score: number;
+    grade_letter: string | null;
+    remarks: string | null;
+    subject_id: string;
+    term_id: string;
+    section_id: string;
+    subjects: Array<{ id: string; name: string }>;
+    terms: Array<{ id: string; name: string; is_current: boolean; sort_order: number }>;
+    sections: Array<{ id: string; name: string; classes: Array<{ id: string; name: string }> }>;
+  };
+
+  const gradesTyped = (grades || []) as GradeRow[];
+
   // Group grades by term
   const gradesByTerm = new Map();
-  grades?.forEach(g => {
-    const termName = g.terms?.name || 'Unknown Term';
+  gradesTyped.forEach(g => {
+    const term = g.terms?.[0];
+    const termName = term?.name || 'Unknown Term';
     if (!gradesByTerm.has(termName)) {
       gradesByTerm.set(termName, {
-        termId: g.terms?.id,
+        termId: term?.id,
         termName,
-        isCurrent: g.terms?.is_current,
+        isCurrent: term?.is_current,
         subjects: []
       });
     }
     gradesByTerm.get(termName).subjects.push({
-      subjectName: g.subjects?.name || 'Unknown',
+      subjectName: g.subjects?.[0]?.name || 'Unknown',
       teacherName: '', // Would need teachers table join
       grade: g.grade_letter || '',
       score: g.score,
@@ -117,19 +146,34 @@ export default async function StudentDetailPage({
     .eq('tenant_id', tenantId)
     .order('due_date', { ascending: false });
 
+  type InvoiceRow = {
+    id: string;
+    term_id: string;
+    total_amount: number;
+    paid_amount: number;
+    status: string;
+    due_date: string | null;
+    items: Array<{ fee_type_id: string; name: string; amount: number }>;
+    created_at: string;
+    terms: Array<{ id: string; name: string }>;
+    fee_payments: Array<{ id: string; amount: number; payment_method: string; reference: string | null; paid_at: string | null }>;
+  };
+
+  const invoicesTyped = (invoices || []) as InvoiceRow[];
+
   // Calculate fee summary
-  const totalOutstanding = invoices?.reduce((sum, inv) => sum + (Number(inv.total_amount) - Number(inv.paid_amount)), 0) || 0;
-  const totalPaid = invoices?.reduce((sum, inv) => sum + Number(inv.paid_amount), 0) || 0;
-  const totalInvoiced = invoices?.reduce((sum, inv) => sum + Number(inv.total_amount), 0) || 0;
+  const totalOutstanding = invoicesTyped.reduce((sum, inv) => sum + (Number(inv.total_amount) - Number(inv.paid_amount)), 0) || 0;
+  const totalPaid = invoicesTyped.reduce((sum, inv) => sum + Number(inv.paid_amount), 0) || 0;
+  const totalInvoiced = invoicesTyped.reduce((sum, inv) => sum + Number(inv.total_amount), 0) || 0;
 
   // Build enrollment history for display
-  const enrollmentHistory = enrollments?.map(e => ({
-    year: e.academic_years?.name || 'Unknown Year',
-    grade: e.sections?.classes?.name || 'Unknown Grade',
-    stream: e.sections?.name || 'Unknown Section',
-    status: e.academic_years?.is_current ? 'Current' : 'Completed',
-    academicYearId: e.academic_years?.id,
-    sectionId: e.sections?.id,
+  const enrollmentHistory = enrollmentsTyped.map(e => ({
+    year: e.academic_years?.[0]?.name || 'Unknown Year',
+    grade: e.sections?.[0]?.classes?.[0]?.name || 'Unknown Grade',
+    stream: e.sections?.[0]?.name || 'Unknown Section',
+    status: e.academic_years?.[0]?.is_current ? 'Current' : 'Completed',
+    academicYearId: e.academic_years?.[0]?.id,
+    sectionId: e.sections?.[0]?.id,
   })) || [];
 
   // Format student data for client component
@@ -172,27 +216,27 @@ export default async function StudentDetailPage({
       balance: totalOutstanding,
       totalPaid,
       totalInvoiced,
-      history: invoices?.flatMap(inv =>
+      history: invoicesTyped.flatMap(inv =>
         inv.fee_payments?.map(p => ({
-          date: p.paid_at,
-          desc: `Payment for ${inv.terms?.name || 'Invoice'}`,
+          date: p.paid_at || '',
+          desc: `Payment for ${inv.terms?.[0]?.name || 'Invoice'}`,
           amount: Number(p.amount),
           method: p.payment_method,
         })) || []
       ) || [],
-      invoices: invoices?.map(inv => ({
+      invoices: invoicesTyped.map(inv => ({
         id: inv.id,
-        term: inv.terms?.name,
+        term: inv.terms?.[0]?.name,
         total: Number(inv.total_amount),
         paid: Number(inv.paid_amount),
         balance: Number(inv.total_amount) - Number(inv.paid_amount),
         status: inv.status,
-        dueDate: inv.due_date,
+        dueDate: inv.due_date || '',
         payments: inv.fee_payments?.map(p => ({
           amount: Number(p.amount),
           method: p.payment_method,
-          reference: p.reference,
-          date: p.paid_at,
+          reference: p.reference || '',
+          date: p.paid_at || '',
         })) || [],
       })) || [],
     },
@@ -205,7 +249,15 @@ export default async function StudentDetailPage({
     .eq('tenant_id', tenantId)
     .order('name');
 
-  const classOptions = (classData || []).map(c => ({
+  type ClassRow = {
+    id: string;
+    name: string;
+    sections: Array<{ id: string; name: string }>;
+  };
+
+  const classDataTyped = (classData || []) as ClassRow[];
+
+  const classOptions = classDataTyped.map(c => ({
     id: c.id,
     name: c.name,
     sections: (c.sections || []).map(s => ({ id: s.id, name: s.name })),

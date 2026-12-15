@@ -19,7 +19,9 @@ export default async function StudentsPage({ params }: { params: Promise<{ tenan
     .from('students')
     .select(`
       id, first_name, last_name, admission_number, email, gender,
-      guardian_name, guardian_phone, is_active, admitted_at, avatar_url,
+      guardian_name, guardian_phone, guardian_email, guardian_relationship,
+      address, blood_group, medical_notes,
+      is_active, admitted_at, avatar_url,
       class_enrollments(
         id, academic_year_id,
         sections(id, name, classes(id, name)),
@@ -55,6 +57,11 @@ export default async function StudentsPage({ params }: { params: Promise<{ tenan
       gender: s.gender,
       guardian_name: s.guardian_name,
       guardian_phone: s.guardian_phone,
+      guardian_email: s.guardian_email,
+      guardian_relationship: s.guardian_relationship,
+      address: s.address,
+      blood_group: s.blood_group,
+      medical_notes: s.medical_notes,
       is_active: s.is_active,
       admitted_at: s.admitted_at,
       avatar_url: s.avatar_url,

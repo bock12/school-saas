@@ -6,9 +6,9 @@ import Link from 'next/link';
 import {
   Users, Search, Mail, Phone, BookOpen, Eye, Plus, Filter,
   UserCheck, UserX, GraduationCap, ChevronLeft, ChevronRight,
-  MoreHorizontal, Trash2, Camera, CreditCard, Loader2, CheckCircle2,
+  MoreHorizontal, Trash2, Camera, CreditCard, Loader2, CheckCircle2, Edit, Shield, X, Save, AlertCircle,
 } from 'lucide-react';
-import { addStudent } from '../actions';
+import { addStudent, updateStudent, deleteStudent, toggleStudentActive } from '../actions';
 import { StudentIdCardModal } from './student-id-card-modal';
 
 interface Student {
@@ -20,6 +20,11 @@ interface Student {
   gender: string | null;
   guardian_name: string | null;
   guardian_phone: string | null;
+  guardian_email: string | null;
+  guardian_relationship: string | null;
+  address: string | null;
+  blood_group: string | null;
+  medical_notes: string | null;
   is_active: boolean;
   admitted_at: string;
   avatar_url: string | null;
@@ -66,6 +71,23 @@ export function MergedStudentsClient({
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [editModalOpen, setEditModalOpen] = useState(false);
+  const [editModalStudent, setEditModalStudent] = useState<Student | null>(null);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [studentToDelete, setStudentToDelete] = useState<Student | null>(null);
+  const [editFormData, setEditFormData] = useState({
+    first_name: '',
+    last_name: '',
+    email: '',
+    gender: '',
+    guardian_name: '',
+    guardian_phone: '',
+    guardian_email: '',
+    guardian_relationship: '',
+    address: '',
+    blood_group: '',
+    medical_notes: '',
+  });
 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -124,6 +146,92 @@ export function MergedStudentsClient({
         router.refresh();
       } else {
         setFormError(res.error || 'Failed to add student.');
+      }
+    });
+  };
+
+  // Edit handlers
+  const openEditModal = (student: Student) => {
+    setEditModalStudent(student);
+    setEditFormData({
+      first_name: student.first_name,
+      last_name: student.last_name,
+      email: student.email || '',
+      gender: student.gender || '',
+      guardian_name: student.guardian_name || '',
+      guardian_phone: student.guardian_phone || '',
+      guardian_email: student.guardian_email || '',
+      guardian_relationship: student.guardian_relationship || '',
+      address: student.address || '',
+      blood_group: student.blood_group || '',
+      medical_notes: student.medical_notes || '',
+    });
+    setEditModalOpen(true);
+  };
+
+  const handleUpdateStudent = async () => {
+    if (!editModalStudent) return;
+    startTransition(async () => {
+      const fd = new FormData();
+      fd.append('tenant', tenant);
+      fd.append('student_id', editModalStudent.id);
+      fd.append('first_name', editFormData.first_name);
+      fd.append('last_name', editFormData.last_name);
+      fd.append('email', editFormData.email);
+      fd.append('gender', editFormData.gender);
+      fd.append('guardian_name', editFormData.guardian_name);
+      fd.append('guardian_phone', editFormData.guardian_phone);
+      fd.append('guardian_email', editFormData.guardian_email);
+      fd.append('guardian_relationship', editFormData.guardian_relationship);
+      fd.append('address', editFormData.address);
+      fd.append('blood_group', editFormData.blood_group);
+      fd.append('medical_notes', editFormData.medical_notes);
+
+      const res = await updateStudent(fd);
+      if (res.success) {
+        setEditModalOpen(false);
+        setEditModalStudent(null);
+        router.refresh();
+      } else {
+        setFormError(res.error || 'Failed to update student.');
+      }
+    });
+  };
+
+  const openDeleteConfirm = (student: Student) => {
+    setStudentToDelete(student);
+    setDeleteConfirmOpen(true);
+  };
+
+  const handleDeleteStudent = async () => {
+    if (!studentToDelete) return;
+    startTransition(async () => {
+      const fd = new FormData();
+      fd.append('tenant', tenant);
+      fd.append('student_id', studentToDelete.id);
+      const res = await deleteStudent(fd);
+      if (res.success) {
+        setDeleteConfirmOpen(false);
+        setStudentToDelete(null);
+        router.refresh();
+      } else {
+        setFormError(res.error || 'Failed to delete student.');
+        setDeleteConfirmOpen(false);
+      }
+    });
+  };
+
+  const handleToggleActive = async (student: Student) => {
+    startTransition(async () => {
+      const fd = new FormData();
+      fd.append('tenant', tenant);
+      fd.append('student_id', student.id);
+      fd.append('is_active', (!student.is_active).toString());
+      const res = await toggleStudentActive(fd);
+      if (res.success) {
+        router.refresh();
+      } else {
+        setFormError(res.error || 'Failed to update status.');
       }
     });
   };
@@ -312,8 +420,22 @@ export function MergedStudentsClient({
                                 <Link href={`/${tenant}/admin/students/${student.id}`} className="flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] hover:text-[hsl(var(--text-primary))] transition-colors">
                                   <Eye className="w-3.5 h-3.5" /> View Profile
                                 </Link>
-                                <button onClick={() => { setIdCardStudent(student); setActiveMenu(null); }} className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-amber-400 hover:bg-amber-500/10 transition-colors">
-                                  <CreditCard className="w-3.5 h-3.5" /> Print ID Card
+                                <button onClick={() => { openEditModal(student); setActiveMenu(null); }} className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-blue-400 hover:bg-blue-500/10 transition-colors">
+                                  <Edit className="w-3.5 h-3.5" /> Edit Student
+                                </button>
+                                {student.is_active && (
+                                  <button
+                                    onClick={() => { handleToggleActive(student); setActiveMenu(null); }}
+                                    className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-amber-400 hover:bg-amber-500/10 transition-colors"
+                                  >
+                                    <Shield className="w-3.5 h-3.5" /> Deactivate
+                                  </button>
+                                )}
+                                <button
+                                  onClick={() => { openDeleteConfirm(student); setActiveMenu(null); }}
+                                  className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-rose-400 hover:bg-rose-500/10 transition-colors"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" /> Delete Student
                                 </button>
                               </div>
                             )}
@@ -434,6 +556,212 @@ export function MergedStudentsClient({
                   </button>
                 </div>
               </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Student Modal */}
+      {editModalOpen && editModalStudent && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6 z-50 animate-fade-in">
+          <div className="glass-card max-w-2xl w-full flex flex-col max-h-[90vh] overflow-hidden">
+            <div className="flex-shrink-0 flex items-center justify-between border-b border-[hsl(var(--border))] p-5 bg-[hsl(var(--bg-secondary))]">
+              <div className="flex items-center gap-2">
+                <Edit className="w-5 h-5 text-[hsl(var(--accent))]" />
+                <h3 className="text-base font-bold text-[hsl(var(--text-primary))]">Edit Student</h3>
+              </div>
+              <button
+                onClick={() => setEditModalOpen(false)}
+                disabled={isPending}
+                className="text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-secondary))]"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto p-5 flex-1">
+              <form onSubmit={(e) => { e.preventDefault(); handleUpdateStudent(); }} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className={labelCls}>First Name</label>
+                    <input
+                      type="text"
+                      value={editFormData.first_name}
+                      onChange={e => setEditFormData({ ...editFormData, first_name: e.target.value })}
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelCls}>Last Name</label>
+                    <input
+                      type="text"
+                      value={editFormData.last_name}
+                      onChange={e => setEditFormData({ ...editFormData, last_name: e.target.value })}
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelCls}>Email</label>
+                    <input
+                      type="email"
+                      value={editFormData.email}
+                      onChange={e => setEditFormData({ ...editFormData, email: e.target.value })}
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelCls}>Gender</label>
+                    <select
+                      value={editFormData.gender}
+                      onChange={e => setEditFormData({ ...editFormData, gender: e.target.value })}
+                      className={selectCls}
+                    >
+                      <option value="">— Select —</option>
+                      <option value="male">Male</option>
+                      <option value="female">Female</option>
+                      <option value="other">Other</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className={labelCls}>Blood Group</label>
+                    <input
+                      type="text"
+                      value={editFormData.blood_group}
+                      onChange={e => setEditFormData({ ...editFormData, blood_group: e.target.value })}
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelCls}>Guardian Name</label>
+                    <input
+                      type="text"
+                      value={editFormData.guardian_name}
+                      onChange={e => setEditFormData({ ...editFormData, guardian_name: e.target.value })}
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelCls}>Guardian Phone</label>
+                    <input
+                      type="text"
+                      value={editFormData.guardian_phone}
+                      onChange={e => setEditFormData({ ...editFormData, guardian_phone: e.target.value })}
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelCls}>Guardian Email</label>
+                    <input
+                      type="email"
+                      value={editFormData.guardian_email}
+                      onChange={e => setEditFormData({ ...editFormData, guardian_email: e.target.value })}
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelCls}>Guardian Relationship</label>
+                    <input
+                      type="text"
+                      value={editFormData.guardian_relationship}
+                      onChange={e => setEditFormData({ ...editFormData, guardian_relationship: e.target.value })}
+                      className={inputCls}
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className={labelCls}>Address</label>
+                    <input
+                      type="text"
+                      value={editFormData.address}
+                      onChange={e => setEditFormData({ ...editFormData, address: e.target.value })}
+                      className={inputCls}
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className={labelCls}>Medical Notes</label>
+                    <textarea
+                      value={editFormData.medical_notes}
+                      onChange={e => setEditFormData({ ...editFormData, medical_notes: e.target.value })}
+                      rows={2}
+                      className={inputCls}
+                    />
+                  </div>
+                </div>
+
+                {formError && <p className="text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 px-3 py-2 rounded-lg">{formError}</p>}
+
+                <div className="flex items-center justify-end gap-3 pt-2 border-t border-[hsl(var(--border))]">
+                  <button
+                    type="button"
+                    onClick={() => setEditModalOpen(false)}
+                    disabled={isPending}
+                    className="px-5 py-2.5 rounded-lg border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isPending}
+                    className="px-5 py-2.5 rounded-lg bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-xs font-bold hover:opacity-90 flex items-center gap-2"
+                  >
+                    {isPending ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" /> Saving...
+                      </>
+                    ) : (
+                      <>
+                        <Save className="w-3.5 h-3.5" /> Save Changes
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirm Modal */}
+      {deleteConfirmOpen && studentToDelete && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fade-in">
+          <div className="glass-card p-6 max-w-sm w-full">
+            <div className="flex items-center gap-3 mb-4">
+              <div className="w-10 h-10 rounded-full bg-red-500/10 flex items-center justify-center">
+                <AlertCircle className="w-5 h-5 text-red-400" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-[hsl(var(--text-primary))]">Delete Student</h3>
+                <p className="text-xs text-[hsl(var(--text-tertiary))]">This action cannot be undone.</p>
+              </div>
+            </div>
+            <p className="text-sm text-[hsl(var(--text-secondary))] mb-6">
+              Are you sure you want to permanently delete <strong>{studentToDelete.first_name} {studentToDelete.last_name}</strong>?
+              All associated data (enrollments, attendance, grades, invoices) will be removed.
+            </p>
+            <div className="flex gap-3 justify-end">
+              <button
+                onClick={() => setDeleteConfirmOpen(false)}
+                disabled={isPending}
+                className="px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-sm font-medium text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleDeleteStudent}
+                disabled={isPending}
+                className="px-4 py-2 rounded-lg bg-red-500/10 border border-red-500/30 text-sm font-bold text-red-400 hover:bg-red-500/15 transition-colors flex items-center gap-2"
+              >
+                {isPending ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Deleting...
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-4 h-4" />
+                    Delete Student
+                  </>
+                )}
+              </button>
             </div>
           </div>
         </div>
