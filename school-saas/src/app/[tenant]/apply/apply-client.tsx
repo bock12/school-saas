@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo } from 'react';
+import { useState } from 'react';
 import {
   Camera, CheckCircle2, Award, GraduationCap, FileText, Check,
   AlertCircle, ChevronRight, Upload, Info, ShieldCheck, Sparkles,
@@ -162,14 +162,27 @@ export function ApplyClient({ tenantSlug, schoolName }: { tenantSlug: string; sc
     primarySchoolName: '',
   });
 
+  // BECE grade options following Sierra Leone 9-point scale
+  const BECE_GRADES = ['A1', 'B2', 'B3', 'C4', 'C5', 'C6', 'D7', 'E8', 'F9'];
+
+  // Grade points mapping for Sierra Leone BECE/WAEC scale
+  const GRADE_POINTS: Record<string, number> = {
+    'A1': 4.0, 'B2': 3.5, 'B3': 3.0, 'C4': 2.5, 'C5': 2.0, 'C6': 1.5,
+    'D7': 1.0, 'E8': 0.5, 'F9': 0.0
+  };
+
+  // Helper to get grade points from grade string
+  const getGradePoints = (grade: string): number => GRADE_POINTS[grade] ?? 0;
+
   const [beceDetails, setBeceDetails] = useState({
     indexNumber: '',
     examYear: '2026',
     totalPasses: 8,
-    passedEnglish: true,
-    passedMaths: true,
-    passedScience: true,
-    passedSocialStudies: true,
+    // Individual subject grades (A1-C6 = credit, D7/E8 = pass, F9 = fail)
+    englishGrade: 'C4',
+    mathsGrade: 'C4',
+    scienceGrade: 'C4',
+    socialStudiesGrade: 'C4',
     selectedStream: 'Science', // Science, Arts, Commercial, Technical
     autoAllocate: false, // Auto-allocate stream based on BECE results
   });
@@ -260,10 +273,27 @@ export function ApplyClient({ tenantSlug, schoolName }: { tenantSlug: string; sc
     // Build BECE subjects array for SSS stream allocation
     const beceSubjectsArr: { subject: string; grade: string; points: number }[] = [];
     if (selectedLevel === 'SSS') {
-      if (beceDetails.passedEnglish) beceSubjectsArr.push({ subject: 'English Language', grade: 'C4', points: 2.5 });
-      if (beceDetails.passedMaths) beceSubjectsArr.push({ subject: 'Mathematics', grade: 'C4', points: 2.5 });
-      if (beceDetails.passedScience) beceSubjectsArr.push({ subject: 'Integrated Science', grade: 'C4', points: 2.5 });
-      if (beceDetails.passedSocialStudies) beceSubjectsArr.push({ subject: 'Social Studies', grade: 'C4', points: 2.5 });
+      // Always include the core subjects with their actual grades
+      beceSubjectsArr.push({
+        subject: 'English Language',
+        grade: beceDetails.englishGrade,
+        points: getGradePoints(beceDetails.englishGrade)
+      });
+      beceSubjectsArr.push({
+        subject: 'Mathematics',
+        grade: beceDetails.mathsGrade,
+        points: getGradePoints(beceDetails.mathsGrade)
+      });
+      beceSubjectsArr.push({
+        subject: 'Integrated Science',
+        grade: beceDetails.scienceGrade,
+        points: getGradePoints(beceDetails.scienceGrade)
+      });
+      beceSubjectsArr.push({
+        subject: 'Social Studies',
+        grade: beceDetails.socialStudiesGrade,
+        points: getGradePoints(beceDetails.socialStudiesGrade)
+      });
     }
 
     // Build Sierra Leone Examination Metadata Payload
@@ -274,13 +304,15 @@ export function ApplyClient({ tenantSlug, schoolName }: { tenantSlug: string; sc
       examMeta.npse = npseDetails;
       examMeta.isNpseQualified = npseDetails.aggregateScore >= 230;
     } else if (selectedLevel === 'SSS') {
+      // Check for credit grades (A1-C6) for qualification
+      const hasCredit = (grade: string) => ['A1', 'B2', 'B3', 'C4', 'C5', 'C6'].includes(grade);
       examMeta.bece = {
         ...beceDetails,
         subjects: beceSubjectsArr,
         aggregate: beceDetails.totalPasses * 25, // Approximate aggregate
       };
       examMeta.stream = beceDetails.selectedStream;
-      examMeta.isBeceQualified = beceDetails.totalPasses >= 6 && beceDetails.passedEnglish && beceDetails.passedMaths;
+      examMeta.isBeceQualified = beceDetails.totalPasses >= 6 && hasCredit(beceDetails.englishGrade) && hasCredit(beceDetails.mathsGrade);
     } else if (selectedLevel === 'Tertiary') {
       examMeta.wassce = wassceDetails;
       examMeta.isWassceQualified = wassceDetails.creditsCount >= 5;
@@ -644,49 +676,64 @@ export function ApplyClient({ tenantSlug, schoolName }: { tenantSlug: string; sc
               </p>
             </div>
 
-            {/* Core passes checklist */}
+            {/* Core subject grades */}
             <div className="pt-2 border-t border-[hsl(var(--accent)/0.15)]">
               <label className="text-[10px] font-black uppercase tracking-widest text-[hsl(var(--text-tertiary))] block mb-2">
-                Compulsory Core Subjects Passed:
+                Compulsory Core Subject Grades (WAEC 9-Point Scale):
               </label>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-bold text-[hsl(var(--text-primary))]">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={beceDetails.passedEnglish}
-                    onChange={e => setBeceDetails(p => ({ ...p, passedEnglish: e.target.checked }))}
-                    className="w-4 h-4 accent-[hsl(var(--accent))]"
-                  />
-                  English Language
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={beceDetails.passedMaths}
-                    onChange={e => setBeceDetails(p => ({ ...p, passedMaths: e.target.checked }))}
-                    className="w-4 h-4 accent-[hsl(var(--accent))]"
-                  />
-                  Mathematics
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={beceDetails.passedScience}
-                    onChange={e => setBeceDetails(p => ({ ...p, passedScience: e.target.checked }))}
-                    className="w-4 h-4 accent-[hsl(var(--accent))]"
-                  />
-                  Integrated Science
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={beceDetails.passedSocialStudies}
-                    onChange={e => setBeceDetails(p => ({ ...p, passedSocialStudies: e.target.checked }))}
-                    className="w-4 h-4 accent-[hsl(var(--accent))]"
-                  />
-                  Social Studies
-                </label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold text-[hsl(var(--text-secondary))] mb-1">English Language</label>
+                  <select
+                    value={beceDetails.englishGrade}
+                    onChange={e => setBeceDetails(p => ({ ...p, englishGrade: e.target.value }))}
+                    className="w-full h-10 px-2 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-black text-center text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
+                  >
+                    {BECE_GRADES.map(g => (
+                      <option key={g} value={g}>{g}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-[hsl(var(--text-secondary))] mb-1">Mathematics</label>
+                  <select
+                    value={beceDetails.mathsGrade}
+                    onChange={e => setBeceDetails(p => ({ ...p, mathsGrade: e.target.value }))}
+                    className="w-full h-10 px-2 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-black text-center text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
+                  >
+                    {BECE_GRADES.map(g => (
+                      <option key={g} value={g}>{g}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-[hsl(var(--text-secondary))] mb-1">Integrated Science</label>
+                  <select
+                    value={beceDetails.scienceGrade}
+                    onChange={e => setBeceDetails(p => ({ ...p, scienceGrade: e.target.value }))}
+                    className="w-full h-10 px-2 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-black text-center text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
+                  >
+                    {BECE_GRADES.map(g => (
+                      <option key={g} value={g}>{g}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-[hsl(var(--text-secondary))] mb-1">Social Studies</label>
+                  <select
+                    value={beceDetails.socialStudiesGrade}
+                    onChange={e => setBeceDetails(p => ({ ...p, socialStudiesGrade: e.target.value }))}
+                    className="w-full h-10 px-2 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-black text-center text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
+                  >
+                    {BECE_GRADES.map(g => (
+                      <option key={g} value={g}>{g}</option>
+                    ))}
+                  </select>
+                </div>
               </div>
+              <p className="text-[10px] text-[hsl(var(--text-tertiary))] mt-2">
+                Credits (A1–C6) in both Maths &amp; Science → Science stream. Credits in English &amp; Social Studies → Arts. Credits in Maths &amp; English → Commercial. Pass (D7+) in Maths → Technical.
+              </p>
             </div>
           </div>
         )}

@@ -6,7 +6,13 @@
 
 const { createClient } = require('@supabase/supabase-js');
 const ws = require('ws');
-require('dotenv').config({ path: '.env.local' });
+
+// Node 20+ provides env-file loading without an extra dotenv dependency.
+try {
+  process.loadEnvFile('.env.local');
+} catch {
+  // The npm script already supplies --env-file=.env.local.
+}
 
 const ADMIN_EMAIL = 'admin@greenwood.edu';
 const TENANT_SLUG = 'school-a';
