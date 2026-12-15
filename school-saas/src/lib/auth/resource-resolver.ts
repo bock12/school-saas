@@ -83,10 +83,18 @@ export async function resolveTrustedTenantTarget(
     throw new ResourceResolutionError('Tenant identifier must be a non-empty string.');
   }
 
-  const { data: tenant, error } = await supabase
+  const identifier = untrustedIdentifierOrSlug.trim();
+  // `tenants.id` is UUID-typed. Passing a slug to an `id.eq` branch makes
+  // Postgres cast the slug to UUID before it can evaluate the slug branch.
+  // Choose the typed column first so slug-based tenant URLs remain valid.
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(identifier);
+  const query = supabase
     .from('tenants')
-    .select('id, parent_id, type')
-    .or(`id.eq.${untrustedIdentifierOrSlug},slug.eq.${untrustedIdentifierOrSlug}`)
+    .select('id, parent_id, type');
+
+  const { data: tenant, error } = await (isUuid
+    ? query.eq('id', identifier)
+    : query.eq('slug', identifier))
     .maybeSingle();
 
   if (error) {

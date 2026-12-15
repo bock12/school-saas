@@ -116,6 +116,7 @@ ON CONFLICT (tenant_id, school_level) DO NOTHING;
 
 -- 5. Enhance applicants table with SL-specific fields
 ALTER TABLE public.applicants
+  ADD COLUMN IF NOT EXISTS source                 TEXT NOT NULL DEFAULT 'online',
   ADD COLUMN IF NOT EXISTS school_level          TEXT,
   ADD COLUMN IF NOT EXISTS target_stream         TEXT,
   ADD COLUMN IF NOT EXISTS national_index_no     TEXT,

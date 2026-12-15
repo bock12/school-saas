@@ -6,7 +6,7 @@ import { revalidatePath } from 'next/cache';
 type BeceSubjectResult = { subject: string; grade: string; points: number };
 
 const CREDIT_GRADES = new Set(['A1', 'B2', 'B3', 'C4', 'C5', 'C6']);
-const PASS_GRADES = new Set(['A1', 'B2', 'B3', 'C4', 'C5', 'C6', 'D7', 'E8']);
+const PASS_GRADES = new Set(['D7', 'E8']); // D7+ = Pass grades only (not credits)
 
 function allocateStream(beceSubjects: BeceSubjectResult[]): string | null {
   if (!beceSubjects || beceSubjects.length === 0) return null;
@@ -16,9 +16,14 @@ function allocateStream(beceSubjects: BeceSubjectResult[]): string | null {
   }
   const hasCredit = (subject: string) => CREDIT_GRADES.has(gradeMap[subject] ?? 'F9');
   const hasPass = (subject: string) => PASS_GRADES.has(gradeMap[subject] ?? 'F9');
+  // Stream allocation follows Sierra Leone MBSSE rules (priority order):
+  // 1. Science: Credit in Math AND Integrated Science
+  // 2. Commercial: Credit in Math AND English
+  // 3. Arts: Credit in English AND Social Studies
+  // 4. Technical: Pass (D7+) in Math (only if no other stream qualified)
   if (hasCredit('Mathematics') && hasCredit('Integrated Science')) return 'Science';
-  if (hasCredit('English Language') && hasCredit('Social Studies')) return 'Arts';
   if (hasCredit('Mathematics') && hasCredit('English Language')) return 'Commercial';
+  if (hasCredit('English Language') && hasCredit('Social Studies')) return 'Arts';
   if (hasPass('Mathematics')) return 'Technical';
   return null;
 }

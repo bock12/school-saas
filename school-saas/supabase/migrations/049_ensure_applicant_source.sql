@@ -1,0 +1,3 @@
+-- Migration 049 has been consolidated into migration 037.
+-- This file is intentionally empty to prevent migration conflicts.
+-- The `source` column is already added in 037_sierra_leone_national_education.sql.
