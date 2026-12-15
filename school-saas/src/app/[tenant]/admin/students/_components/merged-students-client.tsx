@@ -17,7 +17,9 @@ interface Student {
   last_name: string;
   admission_number: string;
   email: string | null;
+  phone: string | null;
   gender: string | null;
+  date_of_birth: string | null;
   guardian_name: string | null;
   guardian_phone: string | null;
   guardian_email: string | null;
@@ -79,7 +81,9 @@ export function MergedStudentsClient({
     first_name: '',
     last_name: '',
     email: '',
+    phone: '',
     gender: '',
+    date_of_birth: '',
     guardian_name: '',
     guardian_phone: '',
     guardian_email: '',
@@ -157,7 +161,9 @@ export function MergedStudentsClient({
       first_name: student.first_name,
       last_name: student.last_name,
       email: student.email || '',
+      phone: student.phone || '',
       gender: student.gender || '',
+      date_of_birth: student.date_of_birth || '',
       guardian_name: student.guardian_name || '',
       guardian_phone: student.guardian_phone || '',
       guardian_email: student.guardian_email || '',
@@ -178,7 +184,9 @@ export function MergedStudentsClient({
       fd.append('first_name', editFormData.first_name);
       fd.append('last_name', editFormData.last_name);
       fd.append('email', editFormData.email);
+      fd.append('phone', editFormData.phone);
       fd.append('gender', editFormData.gender);
+      fd.append('date_of_birth', editFormData.date_of_birth);
       fd.append('guardian_name', editFormData.guardian_name);
       fd.append('guardian_phone', editFormData.guardian_phone);
       fd.append('guardian_email', editFormData.guardian_email);
@@ -523,10 +531,12 @@ export function MergedStudentsClient({
                   <div><label className={labelCls}>First Name *</label><input name="first_name" required className={inputCls} placeholder="e.g. Sarah" /></div>
                   <div><label className={labelCls}>Last Name *</label><input name="last_name" required className={inputCls} placeholder="e.g. Johnson" /></div>
                   <div><label className={labelCls}>Email</label><input name="email" type="email" className={inputCls} placeholder="e.g. sarah@mail.com" /></div>
+                  <div><label className={labelCls}>Phone</label><input name="phone" type="tel" className={inputCls} placeholder="e.g. +232 76 000 001" /></div>
                   <div>
                     <label className={labelCls}>Gender</label>
-                    <select name="gender" className={selectCls}><option>Male</option><option>Female</option><option>Other</option></select>
+                    <select name="gender" className={selectCls}><option value="">— Select —</option><option>Male</option><option>Female</option><option>Other</option></select>
                   </div>
+                  <div><label className={labelCls}>Date of Birth</label><input name="date_of_birth" type="date" className={inputCls} /></div>
                   <div><label className={labelCls}>Guardian Name</label><input name="guardian_name" className={inputCls} placeholder="e.g. Patricia Johnson" /></div>
                   <div><label className={labelCls}>Guardian Phone</label><input name="guardian_phone" className={inputCls} placeholder="e.g. +232 76 000 001" /></div>
                   <div>
@@ -621,6 +631,24 @@ export function MergedStudentsClient({
                       <option value="female">Female</option>
                       <option value="other">Other</option>
                     </select>
+                  </div>
+                  <div>
+                    <label className={labelCls}>Phone</label>
+                    <input
+                      type="tel"
+                      value={editFormData.phone}
+                      onChange={e => setEditFormData({ ...editFormData, phone: e.target.value })}
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelCls}>Date of Birth</label>
+                    <input
+                      type="date"
+                      value={editFormData.date_of_birth}
+                      onChange={e => setEditFormData({ ...editFormData, date_of_birth: e.target.value })}
+                      className={inputCls}
+                    />
                   </div>
                   <div>
                     <label className={labelCls}>Blood Group</label>

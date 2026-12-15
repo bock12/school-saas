@@ -98,7 +98,9 @@ export function StudentDetailClient({ student, classOptions, tenant }: StudentDe
     first_name: student.first_name,
     last_name: student.last_name,
     email: student.email || '',
+    phone: student.phone || '',
     gender: student.gender || '',
+    date_of_birth: student.date_of_birth || '',
     guardian_name: student.guardian_name || '',
     guardian_phone: student.guardian_phone || '',
     guardian_email: student.guardian_email || '',
@@ -118,7 +120,9 @@ export function StudentDetailClient({ student, classOptions, tenant }: StudentDe
       fd.append('first_name', formData.first_name);
       fd.append('last_name', formData.last_name);
       fd.append('email', formData.email);
+      fd.append('phone', formData.phone);
       fd.append('gender', formData.gender);
+      fd.append('date_of_birth', formData.date_of_birth);
       fd.append('guardian_name', formData.guardian_name);
       fd.append('guardian_phone', formData.guardian_phone);
       fd.append('guardian_email', formData.guardian_email);
@@ -713,6 +717,24 @@ export function StudentDetailClient({ student, classOptions, tenant }: StudentDe
                       <option value="female">Female</option>
                       <option value="other">Other</option>
                     </select>
+                  </div>
+                  <div>
+                    <label className="text-xs text-[hsl(var(--text-tertiary))]">Phone</label>
+                    <input
+                      type="tel"
+                      value={formData.phone}
+                      onChange={e => setFormData({ ...formData, phone: e.target.value })}
+                      className="mt-1 w-full bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] rounded-lg px-3 py-2 text-sm text-[hsl(var(--text-primary))]"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-[hsl(var(--text-tertiary))]">Date of Birth</label>
+                    <input
+                      type="date"
+                      value={formData.date_of_birth}
+                      onChange={e => setFormData({ ...formData, date_of_birth: e.target.value })}
+                      className="mt-1 w-full bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] rounded-lg px-3 py-2 text-sm text-[hsl(var(--text-primary))]"
+                    />
                   </div>
                   <div>
                     <label className="text-xs text-[hsl(var(--text-tertiary))]">Blood Group</label>

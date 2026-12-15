@@ -93,6 +93,7 @@ export async function updateStudent(formData: FormData) {
       first_name: formData.get('first_name') as string,
       last_name: formData.get('last_name') as string,
       email: (formData.get('email') as string) || null,
+      phone: (formData.get('phone') as string) || null,
       gender: (formData.get('gender') as string) || null,
       guardian_name: (formData.get('guardian_name') as string) || null,
       guardian_phone: (formData.get('guardian_phone') as string) || null,

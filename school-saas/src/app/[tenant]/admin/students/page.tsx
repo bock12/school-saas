@@ -18,7 +18,7 @@ export default async function StudentsPage({ params }: { params: Promise<{ tenan
   const { data: studentsData } = await supabase
     .from('students')
     .select(`
-      id, first_name, last_name, admission_number, email, gender,
+      id, first_name, last_name, admission_number, email, phone, gender, date_of_birth,
       guardian_name, guardian_phone, guardian_email, guardian_relationship,
       address, blood_group, medical_notes,
       is_active, admitted_at, avatar_url,
@@ -54,7 +54,9 @@ export default async function StudentsPage({ params }: { params: Promise<{ tenan
       last_name: s.last_name,
       admission_number: s.admission_number || '—',
       email: s.email,
+      phone: s.phone,
       gender: s.gender,
+      date_of_birth: s.date_of_birth,
       guardian_name: s.guardian_name,
       guardian_phone: s.guardian_phone,
       guardian_email: s.guardian_email,
