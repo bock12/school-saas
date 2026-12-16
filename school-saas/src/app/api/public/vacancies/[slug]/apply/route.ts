@@ -15,7 +15,7 @@ export async function POST(
     const body = await request.json();
 
     // Verify vacancy exists and get its ID
-    const supabase = (await import('@/lib/supabase/server')).createClient();
+    const supabase = await (await import('@/lib/supabase/server')).createClient();
     const { data: vacancy } = await supabase
       .from('job_vacancies')
       .select('id')

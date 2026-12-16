@@ -72,6 +72,7 @@ const BLOCK_TYPE_META: Record<BlockType, { label: string; icon: React.ComponentT
   rich_text: { label: 'Rich Text / Article', icon: FileText, description: 'Prose article section for institutional announcements or policies' },
   gallery: { label: 'Photo Gallery', icon: ImageIcon, description: 'Grid of campus photos, facilities, and academic activities' },
   custom_html: { label: 'Custom HTML / Widget Embed', icon: Code, description: 'Raw embedded HTML, iframes, or custom third-party widgets' },
+  vacancies: { label: 'Job Vacancies', icon: Layers, description: 'Published recruitment opportunities and application listings' },
 };
 
 export default function SuperAdminCmsDashboardPage() {

@@ -1,11 +1,13 @@
 /**
  * Server Actions for Staff/HCM System
  * Works with teachers table (school_modules.sql) and staff_attendance table
+ * Also handles leave requests via approval_requests table and contract renewals
  */
 
 'use server';
 
 import { createAdminClient } from '@/lib/supabase/admin';
+import { revalidatePath } from 'next/cache';
 
 /**
  * Get teacher counts by type for dashboard KPIs
@@ -55,9 +57,10 @@ export async function getStaffDashboardStats(tenantId: string): Promise<{
   // Color mapping by department index
   const deptColors = ['bg-emerald-500', 'bg-purple-500', 'bg-blue-500', 'bg-amber-500', 'bg-rose-500', 'bg-cyan-500', 'bg-fuchsia-500', 'bg-violet-500'];
 
-  const departmentBreakdown = (departments ?? []).map((dept, idx) => {
-    const chair = dept.head_teacher
-      ? `${dept.head_teacher.first_name} ${dept.head_teacher.last_name}`.trim()
+  const departmentBreakdown = ((departments ?? []) as any[]).map((dept, idx) => {
+    const headTeacher = dept.head_teacher?.[0];
+    const chair = headTeacher
+      ? `${headTeacher.first_name} ${headTeacher.last_name}`.trim()
       : null;
     return {
       name: dept.name,
@@ -106,6 +109,7 @@ export async function getPendingLeaveRequests(tenantId: string, limit = 10): Pro
     type: string;
     dates: string;
     reason: string;
+    status: 'pending' | 'approved' | 'rejected';
   }>;
   count: number;
 }> {
@@ -122,7 +126,8 @@ export async function getPendingLeaveRequests(tenantId: string, limit = 10): Pro
       due_at,
       requester_name,
       metadata,
-      created_at
+      created_at,
+      status
     `, { count: 'exact' })
     .eq('tenant_id', tenantId)
     .eq('type', 'leave')
@@ -141,6 +146,7 @@ export async function getPendingLeaveRequests(tenantId: string, limit = 10): Pro
       type: metadata.leave_type ?? req.title ?? 'Leave Request',
       dates: metadata.date_range ?? metadata.dates ?? 'Pending',
       reason: metadata.reason ?? req.description ?? req.notes ?? '',
+      status: (req.status === 'approved' ? 'approved' : req.status === 'rejected' ? 'rejected' : 'pending') as 'pending' | 'approved' | 'rejected',
     };
   });
 
@@ -189,7 +195,7 @@ export async function getExpiringContracts(tenantId: string, daysThreshold = 30,
 
   // Filter teachers whose contracts are expiring within threshold
   // Assuming 3-year contracts - contracts expire 3 years after hire date
-  const contracts = (teachers ?? [])
+  const contracts = ((teachers ?? []) as any[])
     .map((t) => {
       const hireDate = t.hire_date ? new Date(t.hire_date) : null;
       if (!hireDate) return null;
@@ -202,18 +208,19 @@ export async function getExpiringContracts(tenantId: string, daysThreshold = 30,
 
       // Only include if expiring within threshold
       if (contractEnd <= thirtyDaysFromNow && daysLeft >= 0) {
+        const deptName = t.departments?.[0]?.name ?? 'Teacher';
         return {
           id: t.id,
           name: `${t.first_name} ${t.last_name}`,
-          role: t.department_id ? `${t.departments?.name ?? 'Teacher'} Department` : 'Teacher',
-          dept: t.departments?.name ?? 'General',
+          role: t.department_id ? `${deptName} Department` : 'Teacher',
+          dept: deptName,
           expiry: contractEnd.toISOString().split('T')[0],
           daysLeft,
         };
       }
       return null;
     })
-    .filter((c): c is typeof c[0] => c !== null)
+    .filter((c): c is NonNullable<typeof c> => c !== null)
     .slice(0, limit);
 
   return { contracts };
@@ -296,54 +303,134 @@ export async function getQuickRosterLinks(tenantId: string): Promise<{
 }
 
 /**
- * Get tenant information by ID
+ * Approve a pending leave request
+ * Updates the approval_requests entry status and resolves the request
  */
-export async function getTenantById(tenantId: string): Promise<{ id: string; name: string; slug: string } | null> {
+export async function approveLeaveRequest(
+  requestId: string,
+  tenantId: string,
+  reviewerId?: string,
+  notes?: string
+): Promise<{ success: boolean; error?: string }> {
   const supabase = await createAdminClient();
 
-  const { data, error } = await supabase
-    .from('tenants')
-    .select('id, name, slug')
-    .eq('id', tenantId)
-    .single();
+  const { error } = await supabase
+    .from('approval_requests')
+    .update({
+      status: 'approved',
+      resolved_at: new Date().toISOString(),
+      resolved_by: reviewerId || null,
+      notes: notes || null,
+    })
+    .eq('id', requestId)
+    .eq('status', 'pending')
+    .eq('tenant_id', tenantId);
 
-  if (error || !data) return null;
-  return data as { id: string; name: string; slug: string };
+  if (error) {
+    console.error('Error approving leave request:', error);
+    return { success: false, error: error.message };
+  }
+
+  // Revalidate relevant paths with tenant context
+  revalidatePath(`/${tenantId}/admin/staff/leave`);
+  revalidatePath(`/${tenantId}/admin/staff`);
+
+  return { success: true };
 }
 
 /**
- * Get job vacancies for a tenant (admin view)
+ * Reject a pending leave request
+ * Updates the approval_requests entry status with rejection reason
  */
-export async function getAdminVacanciesByTenant(tenantId: string, limit = 20): Promise<Array<{
-  id: string;
-  title: string;
-  department: { name: string } | null;
-  application_count: number;
-  status: string;
-  created_at: string;
-}>> {
+export async function rejectLeaveRequest(
+  requestId: string,
+  tenantId: string,
+  reason?: string,
+  reviewerId?: string,
+  notes?: string
+): Promise<{ success: boolean; error?: string }> {
   const supabase = await createAdminClient();
 
-  const { data } = await supabase
-    .from('job_vacancies')
-    .select(`
-      id,
-      title,
-      department:departments(name),
-      status,
-      created_at,
-      applications:job_applications(count)
-    `)
-    .eq('tenant_id', tenantId)
-    .order('created_at', { ascending: false })
-    .limit(limit);
+  const { error } = await supabase
+    .from('approval_requests')
+    .update({
+      status: 'rejected',
+      resolved_at: new Date().toISOString(),
+      resolved_by: reviewerId || null,
+      notes: notes || reason || null,
+    })
+    .eq('id', requestId)
+    .eq('status', 'pending')
+    .eq('tenant_id', tenantId);
 
-  return (data ?? []).map((v) => ({
-    id: v.id,
-    title: v.title,
-    department: v.department,
-    application_count: v.applications?.[0]?.count ?? 0,
-    status: v.status,
-    created_at: v.created_at,
-  }));
+  if (error) {
+    console.error('Error rejecting leave request:', error);
+    return { success: false, error: error.message };
+  }
+
+  // Revalidate relevant paths with tenant context
+  revalidatePath(`/${tenantId}/admin/staff/leave`);
+  revalidatePath(`/${tenantId}/admin/staff`);
+
+  return { success: true };
+}
+
+/**
+ * Review an expiring contract
+ * Supports renew, terminate, or extend actions
+ */
+export async function reviewContract(
+  teacherId: string,
+  tenantId: string,
+  action: 'renew' | 'terminate' | 'extend' | 'extend_to_end_of_year',
+  notes?: string
+): Promise<{ success: boolean; error?: string }> {
+  const supabase = await createAdminClient();
+
+  // Get current date info
+  const today = new Date();
+  let newEndDate: string;
+
+  if (action === 'renew') {
+    // Set new contract end date 3 years from now
+    newEndDate = new Date(today.getFullYear() + 3, today.getMonth(), today.getDate()).toISOString();
+  } else if (action === 'extend') {
+    // Set new contract end date 1 year from now
+    newEndDate = new Date(today.getFullYear() + 1, today.getMonth(), today.getDate()).toISOString();
+  } else if (action === 'extend_to_end_of_year') {
+    // Set to end of current academic year (approximately June 30)
+    const endOfYear = new Date(today.getFullYear() + (today.getMonth() >= 9 ? 1 : 0), 5, 30);
+    newEndDate = endOfYear.toISOString();
+  } else {
+    newEndDate = today.toISOString();
+  }
+
+  // Create an approval request for contract reviews
+  const { error } = await supabase
+    .from('approval_requests')
+    .insert({
+      tenant_id: tenantId,
+      title: `Contract ${action === 'terminate' ? 'Termination' : action === 'renew' ? 'Renewal' : 'Extension'} Request`,
+      description: `Teacher ID: ${teacherId}. Action: ${action}${notes ? `. Notes: ${notes}` : ''}`,
+      type: 'contract_review',
+      priority: 'medium',
+      status: 'pending',
+      metadata: {
+        teacher_id: teacherId,
+        action,
+        new_end_date: newEndDate,
+        notes,
+      },
+    });
+
+  if (error) {
+    console.error('Error creating contract review request:', error);
+    return { success: false, error: error.message };
+  }
+
+  // Revalidate relevant paths with tenant context
+  revalidatePath(`/${tenantId}/admin/staff/contracts`);
+  revalidatePath(`/${tenantId}/admin/staff`);
+
+  return { success: true };
 }

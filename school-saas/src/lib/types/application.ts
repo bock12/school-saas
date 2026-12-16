@@ -52,6 +52,8 @@ export interface JobApplication {
     slug: string;
     type: string;
     tenant_id: string;
+    department_id?: string | null;
+    location?: string | null;
   } | null;
   reviewer?: {
     id: string;

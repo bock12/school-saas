@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
+import { useParams } from 'next/navigation';
 import {
   Users, Search, Filter, Plus, Mail, Phone, MoreVertical, CheckCircle2,
   ChevronRight, Building, Award, Clock, LayoutGrid, Table as TableIcon,
@@ -141,6 +142,9 @@ const mockStaffDirectory: Employee[] = [
 ];
 
 export default function UnifiedStaffDirectoryPage() {
+  const params = useParams();
+  const tenant = params.tenant as string;
+
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'teaching' | 'support'>('all');
   const [departmentFilter, setDepartmentFilter] = useState('All');
@@ -181,7 +185,7 @@ export default function UnifiedStaffDirectoryPage() {
               <span className="hidden sm:inline">Export CSV</span>
             </button>
             <Link
-              href="/admin/staff/employees"
+              href={`/${tenant}/admin/staff/employees`}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[hsl(var(--accent))] hover:opacity-90 text-white text-xs font-bold shadow-md shadow-[hsl(var(--accent)/0.25)] transition-all shrink-0"
             >
               <UserPlus className="w-4 h-4" />
@@ -403,7 +407,7 @@ export default function UnifiedStaffDirectoryPage() {
 
               {/* Card Footer: 360 Profile CTA */}
               <Link
-                href={`/admin/staff/${emp.id}`}
+                href={`/${tenant}/admin/staff/${emp.id}`}
                 className="w-full py-2 rounded-xl bg-[hsl(var(--bg-secondary))] hover:bg-[hsl(var(--accent))] hover:text-white border border-[hsl(var(--border))] hover:border-transparent text-xs font-bold text-[hsl(var(--text-primary))] transition-all flex items-center justify-center gap-1.5 shadow-sm"
               >
                 <span>View 360° Profile</span>
@@ -481,7 +485,7 @@ export default function UnifiedStaffDirectoryPage() {
                     </td>
                     <td className="px-5 py-3.5 whitespace-nowrap">
                       <Link
-                        href={`/admin/staff/${emp.id}`}
+                        href={`/${tenant}/admin/staff/${emp.id}`}
                         className="text-xs font-bold text-[hsl(var(--accent))] hover:underline flex items-center gap-1"
                       >
                         360° Profile <ChevronRight className="w-3 h-3" />

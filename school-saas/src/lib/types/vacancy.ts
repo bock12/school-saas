@@ -25,6 +25,7 @@ export interface JobVacancy {
   salary_period: SalaryPeriod | null;
   employment_type: EmploymentType | null;
   location: string | null;
+  position: string | null;
   is_remote: boolean;
   application_deadline: string | null; // ISO date string
   max_applications: number | null;
@@ -55,6 +56,9 @@ export interface JobVacancy {
     logo_url: string | null;
   } | null;
   application_count?: number;
+  _count?: {
+    applications: number;
+  };
 }
 
 export interface JobVacancyListParams {

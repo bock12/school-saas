@@ -142,7 +142,7 @@ export default function TeachersPage() {
               </div>
 
               <Link
-                href={`/admin/staff/${t.id}`}
+                href={`/${tenant}/admin/staff/${t.id}`}
                 className="w-full py-2 px-3 rounded-xl bg-[hsl(var(--accent)/0.1)] hover:bg-[hsl(var(--accent))] text-[hsl(var(--accent))] hover:text-white transition-all text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm active:scale-95"
               >
                 <Eye className="w-3.5 h-3.5" />
@@ -192,7 +192,7 @@ export default function TeachersPage() {
                     </td>
                     <td className="px-5 py-3.5 text-right whitespace-nowrap">
                       <Link
-                        href={`/admin/staff/${t.id}`}
+                        href={`/${tenant}/admin/staff/${t.id}`}
                         className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[hsl(var(--accent)/0.12)] text-[hsl(var(--accent))] hover:bg-[hsl(var(--accent))] hover:text-white transition-all text-xs font-bold"
                       >
                         <Eye className="w-3.5 h-3.5" /> 360° Profile

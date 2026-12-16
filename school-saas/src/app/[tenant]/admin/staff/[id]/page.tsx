@@ -120,6 +120,11 @@ export default function EmployeeDetailPage() {
     { id: 'access', label: 'Security & Access', icon: Shield },
   ];
 
+  // Tenant-aware navigation handlers
+  const goBackToEmployees = () => {
+    router.push(`/${tenant}/admin/staff/employees`);
+  };
+
   const handleOpenEditModal = () => {
     setEditFormData({ ...employee });
     setIsEditModalOpen(true);
@@ -162,7 +167,7 @@ export default function EmployeeDetailPage() {
         <div className="flex items-center gap-3">
           <button
             type="button"
-            onClick={() => router.push(`/admin/staff/employees`)}
+            onClick={goBackToEmployees}
             className="w-9 h-9 rounded-xl flex items-center justify-center bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] hover:bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] transition-colors shrink-0"
             title="Back to Employee Registry"
           >
@@ -170,9 +175,9 @@ export default function EmployeeDetailPage() {
           </button>
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-xs text-[hsl(var(--text-tertiary))]">
-              <Link href="/admin/staff" className="hover:text-[hsl(var(--text-secondary))] transition-colors">HCM</Link>
+              <Link href={`/${tenant}/admin/staff`} className="hover:text-[hsl(var(--text-secondary))] transition-colors">HCM</Link>
               <span>/</span>
-              <Link href="/admin/staff/employees" className="hover:text-[hsl(var(--text-secondary))] transition-colors">Employees</Link>
+              <Link href={`/${tenant}/admin/staff/employees`} className="hover:text-[hsl(var(--text-secondary))] transition-colors">Employees</Link>
               <span>/</span>
               <span className="text-[hsl(var(--text-secondary))] font-bold">{employee.first_name} {employee.last_name}</span>
             </div>
@@ -185,7 +190,7 @@ export default function EmployeeDetailPage() {
         {/* Header Action Buttons */}
         <div className="flex items-center gap-2 flex-wrap">
           <Link
-            href={`/admin/communication/internal`}
+            href={`/${tenant}/admin/communication/internal`}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] hover:bg-[hsl(var(--bg-tertiary))] text-xs font-semibold text-[hsl(var(--text-primary))] transition-colors shadow-sm"
           >
             <MessageSquare className="w-3.5 h-3.5 text-[hsl(var(--accent))]" />

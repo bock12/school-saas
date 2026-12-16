@@ -103,14 +103,14 @@ export default async function StaffDashboardPage({
 
         <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
           <Link
-            href="/admin/staff/employees"
+            href={`/${tenant}/admin/staff/employees`}
             className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[hsl(var(--accent))] hover:opacity-90 text-white text-xs sm:text-sm font-bold shadow-lg shadow-[hsl(var(--accent)/0.25)] transition-all active:scale-95 shrink-0"
           >
             <UserPlus className="w-4 h-4" />
             <span>Add Employee</span>
           </Link>
           <Link
-            href="/admin/staff/attendance"
+            href={`/${tenant}/admin/staff/attendance`}
             className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[hsl(var(--bg-secondary))] hover:bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-primary))] text-xs sm:text-sm font-bold transition-all active:scale-95 shrink-0"
           >
             <CheckSquare className="w-4 h-4 text-[hsl(var(--accent))]" />
@@ -216,6 +216,7 @@ export default async function StaffDashboardPage({
 
       {/* SECTION 2: Functional Module Hub - Renders directly (data-driven) */}
       <ModuleHub
+        tenant={tenant}
         totalTeachers={dashboardStats.totalTeachers}
         departmentBreakdown={dashboardStats.departmentBreakdown}
         vacancyCount={dashboardStats.vacancyCount}
@@ -226,6 +227,7 @@ export default async function StaffDashboardPage({
 
       {/* SECTION 3: Action Center - Client Component for interactive approvals */}
       <ActionCenterClient
+        tenant={tenant}
         pendingLeaveRequests={leaveData.requests as PendingLeaveRequest[]}
         expiringContracts={contractsData.contracts as ExpiringContract[]}
       />
@@ -237,6 +239,7 @@ export default async function StaffDashboardPage({
  * Module Hub - Pure presentational component that can render on server
  */
 function ModuleHub({
+  tenant,
   totalTeachers,
   departmentBreakdown,
   vacancyCount,
@@ -244,6 +247,7 @@ function ModuleHub({
   expiringContractCount,
   employeesOnCampus,
 }: {
+  tenant: string;
   totalTeachers: number;
   departmentBreakdown: StaffDashboardStats['departmentBreakdown'];
   vacancyCount: number;
@@ -257,7 +261,7 @@ function ModuleHub({
       title: 'Staff Directory',
       count: `${totalTeachers} Employees`,
       desc: 'Unified master roster of teaching faculty and support personnel',
-      href: '/admin/staff/employees',
+      href: `/${tenant}/admin/staff/employees`,
       icon: Users,
       color: 'from-blue-500/15 to-blue-600/5 text-blue-400 border-blue-500/20',
       badge: 'Unified',
@@ -267,7 +271,7 @@ function ModuleHub({
       title: 'Department Structure',
       count: `${departmentBreakdown.length} Departments`,
       desc: 'Organize academic faculties, administrative branches and department chairs',
-      href: '/admin/staff/departments',
+      href: `/${tenant}/admin/staff/departments`,
       icon: Layers,
       color: 'from-purple-500/15 to-purple-600/5 text-purple-400 border-purple-500/20',
       badge: 'Active',
@@ -277,7 +281,7 @@ function ModuleHub({
       title: 'Positions & Roles',
       count: '14 Positions',
       desc: 'Job architecture, structural titles and permission scope mapping',
-      href: '/admin/staff/positions',
+      href: `/${tenant}/admin/staff/positions`,
       icon: BookOpen,
       color: 'from-teal-500/15 to-teal-600/5 text-teal-400 border-teal-500/20',
       badge: 'RBAC Mapped',
@@ -287,7 +291,7 @@ function ModuleHub({
       title: 'Live Attendance',
       count: '95.2% Today',
       desc: 'Real-time biometric gates, RFID turnstiles and geotagged check-ins',
-      href: '/admin/staff/attendance',
+      href: `/${tenant}/admin/staff/attendance`,
       icon: CalendarCheck,
       color: 'from-emerald-500/15 to-emerald-600/5 text-emerald-400 border-emerald-500/20',
       badge: `${employeesOnCampus} Present`,
@@ -297,7 +301,7 @@ function ModuleHub({
       title: 'Leave & Absence Desk',
       count: `${pendingLeaveCount} Pending`,
       desc: 'Leave requests approval workflows, medical leaves and annual quotas',
-      href: '/admin/staff/leave',
+      href: `/${tenant}/admin/staff/leave`,
       icon: Clock,
       color: 'from-amber-500/15 to-amber-600/5 text-amber-400 border-amber-500/20',
       badge: pendingLeaveCount > 0 ? 'Action Needed' : 'Review',
@@ -307,7 +311,7 @@ function ModuleHub({
       title: 'Contracts & Compliance',
       count: `${expiringContractCount} Expiring`,
       desc: 'Employment agreements, tenure compliance and upcoming renewals',
-      href: '/admin/staff/contracts',
+      href: `/${tenant}/admin/staff/contracts`,
       icon: ClipboardList,
       color: 'from-rose-500/15 to-rose-600/5 text-rose-400 border-rose-500/20',
       badge: expiringContractCount > 0 ? '< 30 Days' : 'Current',
@@ -317,7 +321,7 @@ function ModuleHub({
       title: 'Recruitment & Hiring',
       count: `${vacancyCount} Vacancies`,
       desc: 'Job postings, candidate screening pipelines and onboarding offers',
-      href: '/admin/staff/recruitment',
+      href: `/${tenant}/admin/staff/recruitment`,
       icon: Briefcase,
       color: 'from-indigo-500/15 to-indigo-600/5 text-indigo-400 border-indigo-500/20',
       badge: vacancyCount > 0 ? 'Openings' : 'No Openings',
@@ -327,7 +331,7 @@ function ModuleHub({
       title: 'Payroll & Compensation',
       count: 'Grade Scales',
       desc: 'Salary bands, tax identifiers, pension codes and bank ledger files',
-      href: '/admin/staff/payroll',
+      href: `/${tenant}/admin/staff/payroll`,
       icon: DollarSign,
       color: 'from-green-500/15 to-green-600/5 text-green-400 border-green-500/20',
       badge: 'Cycle Ready',

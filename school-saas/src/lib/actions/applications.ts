@@ -97,7 +97,7 @@ export async function getApplicationById(id: string, email?: string): Promise<Jo
     .from('job_applications')
     .select(`
       *,
-      vacancy:job_vacancies(id, title, slug, type, tenant_id, department_id),
+      vacancy:job_vacancies(id, title, slug, type, tenant_id, department_id, location),
       reviewer:profiles!job_applications_reviewed_by_fkey(id, first_name, last_name, email)
     `)
     .eq('id', id);
@@ -119,11 +119,12 @@ export async function getApplicationById(id: string, email?: string): Promise<Jo
 export async function getApplicationsForVacancy(vacancyId: string, params: {
   tenantId: string;
   status?: ApplicationStatus;
+  search?: string;
   limit?: number;
   offset?: number;
 } = { tenantId: '' }): Promise<{ applications: JobApplication[]; count: number }> {
   const supabase = await createAdminClient();
-  const { tenantId, status, limit = 50, offset = 0 } = params;
+  const { tenantId, status, search, limit = 50, offset = 0 } = params;
 
   if (!tenantId) return { applications: [], count: 0 };
 
@@ -141,6 +142,7 @@ export async function getApplicationsForVacancy(vacancyId: string, params: {
     .from('job_applications')
     .select(`
       *,
+      vacancy:job_vacancies(id, title, slug, type, tenant_id, department_id, location),
       reviewer:profiles!job_applications_reviewed_by_fkey(id, first_name, last_name, email)
     `, { count: 'exact' })
     .eq('vacancy_id', vacancyId)
@@ -149,6 +151,7 @@ export async function getApplicationsForVacancy(vacancyId: string, params: {
     .range(offset, offset + limit - 1);
 
   if (status) query = query.eq('status', status);
+  if (search) query = query.or(`first_name.ilike.%${search}%,last_name.ilike.%${search}%,email.ilike.%${search}%`);
 
   const { data, error, count } = await query;
 
@@ -179,7 +182,7 @@ export async function getAllApplications(tenantId: string, params: {
     .from('job_applications')
     .select(`
       *,
-      vacancy:job_vacancies(id, title, slug, type),
+      vacancy:job_vacancies(id, title, slug, type, location),
       reviewer:profiles!job_applications_reviewed_by_fkey(id, first_name, last_name, email)
     `, { count: 'exact' })
     .eq('tenant_id', tenantId)
@@ -235,7 +238,7 @@ export async function updateApplicationStatus(
     .eq('id', id)
     .select(`
       *,
-      vacancy:job_vacancies(id, title, slug, type, tenant_id),
+      vacancy:job_vacancies(id, title, slug, type, tenant_id, location),
       reviewer:profiles!job_applications_reviewed_by_fkey(id, first_name, last_name, email)
     `)
     .single();
@@ -337,4 +340,68 @@ export async function getApplicationStats(vacancyId: string, tenantId: string): 
   });
 
   return { total: total || 0, byStatus };
+}
+
+/**
+ * Review and update an application (approve/reject/hire)
+ * Admin action for the applicants page
+ */
+export async function reviewApplication(
+  id: string,
+  status: ApplicationStatus,
+  reviewNotes?: string
+): Promise<{ application: JobApplication | null; error: string | null }> {
+  const supabase = await createAdminClient();
+  const user = (await supabase.auth.getUser()).data.user;
+  const reviewerId = user?.id;
+
+  const updateData: Record<string, unknown> = {};
+
+  // Set status
+  updateData.status = status;
+
+  // Add review notes if provided
+  if (reviewNotes) {
+    updateData.review_notes = reviewNotes;
+  }
+
+  // Auto-set reviewer info
+  if (reviewerId) {
+    updateData.reviewed_by = reviewerId;
+    updateData.reviewed_at = new Date().toISOString();
+  }
+
+  // Auto-set interview_date if status is under_review
+  if (status === 'under_review') {
+    updateData.interview_date = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
+  }
+
+  const { data, error } = await supabase
+    .from('job_applications')
+    .update(updateData)
+    .eq('id', id)
+    .select(`
+      *,
+      vacancy:job_vacancies(id, title, slug, type, tenant_id, department_id, location),
+      reviewer:profiles!job_applications_reviewed_by_fkey(id, first_name, last_name, email)
+    `)
+    .single();
+
+  if (error) {
+    console.error('Error reviewing application:', error);
+    return { application: null, error: error.message };
+  }
+
+  // Revalidate relevant paths
+  const appData = data as JobApplication;
+  const tenantId = appData.vacancy?.tenant_id;
+  if (tenantId) {
+    revalidatePath(`/${tenantId}/admin/staff/recruitment`);
+    revalidatePath(`/${tenantId}/admin/staff/applicants`);
+    if (appData.vacancy_id) {
+      revalidatePath(`/${tenantId}/admin/staff/recruitment/${appData.vacancy_id}/applications`);
+    }
+  }
+
+  return { application: data as JobApplication, error: null };
 }

@@ -177,7 +177,7 @@ export function VacancyDetailClient({ vacancy }: VacancyDetailClientProps) {
                 aria-selected={activeTab === tab.id}
                 aria-controls={`panel-${tab.id}`}
                 id={`tab-${tab.id}`}
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => setActiveTab(tab.id as 'requirements' | 'overview' | 'apply')}
                 className={`flex items-center gap-2 px-6 py-4 text-sm font-medium transition-colors border-b-2 -mb-px ${
                   activeTab === tab.id
                     ? 'text-primary'

@@ -1,6 +1,6 @@
 /**
  * Action Center Client Component
- * Handles leave approvals and expiring contracts with local state
+ * Handles leave approvals and expiring contracts with server action integration
  */
 
 'use client';
@@ -8,33 +8,75 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import {
-  Clock, ClipboardList, Check, XCircle, ArrowRight, Calendar, TrendingUp, AlertTriangle
+  Clock, ClipboardList, Check, XCircle, ArrowRight, Calendar, TrendingUp, AlertTriangle,
+  CheckCircle2, RefreshCw, FileText, Shield, Plus
 } from 'lucide-react';
+import { approveLeaveRequest, rejectLeaveRequest, reviewContract } from '@/lib/actions/staff';
 import type { PendingLeaveRequest, ExpiringContract } from '@/lib/types/staff';
 
 interface ActionCenterClientProps {
+  tenant: string;
   pendingLeaveRequests: PendingLeaveRequest[];
   expiringContracts: ExpiringContract[];
 }
 
 export function ActionCenterClient({
+  tenant,
   pendingLeaveRequests,
   expiringContracts,
 }: ActionCenterClientProps) {
   const [approvedLeaves, setApprovedLeaves] = useState<string[]>([]);
   const [rejectedLeaves, setRejectedLeaves] = useState<string[]>([]);
+  const [processedContracts, setProcessedContracts] = useState<string[]>([]);
+  const [actionInProgress, setActionInProgress] = useState<string | null>(null);
 
-  const handleApproveLeave = (id: string) => {
-    setApprovedLeaves(prev => [...prev, id]);
+  const handleApproveLeave = async (id: string, name: string) => {
+    setActionInProgress(id);
+    const result = await approveLeaveRequest(id, tenant, undefined, `Approved for ${name}`);
+    if (result.success) {
+      setApprovedLeaves(prev => [...prev, id]);
+    }
+    setActionInProgress(null);
   };
 
-  const handleRejectLeave = (id: string) => {
-    setRejectedLeaves(prev => [...prev, id]);
+  const handleRejectLeave = async (id: string, reason?: string) => {
+    setActionInProgress(id);
+    const result = await rejectLeaveRequest(id, tenant, reason);
+    if (result.success) {
+      setRejectedLeaves(prev => [...prev, id]);
+    }
+    setActionInProgress(null);
+  };
+
+  const handleRenewContract = async (teacherId: string) => {
+    setActionInProgress(teacherId);
+    await reviewContract(teacherId, tenant, 'renew');
+    setProcessedContracts(prev => [...prev, teacherId]);
+    setActionInProgress(null);
+  };
+
+  const handleExtendContract = async (teacherId: string) => {
+    setActionInProgress(teacherId);
+    await reviewContract(teacherId, tenant, 'extend');
+    setProcessedContracts(prev => [...prev, teacherId]);
+    setActionInProgress(null);
+  };
+
+  const handleTerminateContract = async (teacherId: string) => {
+    setActionInProgress(teacherId);
+    await reviewContract(teacherId, tenant, 'terminate');
+    setProcessedContracts(prev => [...prev, teacherId]);
+    setActionInProgress(null);
   };
 
   // Filter out already processed leaves
   const activeLeaveRequests = pendingLeaveRequests.filter(
     req => !approvedLeaves.includes(req.id) && !rejectedLeaves.includes(req.id)
+  );
+
+  // Filter out already processed contracts
+  const activeContracts = expiringContracts.filter(
+    contract => !processedContracts.includes(contract.id)
   );
 
   return (
@@ -47,7 +89,7 @@ export function ActionCenterClient({
             Leave & Absence Desk
           </h3>
           <Link
-            href="/admin/staff/leave"
+            href={`/${tenant}/admin/staff/leave`}
             className="inline-flex items-center gap-1.5 text-xs font-bold text-[hsl(var(--accent))] hover:underline"
           >
             View All Requests
@@ -85,26 +127,26 @@ export function ActionCenterClient({
                   </div>
                   <div className="flex flex-col sm:flex-row gap-2">
                     <button
-                      onClick={() => handleRejectLeave(request.id)}
-                      disabled={rejectedLeaves.includes(request.id)}
+                      onClick={() => handleRejectLeave(request.id, request.reason)}
+                      disabled={actionInProgress === request.id}
                       className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
                         rejectedLeaves.includes(request.id)
                           ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
                           : 'bg-rose-500/10 text-rose-400 hover:bg-rose-500/20'
                       }`}
                     >
-                      Reject
+                      {actionInProgress === request.id ? '...' : 'Reject'}
                     </button>
                     <button
-                      onClick={() => handleApproveLeave(request.id)}
-                      disabled={approvedLeaves.includes(request.id)}
+                      onClick={() => handleApproveLeave(request.id, request.name)}
+                      disabled={actionInProgress === request.id}
                       className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
                         approvedLeaves.includes(request.id)
                           ? 'bg-emerald-100 text-emerald-400 cursor-not-allowed'
                           : 'bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20'
                       }`}
                     >
-                      Approve
+                      {actionInProgress === request.id ? '...' : 'Approve'}
                     </button>
                   </div>
                 </div>
@@ -122,7 +164,7 @@ export function ActionCenterClient({
             Contracts & Compliance
           </h3>
           <Link
-            href="/admin/staff/contracts"
+            href={`/${tenant}/admin/staff/contracts`}
             className="inline-flex items-center gap-1.5 text-xs font-bold text-[hsl(var(--accent))] hover:underline"
           >
             Review All
@@ -130,14 +172,14 @@ export function ActionCenterClient({
           </Link>
         </div>
 
-        {expiringContracts.length === 0 ? (
+        {activeContracts.length === 0 ? (
           <div className="text-center py-8 text-[hsl(var(--text-tertiary))]">
             <p className="mb-2">All contracts current</p>
             <TrendingUp className="w-8 h-8 mx-auto opacity-50" />
           </div>
         ) : (
           <div className="space-y-3">
-            {expiringContracts.map(contract => (
+            {activeContracts.map(contract => (
               <div
                 key={contract.id}
                 className="glass-card p-4 rounded-xl border border-[hsl(var(--border))] hover:shadow-md transition-shadow"
@@ -153,13 +195,29 @@ export function ActionCenterClient({
                       <span>Expires: {contract.expiry}</span>
                     </div>
                   </div>
-                  <Link
-                    href={`/admin/staff/contracts/${contract.id}`}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-[hsl(var(--accent))] text-white hover:opacity-90 transition-all"
-                  >
-                    Review
-                    <ArrowRight className="w-3 h-3" />
-                  </Link>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <button
+                      onClick={() => handleRenewContract(contract.id)}
+                      disabled={actionInProgress === contract.id}
+                      className="px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 transition-all"
+                    >
+                      {actionInProgress === contract.id ? '...' : 'Renew'}
+                    </button>
+                    <button
+                      onClick={() => handleExtendContract(contract.id)}
+                      disabled={actionInProgress === contract.id}
+                      className="px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-500/10 text-amber-400 hover:bg-amber-500/20 transition-all"
+                    >
+                      Extend
+                    </button>
+                    <button
+                      onClick={() => handleTerminateContract(contract.id)}
+                      disabled={actionInProgress === contract.id}
+                      className="px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 transition-all"
+                    >
+                      Termination
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}

@@ -1,12 +1,12 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useParams } from 'next/navigation';
 import {
   LayoutDashboard, Users, Layers, BookOpen, CalendarCheck, Clock,
   BarChart3, DollarSign, FileText, ClipboardList, Award, LayoutGrid, Briefcase
 } from 'lucide-react';
-import { useRef, useEffect } from 'react';
+import { useRef, useEffect, useMemo } from 'react';
 
 interface HCMHeaderProps {
   title?: string;
@@ -15,23 +15,6 @@ interface HCMHeaderProps {
   actionButton?: React.ReactNode;
 }
 
-const HCM_TABS = [
-  { label: 'Overview', href: '/admin/staff', icon: LayoutDashboard, exact: true },
-  { label: 'Staff Directory', href: '/admin/staff/employees', icon: Users },
-  { label: 'Attendance', href: '/admin/staff/attendance', icon: CalendarCheck },
-  { label: 'Leave', href: '/admin/staff/leave', icon: Clock },
-  { label: 'Recruitment', href: '/admin/staff/recruitment', icon: Briefcase },
-  { label: 'Departments', href: '/admin/staff/departments', icon: Layers },
-  { label: 'Positions', href: '/admin/staff/positions', icon: BookOpen },
-  { label: 'Contracts', href: '/admin/staff/contracts', icon: ClipboardList },
-  { label: 'Payroll', href: '/admin/staff/payroll', icon: DollarSign },
-  { label: 'Performance', href: '/admin/staff/performance', icon: BarChart3 },
-  { label: 'Training', href: '/admin/staff/training', icon: Award },
-  { label: 'Documents', href: '/admin/staff/documents', icon: FileText },
-  { label: 'Bulk Ops', href: '/admin/staff/bulk', icon: LayoutGrid },
-  { label: 'Reports', href: '/admin/staff/reports', icon: BarChart3 },
-];
-
 export function HCMHeader({
   title = 'Human Capital Management (HCM)',
   subtitle = 'Unified workforce directory, attendance logs, department structures, and contract compliance.',
@@ -39,7 +22,27 @@ export function HCMHeader({
   actionButton
 }: HCMHeaderProps) {
   const pathname = usePathname();
+  const params = useParams();
+  const tenant = params?.tenant as string || '';
   const tabsContainerRef = useRef<HTMLDivElement>(null);
+
+  // Generate tenant-aware tabs
+  const HCM_TABS = useMemo(() => [
+    { label: 'Overview', href: `/${tenant}/admin/staff`, icon: LayoutDashboard, exact: true },
+    { label: 'Staff Directory', href: `/${tenant}/admin/staff/employees`, icon: Users },
+    { label: 'Attendance', href: `/${tenant}/admin/staff/attendance`, icon: CalendarCheck },
+    { label: 'Leave', href: `/${tenant}/admin/staff/leave`, icon: Clock },
+    { label: 'Recruitment', href: `/${tenant}/admin/staff/recruitment`, icon: Briefcase },
+    { label: 'Departments', href: `/${tenant}/admin/staff/departments`, icon: Layers },
+    { label: 'Positions', href: `/${tenant}/admin/staff/positions`, icon: BookOpen },
+    { label: 'Contracts', href: `/${tenant}/admin/staff/contracts`, icon: ClipboardList },
+    { label: 'Payroll', href: `/${tenant}/admin/staff/payroll`, icon: DollarSign },
+    { label: 'Performance', href: `/${tenant}/admin/staff/performance`, icon: BarChart3 },
+    { label: 'Training', href: `/${tenant}/admin/staff/training`, icon: Award },
+    { label: 'Documents', href: `/${tenant}/admin/staff/documents`, icon: FileText },
+    { label: 'Bulk Ops', href: `/${tenant}/admin/staff/bulk`, icon: LayoutGrid },
+    { label: 'Reports', href: `/${tenant}/admin/staff/reports`, icon: BarChart3 },
+  ], [tenant]);
 
   // Auto-scroll active tab into view on mobile
   useEffect(() => {

@@ -157,6 +157,11 @@ ALTER TABLE public.job_applications ENABLE ROW LEVEL SECURITY;
 -- 5.1 JOB VACANCIES POLICIES
 -- ============================================================
 
+DROP POLICY IF EXISTS "Public read published vacancies" ON public.job_vacancies;
+DROP POLICY IF EXISTS "Tenant users view vacancies" ON public.job_vacancies;
+DROP POLICY IF EXISTS "School admins manage vacancies" ON public.job_vacancies;
+DROP POLICY IF EXISTS "Super admins manage vacancies" ON public.job_vacancies;
+
 -- Public read access for published vacancies (landing page, school page, job board)
 CREATE POLICY "Public read published vacancies"
   ON public.job_vacancies FOR SELECT TO anon, authenticated
@@ -183,6 +188,12 @@ CREATE POLICY "Super admins manage vacancies"
 -- ============================================================
 -- 5.2 JOB APPLICATIONS POLICIES
 -- ============================================================
+
+DROP POLICY IF EXISTS "Public submit applications" ON public.job_applications;
+DROP POLICY IF EXISTS "Applicants view own applications" ON public.job_applications;
+DROP POLICY IF EXISTS "Tenant users view applications" ON public.job_applications;
+DROP POLICY IF EXISTS "School admins manage applications" ON public.job_applications;
+DROP POLICY IF EXISTS "Super admins manage applications" ON public.job_applications;
 
 -- Public can submit applications to published vacancies
 CREATE POLICY "Public submit applications"

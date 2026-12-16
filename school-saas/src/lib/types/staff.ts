@@ -132,6 +132,7 @@ export interface PendingLeaveRequest {
   type: string;
   dates: string;
   reason: string;
+  status: 'pending' | 'approved' | 'rejected';
 }
 
 export interface ExpiringContract {

@@ -58,12 +58,15 @@ export async function getVacancyById(id: string): Promise<JobVacancy | null> {
 export async function getPublishedVacancies(params: {
   featured?: boolean;
   show_on_landing?: boolean;
+  status?: VacancyStatus;
   limit?: number;
   offset?: number;
   type?: VacancyType;
+  order_by?: 'published_at' | 'created_at' | 'application_deadline' | 'title';
+  order_direction?: 'asc' | 'desc';
 } = {}): Promise<JobVacancy[]> {
   const supabase = await createClient();
-  const { featured, show_on_landing = true, limit = 10, offset = 0, type } = params;
+  const { featured, show_on_landing = true, limit = 10, offset = 0, type, order_by = 'published_at', order_direction = 'desc' } = params;
 
   let query = supabase
     .from('job_vacancies')
@@ -72,9 +75,9 @@ export async function getPublishedVacancies(params: {
       department:departments(id, name, code),
       tenant:tenants(id, name, slug, logo_url)
     `)
-    .eq('status', 'published')
+    .eq('status', params.status ?? 'published')
     .eq('show_on_landing', show_on_landing)
-    .order('published_at', { ascending: false })
+    .order(order_by, { ascending: order_direction === 'asc' })
     .range(offset, offset + limit - 1);
 
   if (featured !== undefined) {
@@ -155,24 +158,55 @@ export async function getAdminVacancies(params: {
 
   if (!tenantId) return { vacancies: [], count: 0 };
 
-  let query = supabase
-    .from('job_vacancies')
-    .select(`
-      *,
-      department:departments(id, name, code)
-    `, { count: 'exact' })
-    .eq('tenant_id', tenantId);
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(tenantId);
+  let resolvedTenantId = tenantId;
+  if (!isUuid) {
+    const { data: tenant } = await supabase.from('tenants').select('id').eq('slug', tenantId).maybeSingle();
+    if (!tenant) return { vacancies: [], count: 0 };
+    resolvedTenantId = tenant.id;
+  }
 
-  if (status) query = query.eq('status', status);
-  if (type) query = query.eq('type', type);
-  if (search) query = query.ilike('title', `%${search}%`);
+  const buildQuery = (includeDepartment: boolean) => {
+    let query: any = supabase
+      .from('job_vacancies')
+      .select(includeDepartment ? '*, department:departments(id, name, code)' : '*', { count: 'exact' })
+      .eq('tenant_id', resolvedTenantId);
 
-  query = query.order(order_by, { ascending: order_direction === 'asc' }).range(offset, offset + limit - 1);
+    if (status) query = query.eq('status', status);
+    if (type) query = query.eq('type', type);
+    if (search) query = query.ilike('title', `%${search}%`);
 
-  const { data, error, count } = await query;
+    return query.order(order_by, { ascending: order_direction === 'asc' }).range(offset, offset + limit - 1);
+  };
+
+  let result = await buildQuery(true);
+  const relationshipUnavailable = result.error && (
+    result.error.message?.toLowerCase().includes('relationship') ||
+    result.error.message?.toLowerCase().includes('departments')
+  );
+
+  // Older databases may have the vacancy table but not the PostgREST
+  // relationship cache yet. The list still works without department data.
+  if (relationshipUnavailable) {
+    result = await buildQuery(false);
+  }
+
+  const { data, error, count } = result;
 
   if (error) {
-    console.error('Error fetching admin vacancies:', error);
+    console.error('Error fetching admin vacancies:', {
+      message: error?.message ?? String(error),
+      code: error?.code ?? null,
+      details: error?.details ?? null,
+      hint: error?.hint ?? null,
+      serialized: (() => {
+        try {
+          return JSON.stringify(error);
+        } catch {
+          return null;
+        }
+      })(),
+    });
     return { vacancies: [], count: 0 };
   }
 

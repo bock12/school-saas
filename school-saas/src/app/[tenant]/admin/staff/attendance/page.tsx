@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
+import { useParams } from 'next/navigation';
 import {
   CalendarCheck, Search, Clock, ShieldAlert, CheckCircle2,
   AlertTriangle, Filter, Download, UserCheck, Smartphone, Wifi,
@@ -145,6 +146,9 @@ const initialAttendanceData: StaffAttendanceRecord[] = [
 ];
 
 export default function StaffAttendancePage() {
+  const params = useParams();
+  const tenant = params.tenant as string;
+
   const [attendanceList, setAttendanceList] = useState<StaffAttendanceRecord[]>(initialAttendanceData);
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
   const [search, setSearch] = useState('');
@@ -350,7 +354,7 @@ export default function StaffAttendancePage() {
         actionButton={
           <div className="flex items-center gap-2 flex-wrap">
             <Link
-              href="/admin/staff/attendance/kiosk"
+              href={`/${tenant}/admin/staff/attendance/kiosk`}
               target="_blank"
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] hover:bg-[hsl(var(--bg-tertiary))] text-xs font-bold text-[hsl(var(--text-primary))] transition-colors shadow-sm cursor-pointer"
               title="Open Fullscreen Tablet Kiosk Station in New Tab"

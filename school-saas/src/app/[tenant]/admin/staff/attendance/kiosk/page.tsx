@@ -170,7 +170,7 @@ export default function StandaloneAttendanceKioskPage() {
       <div className="flex items-center justify-between border-b border-[hsl(var(--border))] pb-4 z-10">
         <div className="flex items-center gap-3">
           <Link
-            href="/admin/staff/attendance"
+            href={`/${tenant}/admin/staff/attendance`}
             className="w-10 h-10 rounded-2xl bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] hover:bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] flex items-center justify-center transition-colors shadow-sm"
             title="Exit Kiosk"
           >
