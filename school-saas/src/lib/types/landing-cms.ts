@@ -9,6 +9,7 @@ export type BlockType =
   | 'impact'
   | 'faq'
   | 'contact'
+  | 'vacancies'
   | 'bento_grid'
   | 'features_split'
   | 'cta_banner'
@@ -404,6 +405,21 @@ export const DEFAULT_LANDING_SECTIONS: LandingPageSectionRecord[] = [
     is_published: true,
     sort_order: 10,
     style_options: { backgroundTheme: 'secondary', paddingY: 'normal', containerWidth: 'full' },
+    items: [],
+  },
+  {
+    id: 'vacancies',
+    section_key: 'vacancies',
+    page_slug: 'home',
+    block_type: 'vacancies',
+    badge: 'Career Opportunities',
+    title: 'Join Our Educational Network',
+    subtitle: 'Discover rewarding career opportunities across our accredited schools and educational institutions. Teaching, leadership, and support roles available.',
+    primary_cta_text: 'View All Openings',
+    primary_cta_url: '/jobs',
+    is_published: true,
+    sort_order: 11,
+    style_options: { backgroundTheme: 'default', paddingY: 'normal', containerWidth: 'full' },
     items: [],
   },
 ];

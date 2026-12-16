@@ -21,6 +21,8 @@ import {
   type CmsPageRecord,
 } from '@/lib/types/landing-cms';
 import { PublicPluginInjector } from '@/components/cms/PublicPluginInjector';
+import { VacancyCarousel } from '@/components/vacancy/vacancy-carousel';
+import type { JobVacancy } from '@/lib/types/vacancy';
 
 type MemberSchool = {
   id: string;
@@ -317,6 +319,9 @@ export default function HomePage() {
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [loading, setLoading] = useState(true);
   const [adminUrl, setAdminUrl] = useState('/super-admin');
+
+  // Featured job vacancies state
+  const [featuredVacancies, setFeaturedVacancies] = useState<JobVacancy[]>([]);
   
   // Interactive persona state
   const [activePersona, setActivePersona] = useState<'student' | 'parent' | 'teacher' | 'admin' | 'board'>('teacher');
@@ -351,6 +356,22 @@ export default function HomePage() {
       const port = window.location.port ? `:${window.location.port}` : '';
       setAdminUrl(`${window.location.protocol}//admin.${cleanHost}${port}`);
     }
+  }, []);
+
+  // Fetch featured job vacancies for the landing page
+  useEffect(() => {
+    async function fetchFeaturedVacancies() {
+      try {
+        const res = await fetch('/api/public/vacancies?featured=true&show_on_landing=true&limit=6');
+        if (res.ok) {
+          const data = await res.json();
+          setFeaturedVacancies(data.vacancies || []);
+        }
+      } catch (error) {
+        console.error('Error fetching featured vacancies:', error);
+      }
+    }
+    fetchFeaturedVacancies();
   }, []);
 
   // Handle responsive items per page for card slider
@@ -1034,6 +1055,34 @@ export default function HomePage() {
               </div>
             )}
 
+          </div>
+        </section>
+        )}
+
+        {/* ── 5. [NEW SECTION] Job Vacancies Carousel ── */}
+        {isSectionVisible('vacancies') && featuredVacancies.length > 0 && (
+        <section id="vacancies" className="py-20 sm:py-28 bg-[hsl(var(--bg-secondary))] border-y border-[hsl(var(--border))]">
+          <div className="w-full px-4 sm:px-8 lg:px-12 xl:px-16 2xL:px-20">
+
+            <div className="text-center max-w-3xl mx-auto mb-14 space-y-3">
+              <p className="text-xs font-black text-[hsl(var(--accent))] uppercase tracking-widest">
+                {getSection('vacancies')?.badge || 'Join Our Team'}
+              </p>
+              <h2 className="text-2xl sm:text-3xl font-black text-[hsl(var(--text-primary))] tracking-tight">
+                {getSection('vacancies')?.title || 'Explore Job Vacancies'}
+              </h2>
+              <p className="text-sm text-[hsl(var(--text-secondary))] leading-relaxed">
+                {getSection('vacancies')?.subtitle || 'Discover teaching and staff opportunities at our partner schools across Sierra Leone.'}
+              </p>
+            </div>
+
+            <VacancyCarousel
+              vacancies={featuredVacancies}
+              autoSlide={true}
+              slideInterval={6000}
+              showControls={true}
+              maxVisible={3}
+            />
           </div>
         </section>
         )}
