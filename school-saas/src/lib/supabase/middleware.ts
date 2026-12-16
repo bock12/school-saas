@@ -36,8 +36,12 @@ export async function updateSession(request: NextRequest) {
     }
   );
 
-  // Refresh the session and get the user
-  const { data: { user } } = await supabase.auth.getUser();
-
-  return { supabaseResponse, user };
+  // Refresh the session and get the user; fail closed if Supabase is unreachable
+  try {
+    const { data: { user } } = await supabase.auth.getUser();
+    return { supabaseResponse, user };
+  } catch (error) {
+    console.warn('[proxy] Supabase session refresh failed:', error instanceof Error ? error.message : 'Unknown error');
+    return { supabaseResponse, user: null };
+  }
 }

@@ -1,161 +1,386 @@
 'use server';
 
-/**
- * ARCHITECTURAL BOUNDARY GOVERNANCE NOTE (TASK-0007 Phase 3C Cohort 4):
- * The database RPC (public.enroll_applicant) is the authoritative authorization boundary
- * for legacy Server Actions during this migration phase.
- * 
- * Unlike canonical API routes (which evaluate permissions via evaluateAuthorization()),
- * legacy Server Actions authenticate the caller via supabase.auth.getUser() and securely
- * derive p_actor_id = user.id before calling the service_role-only enroll_applicant RPC.
- * The database RPC independently verifies actor existence, active status, role authorization,
- * tenant reach, and lifecycle invariants.
- * 
- * Phase 3D will migrate these Server Actions to the canonical evaluateAuthorization() engine.
- */
-
-import { createClient } from '@/lib/supabase/server';
-import { createAdminClient } from '@/lib/supabase/admin';
+import { randomInt } from 'node:crypto';
 import { revalidatePath } from 'next/cache';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { authorizeServerAction } from '@/lib/auth/server-action-guard';
+import type { CanonicalPermission } from '@/lib/auth/permissions-registry';
+import {
+  callEnrollApplicantRpc,
+  findApplicantById,
+  findStudentForApplicant,
+  insertAdmissionHistory,
+  insertApplicant,
+  insertStudentRecord,
+  isValidUuid,
+  serializeIso,
+  toNumberOrNull,
+  updateApplicantScoped,
+  updateTenantBursary,
+} from '@/lib/db/admissions-db';
+import type { Applicant, ApplicantHistoryItem, ApplicantStage } from './types';
+
+const VALID_PIPELINE_STAGES = new Set<ApplicantStage>([
+  'Application',
+  'Verification',
+  'Interview',
+  'Assessment',
+  'Acceptance',
+  'Enrollment',
+  'Allocation',
+]);
+
+const DEFAULT_INTERVIEW_LOCATION = 'Admissions Office, Main Campus';
+const DEFAULT_ASSESSMENT_LOCATION = 'Computer Lab, Main Campus';
+
+function normalizeTimestamp(raw: string): string | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  const parsed = new Date(raw.trim());
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toISOString();
+}
+
+function formatUtcReadable(iso: string): string {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return iso;
+  return (
+    parsed.toLocaleString('en-US', {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+      timeZone: 'UTC',
+    }) + ' UTC'
+  );
+}
+
+function normalizeScore(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 0 || num > 100) return null;
+  return Math.round(num * 100) / 100;
+}
+
+function sanitizeText(value: unknown, maxLength = 500): string {
+  if (typeof value !== 'string') return '';
+  return value.trim().slice(0, maxLength);
+}
+
+function revalidateAdmissionsPaths(tenantSlug: string, includeStudents = false) {
+  const slug = tenantSlug.trim();
+  if (!slug) return;
+  revalidatePath(`/${slug}/admin/students/admissions`);
+  revalidatePath(`/${slug}/admin/students/applications`);
+  revalidatePath(`/${slug}/admin/applicants`);
+  revalidatePath('/[tenant]/admin/applicants/[id]', 'page');
+  revalidatePath(`/${slug}/apply/status`);
+  if (includeStudents) {
+    revalidatePath(`/${slug}/admin/students`);
+  }
+}
+
+async function authorizeAdmissionsTenant(
+  tenantSlug: string,
+  permission: CanonicalPermission
+) {
+  const auth = await authorizeServerAction({
+    permission,
+    requestedTenantSlug: tenantSlug,
+  });
+
+  if (!auth.ok) {
+    return { ok: false as const, error: auth.error || 'Unauthorized.' };
+  }
+
+  const tenantId = auth.target.tenantId;
+  if (!tenantId) {
+    return { ok: false as const, error: 'Tenant not found.' };
+  }
+
+  return {
+    ok: true as const,
+    userId: auth.user.id,
+    tenantId,
+    supabase: auth.supabase,
+  };
+}
+
+async function recordHistory(
+  entry: {
+    tenantId: string;
+    applicantId: string;
+    fromStage: string | null;
+    toStage: string;
+    comment: string;
+    createdBy: string | null;
+  },
+  fallbackClient: SupabaseClient
+): Promise<{ ok: true; entry: ApplicantHistoryItem } | { ok: false; error: string }> {
+  const { data, error } = await insertAdmissionHistory(entry, fallbackClient);
+  if (error || !data) {
+    console.error('[Admissions] Failed to insert admission_history:', error);
+    return {
+      ok: false,
+      error: error || 'Failed to record admission tracking update.',
+    };
+  }
+
+  return {
+    ok: true,
+    entry: {
+      id: data.id,
+      fromStage: data.from_stage ?? null,
+      toStage: data.to_stage,
+      comment: data.comment || entry.comment,
+      createdAt: data.created_at,
+    },
+  };
+}
+
+function generateSecureTempPassword(): string {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnpqrstuvwxyz';
+  const nums = '23456789';
+  const special = '!@#$%^&*';
+  const all = upper + lower + nums + special;
+
+  const chars: string[] = [
+    upper[randomInt(upper.length)],
+    lower[randomInt(lower.length)],
+    nums[randomInt(nums.length)],
+    special[randomInt(special.length)],
+  ];
+
+  for (let i = chars.length; i < 12; i++) {
+    chars.push(all[randomInt(all.length)]);
+  }
+
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = randomInt(i + 1);
+    const tmp = chars[i];
+    chars[i] = chars[j];
+    chars[j] = tmp;
+  }
+
+  return chars.join('');
+}
+
+function generateMatriculationNumber(): string {
+  return `STU-${new Date().getFullYear()}-${randomInt(100000, 999999)}`;
+}
 
 export async function createApplicant(formData: FormData) {
-  const supabase = await createClient();
-
-  const tenant = formData.get('tenant') as string;
-
-  // 1. Resolve tenant_id from slug
-  const { data: tenantData, error: tenantError } = await supabase
-    .from('tenants')
-    .select('id')
-    .eq('slug', tenant)
-    .single();
-
-  if (tenantError || !tenantData) {
-    return { success: false, error: 'Tenant not found.' };
+  const tenant = sanitizeText(formData.get('tenant'), 120);
+  const auth = await authorizeAdmissionsTenant(tenant, 'admissions.applicants.create');
+  if (!auth.ok) {
+    return { success: false, error: auth.error };
   }
-  const tenantId = tenantData.id;
 
-  // 2. Insert the applicant
-  const { data: applicant, error: applicantError } = await supabase
-    .from('applicants')
-    .insert({
-      tenant_id: tenantId,
-      first_name: formData.get('first_name') as string,
-      last_name: formData.get('last_name') as string,
-      dob: formData.get('dob') as string,
-      gender: formData.get('gender') as string,
-      blood_group: (formData.get('blood_group') as string) || null,
-      nin: (formData.get('nin') as string) || null,
-      email: (formData.get('email') as string) || null,
-      phone: (formData.get('phone') as string) || null,
-      address: formData.get('address') as string,
-      city: formData.get('city') as string,
-      target_grade: formData.get('target_grade') as string,
-      previous_school: (formData.get('previous_school') as string) || null,
-      parent_name: formData.get('parent_name') as string,
-      parent_phone: formData.get('parent_phone') as string,
-      parent_email: formData.get('parent_email') as string,
-      parent_relation: formData.get('parent_relation') as string,
-      avatar_url: (formData.get('avatar_url') as string) || null,
+  const firstName = sanitizeText(formData.get('first_name'), 120);
+  const lastName = sanitizeText(formData.get('last_name'), 120);
+  const dob = sanitizeText(formData.get('dob'), 30);
+  const targetGrade = sanitizeText(formData.get('target_grade'), 80);
+
+  if (!firstName || !lastName || !dob || !targetGrade) {
+    return { success: false, error: 'Missing required applicant fields.' };
+  }
+
+  const { data: applicant, error: applicantError } = await insertApplicant(
+    {
+      tenant_id: auth.tenantId,
+      first_name: firstName,
+      last_name: lastName,
+      dob,
+      gender: sanitizeText(formData.get('gender'), 30) || null,
+      blood_group: sanitizeText(formData.get('blood_group'), 10) || null,
+      nin: sanitizeText(formData.get('nin'), 60) || null,
+      email: sanitizeText(formData.get('email'), 180) || null,
+      phone: sanitizeText(formData.get('phone'), 40) || null,
+      address: sanitizeText(formData.get('address'), 300),
+      city: sanitizeText(formData.get('city'), 120),
+      target_grade: targetGrade,
+      previous_school: sanitizeText(formData.get('previous_school'), 200) || null,
+      parent_name: sanitizeText(formData.get('parent_name'), 160),
+      parent_phone: sanitizeText(formData.get('parent_phone'), 40),
+      parent_email: sanitizeText(formData.get('parent_email'), 180),
+      parent_relation: sanitizeText(formData.get('parent_relation'), 60),
+      avatar_url: sanitizeText(formData.get('avatar_url'), 2000) || null,
       stage: 'Application',
       status: 'active',
       source: 'admin',
-    })
-    .select('id')
-    .single();
+    },
+    auth.supabase
+  );
 
   if (applicantError || !applicant) {
-    console.error('Error adding applicant:', applicantError);
-    return { success: false, error: applicantError?.message || 'Failed to add applicant.' };
+    console.error('[Admissions] Error adding applicant:', applicantError);
+    return { success: false, error: applicantError || 'Failed to add applicant.' };
   }
 
-  revalidatePath(`/${tenant}/admin/students/admissions`);
-  return { success: true };
+  revalidateAdmissionsPaths(tenant);
+  return { success: true, applicantId: applicant.id };
 }
 
 export async function progressApplicantStage(
   tenantSlug: string,
   applicantId: string,
-  fromStage: string,
+  _fromStage: string,
   toStage: string,
   comment: string,
-  scores?: { interviewScore?: number | null; assessmentScore?: number | null; assessmentDetails?: any }
+  scores?: {
+    interviewScore?: number | null;
+    assessmentScore?: number | null;
+    assessmentDetails?: {
+      mathScore?: number;
+      englishScore?: number;
+      scienceScore?: number;
+      overallScore?: number;
+    } | null;
+    paymentCleared?: boolean;
+    receiptNumber?: string;
+    paymentMethod?: string;
+    docsVerified?: boolean;
+  }
 ) {
-  const supabase = await createClient();
-
-  const { data: tenantData, error: tenantError } = await supabase
-    .from('tenants')
-    .select('id')
-    .eq('slug', tenantSlug)
-    .single();
-
-  if (tenantError || !tenantData) {
-    return { success: false, error: 'Tenant not found.' };
+  if (!isValidUuid(applicantId)) {
+    return { success: false, error: 'Invalid applicant ID.' };
   }
 
-  // Verify the user is authenticated
-  const { data: { user } } = await supabase.auth.getUser();
-
-  if (toStage === 'Allocation') {
-    if (!user?.id) {
-      return { success: false, error: 'Authentication required to perform enrollment.' };
-    }
-    // Note: The database RPC (public.enroll_applicant) is the authoritative security boundary
-    // for this legacy Server Action during Phase 3C. Actor identity is derived strictly from
-    // verified session user.id, and the database independently validates actor existence, status, role, and tenant reach.
-    const adminSupabase = createAdminClient();
-    const { error: rpcError } = await adminSupabase.rpc('enroll_applicant', {
-      p_applicant_id: applicantId,
-      p_actor_id: user.id,
-    });
-
-    if (rpcError) {
-      console.error('Error in enroll_applicant RPC:', rpcError);
-      return { success: false, error: rpcError.message };
-    }
-  } else {
-    // 1. Update applicant stage manually for non-allocation stages
-    const updatePayload: Record<string, any> = { stage: toStage, status: 'active' };
-    if (scores?.interviewScore !== undefined && scores?.interviewScore !== null) {
-      updatePayload.interview_score = scores.interviewScore;
-    }
-    if (scores?.assessmentScore !== undefined && scores?.assessmentScore !== null) {
-      updatePayload.assessment_score = scores.assessmentScore;
-    }
-    if (scores?.assessmentDetails !== undefined && scores?.assessmentDetails !== null) {
-      updatePayload.assessment_details = scores.assessmentDetails;
-    }
-
-    const { error: updateError } = await supabase
-      .from('applicants')
-      .update(updatePayload)
-      .eq('id', applicantId)
-      .eq('tenant_id', tenantData.id);
-
-    if (updateError) {
-      console.error('Error updating applicant stage:', updateError);
-      return { success: false, error: updateError.message };
-    }
-
-    // 2. Insert history log manually
-    const { error: historyError } = await supabase
-      .from('admission_history')
-      .insert({
-        tenant_id: tenantData.id,
-        applicant_id: applicantId,
-        from_stage: fromStage,
-        to_stage: toStage,
-        comment: comment,
-        created_by: user?.id || null,
-      });
-
-    if (historyError) {
-      console.error('Error logging history:', historyError);
-    }
+  if (!VALID_PIPELINE_STAGES.has(toStage as ApplicantStage)) {
+    return { success: false, error: 'Invalid target pipeline stage.' };
   }
 
-  revalidatePath(`/${tenantSlug}/admin/students/admissions`);
-  return { success: true };
+  const requiredPermission: CanonicalPermission =
+    toStage === 'Allocation'
+      ? 'admissions.applicants.enroll'
+      : toStage === 'Acceptance'
+      ? 'admissions.applicants.approve'
+      : 'admissions.applicants.manage';
+
+  const auth = await authorizeAdmissionsTenant(tenantSlug, requiredPermission);
+  if (!auth.ok) {
+    return { success: false, error: auth.error };
+  }
+
+  const { data: existing, error: fetchError } = await findApplicantById(
+    auth.tenantId,
+    applicantId,
+    auth.supabase
+  );
+
+  if (fetchError) return { success: false, error: fetchError };
+  if (!existing) return { success: false, error: 'Applicant record not found.' };
+
+  const currentStage = String(existing.stage || 'Application');
+  if (existing.status === 'enrolled' && toStage !== 'Allocation') {
+    return { success: false, error: 'Enrolled applicants cannot be moved back in the pipeline.' };
+  }
+
+  const updatePayload: Record<string, unknown> = {
+    stage: toStage,
+    status: 'active',
+    rejection_reason: null,
+  };
+
+  if (scores?.interviewScore !== undefined && scores.interviewScore !== null) {
+    const normalized = normalizeScore(scores.interviewScore);
+    if (normalized === null) {
+      return { success: false, error: 'Interview score must be a number between 0 and 100.' };
+    }
+    updatePayload.interview_score = normalized;
+  }
+
+  if (scores?.assessmentScore !== undefined && scores.assessmentScore !== null) {
+    const normalized = normalizeScore(scores.assessmentScore);
+    if (normalized === null) {
+      return { success: false, error: 'Assessment score must be a number between 0 and 100.' };
+    }
+    updatePayload.assessment_score = normalized;
+  }
+
+  if (scores?.assessmentDetails !== undefined && scores.assessmentDetails !== null) {
+    const math = normalizeScore(scores.assessmentDetails.mathScore);
+    const english = normalizeScore(scores.assessmentDetails.englishScore);
+    const science = normalizeScore(scores.assessmentDetails.scienceScore);
+    const overall = normalizeScore(scores.assessmentDetails.overallScore);
+    updatePayload.assessment_details = {
+      ...(math !== null ? { mathScore: math } : {}),
+      ...(english !== null ? { englishScore: english } : {}),
+      ...(science !== null ? { scienceScore: science } : {}),
+      ...(overall !== null ? { overallScore: overall } : {}),
+    };
+  }
+
+  if (scores?.docsVerified !== undefined) {
+    updatePayload.docs_verified = Boolean(scores.docsVerified);
+  } else if (currentStage === 'Verification' && toStage === 'Interview') {
+    updatePayload.docs_verified = true;
+  }
+
+  if (scores?.paymentCleared !== undefined) {
+    updatePayload.payment_cleared = Boolean(scores.paymentCleared);
+  }
+  if (scores?.receiptNumber !== undefined && scores.receiptNumber.trim()) {
+    updatePayload.receipt_number = sanitizeText(scores.receiptNumber, 120);
+  }
+  if (scores?.paymentMethod !== undefined && scores.paymentMethod.trim()) {
+    updatePayload.payment_method = sanitizeText(scores.paymentMethod, 80);
+  }
+
+  // Advancing Enrollment -> Allocation moves the applicant into Stage 7 (Allocation)
+  // with status 'active' and recorded fee clearance so the admin can review and assign
+  // a class arm in allocateAndMatriculateApplicant (which creates the student record).
+  const { data: updated, error: updateError } = await updateApplicantScoped(
+    auth.tenantId,
+    applicantId,
+    updatePayload,
+    auth.supabase
+  );
+
+  if (updateError) {
+    console.error('[Admissions] Error updating applicant stage:', updateError);
+    return { success: false, error: updateError };
+  }
+  if (!updated) {
+    return { success: false, error: 'Applicant record could not be updated.' };
+  }
+
+  const cleanComment =
+    sanitizeText(comment, 1000) || `Approved and advanced from ${currentStage} to ${toStage}.`;
+
+  const historyResult = await recordHistory(
+    {
+      tenantId: auth.tenantId,
+      applicantId,
+      fromStage: currentStage,
+      toStage,
+      comment: cleanComment,
+      createdBy: auth.userId,
+    },
+    auth.supabase
+  );
+
+  revalidateAdmissionsPaths(tenantSlug);
+
+  if (!historyResult.ok) {
+    return {
+      success: false,
+      error: `Stage updated to ${toStage}, but tracking history failed to record: ${historyResult.error}`,
+    };
+  }
+
+  return {
+    success: true,
+    stage: String(updated.stage) as ApplicantStage,
+    status: String(updated.status || 'active') as 'active' | 'rejected' | 'enrolled',
+    docsVerified: Boolean(updated.docs_verified),
+    paymentCleared: Boolean(updated.payment_cleared),
+    receiptNumber: updated.receipt_number ? String(updated.receipt_number) : undefined,
+    paymentMethod: updated.payment_method ? String(updated.payment_method) : undefined,
+    interviewScore: toNumberOrNull(updated.interview_score),
+    assessmentScore: toNumberOrNull(updated.assessment_score),
+    assessmentDetails: (updated.assessment_details as Applicant['assessmentDetails']) || undefined,
+    comment: cleanComment,
+    historyEntry: historyResult.entry,
+  };
 }
 
 export async function scheduleApplicantInterview(
@@ -165,47 +390,84 @@ export async function scheduleApplicantInterview(
   interviewLocation: string,
   notes: string
 ) {
-  const supabase = await createClient();
-
-  const { data: tenantData } = await supabase
-    .from('tenants')
-    .select('id')
-    .eq('slug', tenantSlug)
-    .single();
-
-  if (!tenantData) {
-    return { success: false, error: 'Tenant not found.' };
+  if (!isValidUuid(applicantId)) {
+    return { success: false, error: 'Invalid applicant ID.' };
   }
 
-  const { data: { user } } = await supabase.auth.getUser();
+  const normalizedIso = normalizeTimestamp(interviewDate);
+  if (!normalizedIso) {
+    return { success: false, error: 'Please provide a valid interview date and time.' };
+  }
 
-  // 1. Update applicant's interview_date and interview_location
-  const { error: updateError } = await supabase
-    .from('applicants')
-    .update({
-      interview_date: interviewDate,
-      interview_location: interviewLocation,
-    })
-    .eq('id', applicantId)
-    .eq('tenant_id', tenantData.id);
+  const auth = await authorizeAdmissionsTenant(tenantSlug, 'admissions.applicants.evaluate');
+  if (!auth.ok) {
+    return { success: false, error: auth.error };
+  }
+
+  const { data: existing, error: fetchError } = await findApplicantById(
+    auth.tenantId,
+    applicantId,
+    auth.supabase
+  );
+
+  if (fetchError) return { success: false, error: fetchError };
+  if (!existing) return { success: false, error: 'Applicant record not found.' };
+
+  const cleanLocation = sanitizeText(interviewLocation, 240) || DEFAULT_INTERVIEW_LOCATION;
+  const cleanNotes = sanitizeText(notes, 600);
+  const wasRescheduled = Boolean(existing.interview_date);
+
+  const { data: updated, error: updateError } = await updateApplicantScoped(
+    auth.tenantId,
+    applicantId,
+    {
+      interview_date: normalizedIso,
+      interview_location: cleanLocation,
+    },
+    auth.supabase
+  );
 
   if (updateError) {
-    return { success: false, error: updateError.message };
+    console.error('[Admissions] Error scheduling interview:', updateError);
+    return { success: false, error: updateError };
+  }
+  if (!updated) {
+    return { success: false, error: 'Applicant record could not be updated.' };
   }
 
-  // 2. Log in admission_history
-  const formattedDate = new Date(interviewDate).toLocaleString();
-  await supabase.from('admission_history').insert({
-    tenant_id: tenantData.id,
-    applicant_id: applicantId,
-    from_stage: 'Interview',
-    to_stage: 'Interview',
-    comment: `Interview scheduled for ${formattedDate} at ${interviewLocation || 'Main Campus'}. ${notes ? `Note: ${notes}` : ''}`,
-    created_by: user?.id || null,
-  });
+  const savedIso = serializeIso(updated.interview_date) || normalizedIso;
+  const stage = existing.stage ? String(existing.stage) : 'Interview';
+  const actionLabel = wasRescheduled ? 'Interview rescheduled' : 'Interview scheduled';
+  const comment = `${actionLabel} for ${formatUtcReadable(savedIso)} at ${cleanLocation}.${cleanNotes ? ` Note: ${cleanNotes}` : ''}`;
 
-  revalidatePath(`/${tenantSlug}/admin/students/admissions`);
-  return { success: true };
+  const historyResult = await recordHistory(
+    {
+      tenantId: auth.tenantId,
+      applicantId,
+      fromStage: stage,
+      toStage: stage,
+      comment,
+      createdBy: auth.userId,
+    },
+    auth.supabase
+  );
+
+  revalidateAdmissionsPaths(tenantSlug);
+
+  if (!historyResult.ok) {
+    return {
+      success: false,
+      error: `Interview date saved, but tracking history failed to record: ${historyResult.error}`,
+    };
+  }
+
+  return {
+    success: true,
+    interviewDate: savedIso,
+    interviewLocation: cleanLocation,
+    comment,
+    historyEntry: historyResult.entry,
+  };
 }
 
 export async function scheduleApplicantAssessment(
@@ -215,47 +477,216 @@ export async function scheduleApplicantAssessment(
   assessmentLocation: string,
   notes: string
 ) {
-  const supabase = await createClient();
-
-  const { data: tenantData } = await supabase
-    .from('tenants')
-    .select('id')
-    .eq('slug', tenantSlug)
-    .single();
-
-  if (!tenantData) {
-    return { success: false, error: 'Tenant not found.' };
+  if (!isValidUuid(applicantId)) {
+    return { success: false, error: 'Invalid applicant ID.' };
   }
 
-  const { data: { user } } = await supabase.auth.getUser();
+  const normalizedIso = normalizeTimestamp(assessmentDate);
+  if (!normalizedIso) {
+    return { success: false, error: 'Please provide a valid entrance exam date and time.' };
+  }
 
-  // 1. Update applicant's assessment_date and assessment_location
-  const { error: updateError } = await supabase
-    .from('applicants')
-    .update({
-      assessment_date: assessmentDate,
-      assessment_location: assessmentLocation,
-    })
-    .eq('id', applicantId)
-    .eq('tenant_id', tenantData.id);
+  const auth = await authorizeAdmissionsTenant(tenantSlug, 'admissions.applicants.evaluate');
+  if (!auth.ok) {
+    return { success: false, error: auth.error };
+  }
+
+  const { data: existing, error: fetchError } = await findApplicantById(
+    auth.tenantId,
+    applicantId,
+    auth.supabase
+  );
+
+  if (fetchError) return { success: false, error: fetchError };
+  if (!existing) return { success: false, error: 'Applicant record not found.' };
+
+  const cleanLocation = sanitizeText(assessmentLocation, 240) || DEFAULT_ASSESSMENT_LOCATION;
+  const cleanNotes = sanitizeText(notes, 600);
+  const wasRescheduled = Boolean(existing.assessment_date);
+
+  const { data: updated, error: updateError } = await updateApplicantScoped(
+    auth.tenantId,
+    applicantId,
+    {
+      assessment_date: normalizedIso,
+      assessment_location: cleanLocation,
+    },
+    auth.supabase
+  );
 
   if (updateError) {
-    return { success: false, error: updateError.message };
+    console.error('[Admissions] Error scheduling assessment:', updateError);
+    return { success: false, error: updateError };
+  }
+  if (!updated) {
+    return { success: false, error: 'Applicant record could not be updated.' };
   }
 
-  // 2. Log in admission_history
-  const formattedDate = new Date(assessmentDate).toLocaleString();
-  await supabase.from('admission_history').insert({
-    tenant_id: tenantData.id,
-    applicant_id: applicantId,
-    from_stage: 'Assessment',
-    to_stage: 'Assessment',
-    comment: `Entrance assessment scheduled for ${formattedDate} at ${assessmentLocation || 'Computer Lab, Main Campus'}. ${notes ? `Note: ${notes}` : ''}`,
-    created_by: user?.id || null,
-  });
+  const savedIso = serializeIso(updated.assessment_date) || normalizedIso;
+  const stage = existing.stage ? String(existing.stage) : 'Assessment';
+  const actionLabel = wasRescheduled ? 'Entrance exam rescheduled' : 'Entrance exam scheduled';
+  const comment = `${actionLabel} for ${formatUtcReadable(savedIso)} at ${cleanLocation}.${cleanNotes ? ` Note: ${cleanNotes}` : ''}`;
 
-  revalidatePath(`/${tenantSlug}/admin/students/admissions`);
-  return { success: true };
+  const historyResult = await recordHistory(
+    {
+      tenantId: auth.tenantId,
+      applicantId,
+      fromStage: stage,
+      toStage: stage,
+      comment,
+      createdBy: auth.userId,
+    },
+    auth.supabase
+  );
+
+  revalidateAdmissionsPaths(tenantSlug);
+
+  if (!historyResult.ok) {
+    return {
+      success: false,
+      error: `Exam date saved, but tracking history failed to record: ${historyResult.error}`,
+    };
+  }
+
+  return {
+    success: true,
+    assessmentDate: savedIso,
+    assessmentLocation: cleanLocation,
+    comment,
+    historyEntry: historyResult.entry,
+  };
+}
+
+export async function saveApplicantEvaluation(
+  tenantSlug: string,
+  applicantId: string,
+  payload: {
+    interviewScore?: number | null;
+    assessmentScore?: number | null;
+    assessmentDetails?: {
+      mathScore?: number;
+      englishScore?: number;
+      scienceScore?: number;
+      overallScore?: number;
+    } | null;
+    notes?: string;
+  }
+) {
+  if (!isValidUuid(applicantId)) {
+    return { success: false, error: 'Invalid applicant ID.' };
+  }
+
+  const auth = await authorizeAdmissionsTenant(tenantSlug, 'admissions.applicants.evaluate');
+  if (!auth.ok) {
+    return { success: false, error: auth.error };
+  }
+
+  const { data: existing, error: fetchError } = await findApplicantById(
+    auth.tenantId,
+    applicantId,
+    auth.supabase
+  );
+
+  if (fetchError) return { success: false, error: fetchError };
+  if (!existing) return { success: false, error: 'Applicant record not found.' };
+  if (existing.status === 'rejected') {
+    return { success: false, error: 'Cannot record evaluation scores for a rejected applicant.' };
+  }
+
+  const updatePayload: Record<string, unknown> = {};
+  const summaryParts: string[] = [];
+
+  if (payload.interviewScore !== undefined && payload.interviewScore !== null) {
+    const score = normalizeScore(payload.interviewScore);
+    if (score === null) {
+      return { success: false, error: 'Interview score must be between 0 and 100.' };
+    }
+    updatePayload.interview_score = score;
+    summaryParts.push(`Interview score saved: ${score}%`);
+  }
+
+  if (payload.assessmentDetails) {
+    const math = normalizeScore(payload.assessmentDetails.mathScore);
+    const english = normalizeScore(payload.assessmentDetails.englishScore);
+    const science = normalizeScore(payload.assessmentDetails.scienceScore);
+    const overall =
+      normalizeScore(payload.assessmentScore) ??
+      normalizeScore(payload.assessmentDetails.overallScore);
+
+    if (overall === null && math === null && english === null && science === null) {
+      return { success: false, error: 'Please provide at least one valid score between 0 and 100.' };
+    }
+
+    const parts = [math, english, science].filter((v): v is number => v !== null);
+    const computedOverall =
+      overall ?? (parts.length > 0 ? Math.round(parts.reduce((a, b) => a + b, 0) / parts.length) : 0);
+
+    updatePayload.assessment_score = computedOverall;
+    updatePayload.assessment_details = {
+      ...(math !== null ? { mathScore: math } : {}),
+      ...(english !== null ? { englishScore: english } : {}),
+      ...(science !== null ? { scienceScore: science } : {}),
+      overallScore: computedOverall,
+    };
+    summaryParts.push(
+      `Exam score saved: ${computedOverall}%${parts.length > 0 ? ` (Math ${math ?? '-'}%, English ${english ?? '-'}%, Science ${science ?? '-'}%)` : ''}`
+    );
+  } else if (payload.assessmentScore !== undefined && payload.assessmentScore !== null) {
+    const score = normalizeScore(payload.assessmentScore);
+    if (score === null) {
+      return { success: false, error: 'Assessment score must be between 0 and 100.' };
+    }
+    updatePayload.assessment_score = score;
+    summaryParts.push(`Exam score saved: ${score}%`);
+  }
+
+  if (Object.keys(updatePayload).length === 0) {
+    return { success: false, error: 'No score values provided to save.' };
+  }
+
+  const { data: updated, error: updateError } = await updateApplicantScoped(
+    auth.tenantId,
+    applicantId,
+    updatePayload,
+    auth.supabase
+  );
+
+  if (updateError) return { success: false, error: updateError };
+  if (!updated) return { success: false, error: 'Applicant record could not be updated.' };
+
+  const cleanNotes = sanitizeText(payload.notes, 500);
+  const stage = existing.stage ? String(existing.stage) : 'Interview';
+  const comment = `${summaryParts.join('. ')}.${cleanNotes ? ` Note: ${cleanNotes}` : ''}`;
+
+  const historyResult = await recordHistory(
+    {
+      tenantId: auth.tenantId,
+      applicantId,
+      fromStage: stage,
+      toStage: stage,
+      comment,
+      createdBy: auth.userId,
+    },
+    auth.supabase
+  );
+
+  revalidateAdmissionsPaths(tenantSlug);
+
+  if (!historyResult.ok) {
+    return {
+      success: false,
+      error: `Score saved, but tracking history failed to record: ${historyResult.error}`,
+    };
+  }
+
+  return {
+    success: true,
+    interviewScore: toNumberOrNull(updated.interview_score),
+    assessmentScore: toNumberOrNull(updated.assessment_score),
+    assessmentDetails: (updated.assessment_details as Applicant['assessmentDetails']) || undefined,
+    comment,
+    historyEntry: historyResult.entry,
+  };
 }
 
 export async function rejectApplicant(
@@ -263,46 +694,70 @@ export async function rejectApplicant(
   applicantId: string,
   rejectionReason: string
 ) {
-  const supabase = await createClient();
-
-  const { data: tenantData } = await supabase
-    .from('tenants')
-    .select('id')
-    .eq('slug', tenantSlug)
-    .single();
-
-  if (!tenantData) {
-    return { success: false, error: 'Tenant not found.' };
+  if (!isValidUuid(applicantId)) {
+    return { success: false, error: 'Invalid applicant ID.' };
   }
 
-  const { data: { user } } = await supabase.auth.getUser();
+  const cleanReason = sanitizeText(rejectionReason, 1000);
+  if (!cleanReason) {
+    return { success: false, error: 'Please specify a reason for rejection or revision.' };
+  }
 
-  // 1. Update applicant status and rejection_reason
-  const { error: updateError } = await supabase
-    .from('applicants')
-    .update({
+  const auth = await authorizeAdmissionsTenant(tenantSlug, 'admissions.applicants.approve');
+  if (!auth.ok) {
+    return { success: false, error: auth.error };
+  }
+
+  const { data: existing, error: fetchError } = await findApplicantById(
+    auth.tenantId,
+    applicantId,
+    auth.supabase
+  );
+
+  if (fetchError) return { success: false, error: fetchError };
+  if (!existing) return { success: false, error: 'Applicant record not found.' };
+
+  const { data: updated, error: updateError } = await updateApplicantScoped(
+    auth.tenantId,
+    applicantId,
+    {
       status: 'rejected',
-      rejection_reason: rejectionReason,
-    })
-    .eq('id', applicantId)
-    .eq('tenant_id', tenantData.id);
+      rejection_reason: cleanReason,
+    },
+    auth.supabase
+  );
 
-  if (updateError) {
-    return { success: false, error: updateError.message };
+  if (updateError) return { success: false, error: updateError };
+  if (!updated) return { success: false, error: 'Applicant record could not be updated.' };
+
+  const comment = `Revision / rejection requested: ${cleanReason}`;
+  const historyResult = await recordHistory(
+    {
+      tenantId: auth.tenantId,
+      applicantId,
+      fromStage: existing.stage ? String(existing.stage) : 'Application',
+      toStage: 'Rejected',
+      comment,
+      createdBy: auth.userId,
+    },
+    auth.supabase
+  );
+
+  revalidateAdmissionsPaths(tenantSlug);
+
+  if (!historyResult.ok) {
+    return {
+      success: false,
+      error: `Application marked for revision, but tracking history failed to record: ${historyResult.error}`,
+    };
   }
 
-  // 2. Log in history
-  await supabase.from('admission_history').insert({
-    tenant_id: tenantData.id,
-    applicant_id: applicantId,
-    from_stage: 'Application',
-    to_stage: 'Rejected',
-    comment: `Rejected by Admin: ${rejectionReason}`,
-    created_by: user?.id || null,
-  });
-
-  revalidatePath(`/${tenantSlug}/admin/students/admissions`);
-  return { success: true };
+  return {
+    success: true,
+    rejectionReason: cleanReason,
+    comment,
+    historyEntry: historyResult.entry,
+  };
 }
 
 export async function toggleApplicantDocsVerified(
@@ -310,30 +765,67 @@ export async function toggleApplicantDocsVerified(
   applicantId: string,
   verified: boolean
 ) {
-  const supabase = await createClient();
-
-  const { data: tenantData } = await supabase
-    .from('tenants')
-    .select('id')
-    .eq('slug', tenantSlug)
-    .single();
-
-  if (!tenantData) {
-    return { success: false, error: 'Tenant not found.' };
+  if (!isValidUuid(applicantId)) {
+    return { success: false, error: 'Invalid applicant ID.' };
   }
 
-  const { error } = await supabase
-    .from('applicants')
-    .update({ docs_verified: verified })
-    .eq('id', applicantId)
-    .eq('tenant_id', tenantData.id);
-
-  if (error) {
-    return { success: false, error: error.message };
+  const auth = await authorizeAdmissionsTenant(tenantSlug, 'admissions.applicants.manage');
+  if (!auth.ok) {
+    return { success: false, error: auth.error };
   }
 
-  revalidatePath(`/${tenantSlug}/admin/students/admissions`);
-  return { success: true };
+  const { data: existing, error: fetchError } = await findApplicantById(
+    auth.tenantId,
+    applicantId,
+    auth.supabase
+  );
+
+  if (fetchError) return { success: false, error: fetchError };
+  if (!existing) return { success: false, error: 'Applicant record not found.' };
+
+  const nextVerified = Boolean(verified);
+  const { data: updated, error } = await updateApplicantScoped(
+    auth.tenantId,
+    applicantId,
+    { docs_verified: nextVerified },
+    auth.supabase
+  );
+
+  if (error) return { success: false, error };
+  if (!updated) return { success: false, error: 'Applicant record could not be updated.' };
+
+  const stage = existing.stage ? String(existing.stage) : 'Verification';
+  const comment = nextVerified
+    ? 'Submitted documents verified by admissions reviewer.'
+    : 'Document verification status reverted to pending.';
+
+  const historyResult = await recordHistory(
+    {
+      tenantId: auth.tenantId,
+      applicantId,
+      fromStage: stage,
+      toStage: stage,
+      comment,
+      createdBy: auth.userId,
+    },
+    auth.supabase
+  );
+
+  revalidateAdmissionsPaths(tenantSlug);
+
+  if (!historyResult.ok) {
+    return {
+      success: false,
+      error: `Verification status saved, but tracking history failed to record: ${historyResult.error}`,
+    };
+  }
+
+  return {
+    success: true,
+    docsVerified: nextVerified,
+    comment,
+    historyEntry: historyResult.entry,
+  };
 }
 
 export async function toggleApplicantFeeCleared(
@@ -343,83 +835,104 @@ export async function toggleApplicantFeeCleared(
   receiptNumber?: string,
   paymentMethod?: string
 ) {
-  const supabase = await createClient();
-
-  const { data: tenantData } = await supabase
-    .from('tenants')
-    .select('id')
-    .eq('slug', tenantSlug)
-    .single();
-
-  if (!tenantData) {
-    return { success: false, error: 'Tenant not found.' };
+  if (!isValidUuid(applicantId)) {
+    return { success: false, error: 'Invalid applicant ID.' };
   }
 
-  const updatePayload: Record<string, any> = { payment_cleared: cleared };
-  if (receiptNumber) updatePayload.receipt_number = receiptNumber;
-  if (paymentMethod) updatePayload.payment_method = paymentMethod;
-
-  const { error } = await supabase
-    .from('applicants')
-    .update(updatePayload)
-    .eq('id', applicantId)
-    .eq('tenant_id', tenantData.id);
-
-  if (error) {
-    return { success: false, error: error.message };
+  const auth = await authorizeAdmissionsTenant(tenantSlug, 'admissions.applicants.manage');
+  if (!auth.ok) {
+    return { success: false, error: auth.error };
   }
 
-  revalidatePath(`/${tenantSlug}/admin/students/admissions`);
-  return { success: true };
+  const { data: existing, error: fetchError } = await findApplicantById(
+    auth.tenantId,
+    applicantId,
+    auth.supabase
+  );
+
+  if (fetchError) return { success: false, error: fetchError };
+  if (!existing) return { success: false, error: 'Applicant record not found.' };
+
+  const nextCleared = Boolean(cleared);
+  const cleanReceipt = sanitizeText(receiptNumber, 120);
+  const cleanMethod = sanitizeText(paymentMethod, 80);
+
+  const updatePayload: Record<string, unknown> = { payment_cleared: nextCleared };
+  if (cleanReceipt) updatePayload.receipt_number = cleanReceipt;
+  if (cleanMethod) updatePayload.payment_method = cleanMethod;
+
+  const { data: updated, error } = await updateApplicantScoped(
+    auth.tenantId,
+    applicantId,
+    updatePayload,
+    auth.supabase
+  );
+
+  if (error) return { success: false, error };
+  if (!updated) return { success: false, error: 'Applicant record could not be updated.' };
+
+  const effectiveReceipt = String(updated.receipt_number || existing.receipt_number || '');
+  const effectiveMethod = String(updated.payment_method || existing.payment_method || '');
+  const stage = existing.stage ? String(existing.stage) : 'Enrollment';
+  const comment = nextCleared
+    ? `Admission fee cleared by bursary.${effectiveReceipt ? ` Receipt: ${effectiveReceipt}` : ''}${effectiveMethod ? ` (${effectiveMethod})` : ''}.`
+    : 'Admission fee clearance reverted to pending review.';
+
+  const historyResult = await recordHistory(
+    {
+      tenantId: auth.tenantId,
+      applicantId,
+      fromStage: stage,
+      toStage: stage,
+      comment,
+      createdBy: auth.userId,
+    },
+    auth.supabase
+  );
+
+  revalidateAdmissionsPaths(tenantSlug);
+
+  if (!historyResult.ok) {
+    return {
+      success: false,
+      error: `Fee clearance saved, but tracking history failed to record: ${historyResult.error}`,
+    };
+  }
+
+  return {
+    success: true,
+    paymentCleared: nextCleared,
+    receiptNumber: effectiveReceipt || undefined,
+    paymentMethod: effectiveMethod || undefined,
+    comment,
+    historyEntry: historyResult.entry,
+  };
 }
 
 export async function updateTenantBursarySettings(
   tenantSlug: string,
-  settings: Record<string, any>
+  settings: Record<string, unknown>
 ) {
-  const supabase = await createClient();
-
-  const { data: tenantData } = await supabase
-    .from('tenants')
-    .select('id')
-    .eq('slug', tenantSlug)
-    .single();
-
-  if (!tenantData) {
-    return { success: false, error: 'Tenant not found.' };
+  const auth = await authorizeAdmissionsTenant(tenantSlug, 'admissions.applicants.manage');
+  if (!auth.ok) {
+    return { success: false, error: auth.error };
   }
 
-  const { error } = await supabase
-    .from('tenants')
-    .update({ bursary_settings: settings })
-    .eq('id', tenantData.id);
-
-  if (error) {
-    return { success: false, error: error.message };
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
+    return { success: false, error: 'Invalid bursary settings payload.' };
   }
 
-  revalidatePath(`/${tenantSlug}/admin/students/admissions`);
-  revalidatePath(`/${tenantSlug}/apply/status`);
+  const { data: updated, error } = await updateTenantBursary(
+    auth.tenantId,
+    settings,
+    auth.supabase
+  );
+
+  if (error) return { success: false, error };
+  if (!updated) return { success: false, error: 'Tenant not found.' };
+
+  revalidateAdmissionsPaths(tenantSlug);
   return { success: true };
-}
-
-/**
- * Generate a secure temporary password (12 chars: uppercase, lowercase, number, special)
- */
-function generateSecureTempPassword(): string {
-  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // excluded O, I for clarity
-  const lower = 'abcdefghijkmnpqrstuvwxyz'; // excluded l, o for clarity
-  const nums = '23456789';
-  const special = '!@#$%^&*';
-  const all = upper + lower + nums + special;
-
-  const shuffle = (arr: string) => Array.from(arr).sort(() => Math.random() - 0.5);
-  const chars = shuffle(upper + lower + nums + special);
-  let pwd = '';
-  for (let i = 0; i < 12; i++) {
-    pwd += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return pwd;
 }
 
 export async function allocateAndMatriculateApplicant(
@@ -427,94 +940,157 @@ export async function allocateAndMatriculateApplicant(
   applicantId: string,
   classArm: string,
   studentIdNumber: string
-  // REMOVED: studentPasswordTemp and parentPasswordTemp parameters were a credential leak vector
 ) {
-  const supabase = await createClient();
-
-  const { data: tenantData } = await supabase
-    .from('tenants')
-    .select('id')
-    .eq('slug', tenantSlug)
-    .single();
-
-  if (!tenantData) {
-    return { success: false, error: 'Tenant not found.' };
+  if (!isValidUuid(applicantId)) {
+    return { success: false, error: 'Invalid applicant ID.' };
   }
 
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user?.id) {
-    return { success: false, error: 'Authentication required to perform allocation and enrollment.' };
+  const auth = await authorizeAdmissionsTenant(tenantSlug, 'admissions.applicants.enroll');
+  if (!auth.ok) {
+    return { success: false, error: auth.error };
   }
 
-  const { data: applicant } = await supabase
-    .from('applicants')
-    .select('*')
-    .eq('id', applicantId)
-    .single();
+  const { data: applicant, error: fetchError } = await findApplicantById(
+    auth.tenantId,
+    applicantId,
+    auth.supabase
+  );
 
-  if (!applicant) {
-    return { success: false, error: 'Applicant record not found.' };
+  if (fetchError) return { success: false, error: fetchError };
+  if (!applicant) return { success: false, error: 'Applicant record not found.' };
+  if (applicant.status === 'rejected') {
+    return { success: false, error: 'Cannot enroll an applicant whose application is pending revision.' };
+  }
+  if (applicant.stage !== 'Allocation' && applicant.stage !== 'Offer') {
+    return { success: false, error: 'Applicant must reach the Allocation stage before final enrollment.' };
   }
 
-  // Generate secure random temp passwords instead of hardcoded patterns
-  const matNumber = studentIdNumber || `STU-${Math.floor(1000 + Math.random() * 9000)}`;
+  const cleanClassArm = sanitizeText(classArm, 120);
+  const requestedMat = sanitizeText(studentIdNumber, 60);
+  const existingMat = applicant.student_id_number ? String(applicant.student_id_number) : '';
+  const matNumber = requestedMat || existingMat || generateMatriculationNumber();
   const stuPass = generateSecureTempPassword();
   const parPass = generateSecureTempPassword();
-  const parentUser = applicant.parent_phone || applicant.parent_email || applicant.phone || 'parent@school.edu.sl';
+  const parentUser = String(
+    applicant.parent_phone || applicant.parent_email || applicant.phone || 'parent@school.local'
+  );
 
-  // Note: The database RPC (public.enroll_applicant) is the authoritative security boundary
-  // for this legacy Server Action during Phase 3C. Actor identity is derived strictly from
-  // verified session user.id, and the database independently validates actor existence, status, role, and tenant reach.
-  const adminSupabase = createAdminClient();
-  const { error: rpcError } = await adminSupabase.rpc('enroll_applicant', {
-    p_applicant_id: applicantId,
-    p_actor_id: user.id,
-  });
+  // Primary enrollment path via hardened DB RPC (expects Offer stage + verified docs).
+  const { error: rpcError } = await callEnrollApplicantRpc(applicantId, auth.userId);
 
   if (rpcError) {
-    console.warn('Note on RPC enroll_applicant during allocation:', rpcError.message);
+    const isSevenStageMismatch = rpcError.includes('Lifecycle Violation');
+    if (isSevenStageMismatch) {
+      // Idempotently ensure a linked student record exists for the 7-stage online pipeline
+      // (which transitions through Acceptance -> Enrollment -> Allocation rather than 'Offer').
+      const { data: existingStudent, error: lookupErr } = await findStudentForApplicant(
+        auth.tenantId,
+        applicantId,
+        null,
+        auth.supabase
+      );
+      if (lookupErr) {
+        return { success: false, error: lookupErr };
+      }
+
+      if (!existingStudent) {
+        const rawGender =
+          typeof applicant.gender === 'string' ? applicant.gender.trim().toLowerCase() : '';
+        const normalizedGender =
+          rawGender === 'male' || rawGender === 'female' || rawGender === 'other'
+            ? rawGender
+            : null;
+
+        const { error: studentInsertErr } = await insertStudentRecord(
+          {
+            tenant_id: auth.tenantId,
+            applicant_id: applicantId,
+            admission_number: matNumber,
+            first_name: applicant.first_name,
+            last_name: applicant.last_name,
+            date_of_birth: applicant.dob,
+            gender: normalizedGender,
+            email: applicant.email || null,
+            phone: applicant.phone || null,
+            address: applicant.address || null,
+            guardian_name: applicant.parent_name || null,
+            guardian_phone: applicant.parent_phone || null,
+            guardian_email: applicant.parent_email || null,
+            guardian_relationship: applicant.parent_relation || null,
+            blood_group: applicant.blood_group || null,
+            avatar_url: applicant.avatar_url || null,
+            is_active: true,
+          },
+          auth.supabase
+        );
+
+        if (studentInsertErr) {
+          console.error('[Admissions] Failed to create student record during allocation:', studentInsertErr);
+          return {
+            success: false,
+            error: studentInsertErr || 'Failed to create active student record.',
+          };
+        }
+      }
+    } else {
+      console.error('[Admissions] enroll_applicant RPC error:', rpcError);
+      return { success: false, error: rpcError || 'Enrollment failed.' };
+    }
   }
 
-  const { error: updateError } = await supabase
-    .from('applicants')
-    .update({
+  const { data: updated, error: updateError } = await updateApplicantScoped(
+    auth.tenantId,
+    applicantId,
+    {
       stage: 'Allocation',
       status: 'enrolled',
-      class_arm: classArm,
+      docs_verified: true,
+      class_arm: cleanClassArm || null,
       student_id_number: matNumber,
       student_username: matNumber,
       student_password_temp: stuPass,
       parent_username: parentUser,
       parent_password_temp: parPass,
       account_provisioned: true,
-    })
-    .eq('id', applicantId)
-    .eq('tenant_id', tenantData.id);
+    },
+    auth.supabase
+  );
 
-  if (updateError) {
-    return { success: false, error: updateError.message };
+  if (updateError) return { success: false, error: updateError };
+  if (!updated) return { success: false, error: 'Applicant record could not be updated.' };
+
+  const armLabel = cleanClassArm || 'Unassigned (assign later)';
+  const comment = `Enrolled into student registry. Class arm: ${armLabel}. Student ID: ${matNumber}. Portal accounts provisioned.`;
+
+  const historyResult = await recordHistory(
+    {
+      tenantId: auth.tenantId,
+      applicantId,
+      fromStage: applicant.stage ? String(applicant.stage) : 'Allocation',
+      toStage: 'Allocation',
+      comment,
+      createdBy: auth.userId,
+    },
+    auth.supabase
+  );
+
+  revalidateAdmissionsPaths(tenantSlug, true);
+
+  if (!historyResult.ok) {
+    return {
+      success: false,
+      error: `Student enrolled, but tracking history failed to record: ${historyResult.error}`,
+    };
   }
 
-  await supabase.from('admission_history').insert({
-    tenant_id: tenantData.id,
-    applicant_id: applicantId,
-    from_stage: applicant.stage,
-    to_stage: 'Allocation',
-    comment: `Class Arm Allocated: ${classArm}. Student Matriculation No: ${matNumber}. Portal credentials provisioned. Welcome SMS dispatched to ${parentUser}.`,
-    created_by: user?.id || null,
-  });
-
-  revalidatePath(`/${tenantSlug}/admin/students/admissions`);
-  revalidatePath(`/${tenantSlug}/admin/students/applications`);
-  revalidatePath(`/${tenantSlug}/admin/students`);
-  revalidatePath(`/${tenantSlug}/apply/status`);
-  // REMOVED: studentPassword and parentPassword from response - they should never be returned to callers
+  // Never return temporary passwords to callers.
   return {
     success: true,
-    classArm,
+    classArm: cleanClassArm || undefined,
     matriculationNo: matNumber,
     studentUsername: matNumber,
-    parentUsername: parentUser
+    parentUsername: parentUser,
+    comment,
+    historyEntry: historyResult.entry,
   };
 }
-

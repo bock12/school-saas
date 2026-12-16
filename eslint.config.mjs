@@ -24,16 +24,16 @@ const eslintConfig = defineConfig([
   },
   // Override default ignores of eslint-config-next.
   globalIgnores([
-    ".next/**",
-    "out/**",
-    "build/**",
-    "next-env.d.ts",
-    "scratch/**",
-    "directmessage/**",
-    "build-output.txt",
-    "scripts/**",
-    "tests/**",
-    ".ai/**",
+    "**/.next/**",
+    "**/out/**",
+    "**/build/**",
+    "**/next-env.d.ts",
+    "**/scratch/**",
+    "**/directmessage/**",
+    "**/build-output.txt",
+    "**/scripts/**",
+    "**/tests/**",
+    "**/.ai/**",
   ]),
 ]);
 

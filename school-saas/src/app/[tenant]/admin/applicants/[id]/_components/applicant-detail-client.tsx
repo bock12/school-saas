@@ -21,6 +21,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { format } from 'date-fns';
+import { isSafeDocumentUrl } from '../../../students/applications/_components/pipeline-utils';
 
 interface ApplicantData {
   id: string;
@@ -45,7 +46,7 @@ interface ApplicantData {
   docs_verified: boolean;
   interview_score: number | null;
   assessment_score: number | null;
-  assessment_details: string | null;
+  assessment_details: unknown;
   status: string;
   rejection_reason: string | null;
   documents: any[];
@@ -86,7 +87,7 @@ interface ApplicantData {
   updated_at: string;
   source: string;
   admissionHistory: Array<{
-    from_stage: string;
+    from_stage: string | null;
     to_stage: string;
     comment: string | null;
     created_by: string | null;
@@ -165,7 +166,12 @@ const TABS = [
 export function ApplicantDetailClient({ applicant, tenant }: ApplicantDetailClientProps) {
   const [activeTab, setActiveTab] = useState('overview');
 
-  const currentStageIndex = STAGE_ORDER.indexOf(applicant.stage);
+  const normalizedStage = String(applicant.stage || '').trim().toLowerCase();
+  const currentStageIndex = STAGE_ORDER.indexOf(normalizedStage);
+  const getStageLabel = (stage: string | null | undefined) => {
+    if (!stage) return '';
+    return STAGE_LABELS[stage.trim().toLowerCase()] || stage;
+  };
 
   const formatDate = (dateStr: string | null) => {
     if (!dateStr) return '—';
@@ -387,7 +393,7 @@ export function ApplicantDetailClient({ applicant, tenant }: ApplicantDetailClie
                 <div className="space-y-2">
                   <div>
                     <p className="text-xs text-[hsl(var(--text-tertiary))]">Current Stage</p>
-                    <p className="font-medium">{STAGE_LABELS[applicant.stage] || applicant.stage}</p>
+                    <p className="font-medium">{getStageLabel(applicant.stage)}</p>
                   </div>
                   <div>
                     <p className="text-xs text-[hsl(var(--text-tertiary))]">Application Status</p>
@@ -513,7 +519,7 @@ export function ApplicantDetailClient({ applicant, tenant }: ApplicantDetailClie
                           <p className="text-sm text-[hsl(var(--text-tertiary))]">
                             {doc.type || 'Unknown type'}
                           </p>
-                          {doc.url && (
+                          {isSafeDocumentUrl(doc.url) ? (
                             <a
                               href={doc.url}
                               target="_blank"
@@ -523,7 +529,9 @@ export function ApplicantDetailClient({ applicant, tenant }: ApplicantDetailClie
                               <ExternalLink className="w-3 h-3" />
                               View Document
                             </a>
-                          )}
+                          ) : doc.url ? (
+                            <span className="text-xs text-rose-400 mt-1 block">Unsupported file link</span>
+                          ) : null}
                         </div>
                         {doc.verified !== undefined && (
                           <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${
@@ -573,7 +581,7 @@ export function ApplicantDetailClient({ applicant, tenant }: ApplicantDetailClie
                       <span className="text-[9px] font-bold px-2 py-0.5 rounded border bg-slate-500/15 text-slate-400 border-slate-500/20 uppercase">Not Scheduled</span>
                     )}
                   </div>
-                  <InfoRow label="Date" value={formatDate(applicant.interview_date)} />
+                  <InfoRow label="Date & Time" value={formatDateTime(applicant.interview_date)} />
                   <InfoRow label="Location" value={applicant.interview_location} />
                   <div>
                     <p className="text-xs text-[hsl(var(--text-tertiary))]">Score</p>
@@ -600,7 +608,7 @@ export function ApplicantDetailClient({ applicant, tenant }: ApplicantDetailClie
                       <span className="text-[9px] font-bold px-2 py-0.5 rounded border bg-slate-500/15 text-slate-400 border-slate-500/20 uppercase">Not Scheduled</span>
                     )}
                   </div>
-                  <InfoRow label="Date" value={formatDate(applicant.assessment_date)} />
+                  <InfoRow label="Date & Time" value={formatDateTime(applicant.assessment_date)} />
                   <InfoRow label="Location" value={applicant.assessment_location} />
                   <div>
                     <p className="text-xs text-[hsl(var(--text-tertiary))]">Score</p>
@@ -610,10 +618,10 @@ export function ApplicantDetailClient({ applicant, tenant }: ApplicantDetailClie
                         : '—'}
                     </p>
                   </div>
-                  {applicant.assessment_details && (
+                  {applicant.assessment_details != null && (
                     <div>
                       <p className="text-xs text-[hsl(var(--text-tertiary))]">Details</p>
-                      <p className="text-sm">{applicant.assessment_details}</p>
+                      <AssessmentDetailsView details={applicant.assessment_details} />
                     </div>
                   )}
                 </div>
@@ -742,12 +750,14 @@ export function ApplicantDetailClient({ applicant, tenant }: ApplicantDetailClie
                 </div>
                 <div className="flex-1">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-medium">
-                      {STAGE_LABELS[entry.from_stage] || entry.from_stage}
-                    </span>
-                    <ArrowRight className="w-4 h-4 text-[hsl(var(--text-tertiary))]" />
+                    {entry.from_stage && entry.from_stage !== entry.to_stage && (
+                      <>
+                        <span className="font-medium">{getStageLabel(entry.from_stage)}</span>
+                        <ArrowRight className="w-4 h-4 text-[hsl(var(--text-tertiary))]" />
+                      </>
+                    )}
                     <span className="font-medium text-[hsl(var(--accent))]">
-                      {STAGE_LABELS[entry.to_stage] || entry.to_stage}
+                      {getStageLabel(entry.to_stage)}
                     </span>
                   </div>
                   <div className="flex items-center gap-4 mt-1 text-sm text-[hsl(var(--text-tertiary))]">
@@ -776,11 +786,47 @@ function InfoRow({ label, value }: { label: string; value: string | null | undef
   );
 }
 
+function AssessmentDetailsView({ details }: { details: unknown }) {
+  if (typeof details === 'string') {
+    return <p className="text-sm">{details}</p>;
+  }
+  if (details && typeof details === 'object' && !Array.isArray(details)) {
+    const record = details as Record<string, unknown>;
+    const knownParts = [
+      record.mathScore != null ? `Math: ${record.mathScore}%` : null,
+      record.englishScore != null ? `English: ${record.englishScore}%` : null,
+      record.scienceScore != null ? `Science: ${record.scienceScore}%` : null,
+      record.overallScore != null ? `Overall: ${record.overallScore}%` : null,
+    ].filter((part): part is string => Boolean(part));
+
+    if (knownParts.length > 0) {
+      return <p className="text-sm tabular-nums">{knownParts.join(' · ')}</p>;
+    }
+    const entries = Object.entries(record).filter(([, v]) => v !== null && v !== undefined && v !== '');
+    if (entries.length > 0) {
+      return (
+        <p className="text-sm">
+          {entries.map(([k, v]) => `${k}: ${String(v)}`).join(' · ')}
+        </p>
+      );
+    }
+  }
+  return null;
+}
+
 function SubjectTable({ subjects }: { subjects: any }) {
-  const entries = Array.isArray(subjects)
-    ? subjects
-    : typeof subjects === 'object' && subjects !== null
-    ? Object.entries(subjects).map(([name, data]) => ({ name, ...(typeof data === 'object' ? data : { grade: data }) }))
+  let normalized = subjects;
+  if (typeof subjects === 'string' && subjects.trim()) {
+    try {
+      normalized = JSON.parse(subjects);
+    } catch {
+      normalized = [];
+    }
+  }
+  const entries = Array.isArray(normalized)
+    ? normalized
+    : typeof normalized === 'object' && normalized !== null
+    ? Object.entries(normalized).map(([name, data]) => ({ name, ...(typeof data === 'object' ? data : { grade: data }) }))
     : [];
 
   if (entries.length === 0) {

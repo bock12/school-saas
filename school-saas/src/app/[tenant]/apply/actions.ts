@@ -1,10 +1,25 @@
 'use server';
 
-import { createAdminClient } from '@/lib/supabase/admin';
-import { getApprovalWorkflowByApplicationId } from '@/app/actions/approvals';
 import { revalidatePath } from 'next/cache';
+import { getApprovalWorkflowByApplicationId } from '@/app/actions/approvals';
+import {
+  findApplicantPublicSummary,
+  findStudentForApplicant,
+  findTenantApplicantsForLookup,
+  findTenantBySlug,
+  insertAdmissionHistory,
+  insertApplicant,
+  insertApprovalRequestsBatch,
+  isProfilePasswordUpdated,
+  isValidUuid,
+  listApplicantHistoryBatch,
+  serializeIso,
+  toNumberOrNull,
+  updateApplicantScoped,
+} from '@/lib/db/admissions-db';
 
 type BeceSubjectResult = { subject: string; grade: string; points: number };
+type UploadedDocument = { type: string; name: string; url: string };
 
 type ApprovalType = 'admission' | 'leave' | 'grade_change' | 'purchase' | 'fee_waiver' | 'custom';
 type ApprovalPriority = 'low' | 'medium' | 'high' | 'urgent';
@@ -30,7 +45,64 @@ interface ApprovalWorkflowItem {
 }
 
 const CREDIT_GRADES = new Set(['A1', 'B2', 'B3', 'C4', 'C5', 'C6']);
-const PASS_GRADES = new Set(['D7', 'E8']); // D7+ = Pass grades only (not credits)
+const PASS_GRADES = new Set(['D7', 'E8']);
+const SAFE_DATA_IMAGE_RE = /^data:image\/(png|jpe?g|gif|webp|avif)(;[^,]*)?,/i;
+const SAFE_DATA_PDF_RE = /^data:application\/pdf(;[^,]*)?,/i;
+
+function isSafeUploadedUrl(url: unknown): url is string {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true;
+  if (SAFE_DATA_IMAGE_RE.test(trimmed) || SAFE_DATA_PDF_RE.test(trimmed)) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeDocuments(raw: unknown): UploadedDocument[] {
+  if (!Array.isArray(raw)) return [];
+  const cleaned: UploadedDocument[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const doc = item as Record<string, unknown>;
+    const type = typeof doc.type === 'string' ? doc.type.trim().slice(0, 120) : '';
+    const name = typeof doc.name === 'string' ? doc.name.trim().slice(0, 240) : '';
+    const url = typeof doc.url === 'string' ? doc.url.trim() : '';
+    if (!type || !url || !isSafeUploadedUrl(url)) continue;
+    cleaned.push({ type, name: name || type, url });
+  }
+  return cleaned;
+}
+
+function parseJsonArray<T = unknown>(value: unknown): T[] {
+  if (Array.isArray(value)) return value as T[];
+  if (typeof value === 'string' && value.trim()) {
+    try {
+      const parsed = JSON.parse(value);
+      return Array.isArray(parsed) ? (parsed as T[]) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function revalidatePortalAndAdmin(tenantSlug?: string | null) {
+  revalidatePath('/[tenant]/apply/status', 'page');
+  revalidatePath('/[tenant]/admin/students/applications', 'page');
+  revalidatePath('/[tenant]/admin/students/admissions', 'page');
+  revalidatePath('/[tenant]/admin/applicants/[id]', 'page');
+  const slug = tenantSlug?.trim();
+  if (slug) {
+    revalidatePath(`/${slug}/apply/status`);
+    revalidatePath(`/${slug}/admin/students/applications`);
+    revalidatePath(`/${slug}/admin/students/admissions`);
+  }
+}
 
 function allocateStream(beceSubjects: BeceSubjectResult[]): string | null {
   if (!beceSubjects || beceSubjects.length === 0) return null;
@@ -54,7 +126,7 @@ function allocateStream(beceSubjects: BeceSubjectResult[]): string | null {
 
 /**
  * Creates a multi-stage approval workflow for a newly submitted public application.
- * This implements the 5-stage approval pipeline:
+ * Implements the 5-stage approval pipeline:
  * 1. Document Verification - Registrar Officer verifies submitted documents
  * 2. Interview Review - Admissions Committee reviews assessment scores
  * 3. Principal Approval - School Principal approves admission offer
@@ -62,7 +134,6 @@ function allocateStream(beceSubjects: BeceSubjectResult[]): string | null {
  * 5. Payment Review - Finance team verifies payment clearance
  */
 async function createApprovalWorkflowChain(
-  supabaseAdmin: ReturnType<typeof createAdminClient>,
   tenantId: string,
   applicantId: string,
   applicantName: string,
@@ -70,6 +141,15 @@ async function createApprovalWorkflowChain(
   targetStream: string | null,
   documentsCount: number
 ) {
+  const sharedMeta = {
+    application_id: applicantId,
+    tenant_id: tenantId,
+    applicant_name: applicantName,
+    school_level: schoolLevel || '',
+    target_stream: targetStream,
+    documents_submitted: documentsCount,
+  };
+
   const approvalStages: ApprovalWorkflowItem[] = [
     {
       title: 'Document Verification Required',
@@ -78,15 +158,8 @@ async function createApprovalWorkflowChain(
       priority: 'high',
       requester_name: 'Public Admissions Portal',
       current_stage: 'Stage 1: Document Verification',
-      due_at: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString(), // 48 hours SLA
-      metadata: {
-        application_id: applicantId,
-        tenant_id: tenantId,
-        applicant_name: applicantName,
-        school_level: schoolLevel,
-        target_stream: targetStream,
-        documents_submitted: documentsCount,
-      },
+      due_at: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString(),
+      metadata: { ...sharedMeta },
     },
     {
       title: 'Interview & Assessment Review',
@@ -95,15 +168,8 @@ async function createApprovalWorkflowChain(
       priority: 'high',
       requester_name: 'Public Admissions Portal',
       current_stage: 'Stage 2: Interview Review',
-      due_at: new Date(Date.now() + 4 * 24 * 60 * 60 * 1000).toISOString(), // 96 hours SLA
-      metadata: {
-        application_id: applicantId,
-        tenant_id: tenantId,
-        applicant_name: applicantName,
-        school_level: schoolLevel,
-        target_stream: targetStream,
-        documents_submitted: documentsCount,
-      },
+      due_at: new Date(Date.now() + 4 * 24 * 60 * 60 * 1000).toISOString(),
+      metadata: { ...sharedMeta },
     },
     {
       title: 'Principal Approval & Enrollment',
@@ -112,15 +178,8 @@ async function createApprovalWorkflowChain(
       priority: 'urgent',
       requester_name: 'Public Admissions Portal',
       current_stage: 'Stage 3: Principal Approval',
-      due_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(), // 24 hours SLA
-      metadata: {
-        application_id: applicantId,
-        tenant_id: tenantId,
-        applicant_name: applicantName,
-        school_level: schoolLevel,
-        target_stream: targetStream,
-        documents_submitted: documentsCount,
-      },
+      due_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      metadata: { ...sharedMeta },
     },
     {
       title: 'Offer Letter Generation',
@@ -129,15 +188,8 @@ async function createApprovalWorkflowChain(
       priority: 'medium',
       requester_name: 'Public Admissions Portal',
       current_stage: 'Stage 4: Offer Generation',
-      due_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(), // 24 hours SLA
-      metadata: {
-        application_id: applicantId,
-        tenant_id: tenantId,
-        applicant_name: applicantName,
-        school_level: schoolLevel,
-        target_stream: targetStream,
-        documents_submitted: documentsCount,
-      },
+      due_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      metadata: { ...sharedMeta },
     },
     {
       title: 'Payment Clearance Review',
@@ -146,81 +198,63 @@ async function createApprovalWorkflowChain(
       priority: 'high',
       requester_name: 'Public Admissions Portal',
       current_stage: 'Stage 5: Payment Review',
-      due_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(), // 7 days SLA
-      metadata: {
-        application_id: applicantId,
-        tenant_id: tenantId,
-        applicant_name: applicantName,
-        school_level: schoolLevel,
-        target_stream: targetStream,
-        documents_submitted: documentsCount,
-        offer_accepted: false,
-      },
+      due_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+      metadata: { ...sharedMeta, offer_accepted: false },
     },
   ];
 
-  // Insert all approval requests into the database
-  const results = await Promise.all(
-    approvalStages.map(async (stage) => {
-      const { data, error } = await supabaseAdmin
-        .from('approval_requests')
-        .insert({
-          tenant_id: tenantId,
-          title: stage.title,
-          description: stage.description,
-          type: stage.type,
-          priority: stage.priority,
-          status: 'pending',
-          requester_name: stage.requester_name,
-          current_stage: stage.current_stage,
-          due_at: stage.due_at,
-          notes: stage.notes ?? null,
-          metadata: stage.metadata,
-        })
-        .select('id')
-        .single();
-
-      return error ? { error, data: null } : { error: null, data };
-    })
+  return insertApprovalRequestsBatch(
+    approvalStages.map((stage) => ({
+      tenant_id: tenantId,
+      title: stage.title,
+      description: stage.description,
+      type: stage.type,
+      priority: stage.priority,
+      status: 'pending',
+      requester_name: stage.requester_name,
+      current_stage: stage.current_stage,
+      due_at: stage.due_at ?? null,
+      notes: stage.notes ?? null,
+      metadata: stage.metadata,
+    }))
   );
-
-  return results;
 }
 
 export async function submitPublicApplication(formData: FormData) {
-  const supabaseAdmin = createAdminClient();
-  const tenantSlug = formData.get('tenantSlug') as string;
-
-  // 1. Resolve tenant_id from slug
-  const { data: tenantData, error: tenantError } = await supabaseAdmin
-    .from('tenants')
-    .select('id')
-    .eq('slug', tenantSlug)
-    .single();
-
-  if (tenantError || !tenantData) {
+  const tenantSlug = String(formData.get('tenantSlug') || '').trim();
+  if (!tenantSlug) {
     return { success: false, error: 'School not found.' };
   }
-  const tenantId = tenantData.id;
 
-  const rawDocs = formData.get('documents') as string;
-  let parsedDocs: Array<{ type: string; name: string; url: string }> = [];
+  // 1. Resolve tenant_id from slug via admissions-db (PG primary + Supabase fallback)
+  const { data: tenantData, error: tenantError } = await findTenantBySlug(tenantSlug);
+  if (tenantError || !tenantData?.id) {
+    return { success: false, error: 'School not found.' };
+  }
+  const tenantId = String(tenantData.id);
+
+  const rawDocs = String(formData.get('documents') || '[]');
+  let parsedDocs: UploadedDocument[] = [];
   try {
-    parsedDocs = JSON.parse(rawDocs || '[]');
-  } catch (e) {
+    parsedDocs = sanitizeDocuments(JSON.parse(rawDocs));
+  } catch {
     parsedDocs = [];
   }
 
-  // Get additional fields for enrollment/credentials
-  const selectedLevel = formData.get('selected_level') as string;
-  const preferredStreamRaw = formData.get('preferred_stream') as string;
-  // Empty string means auto-allocate, otherwise use the specified stream
-  const preferredStream = preferredStreamRaw && preferredStreamRaw.trim() !== '' ? preferredStreamRaw : null;
-  const examMeta = formData.get('exam_meta') as string;
+  const rawAvatar = String(formData.get('avatar_url') || '').trim();
+  const safeAvatarUrl = rawAvatar && isSafeUploadedUrl(rawAvatar) ? rawAvatar : null;
+
+  const selectedLevel = String(formData.get('selected_level') || '').trim();
+  const preferredStreamRaw = String(formData.get('preferred_stream') || '').trim();
+  const preferredStream = preferredStreamRaw !== '' ? preferredStreamRaw : null;
+
   let parsedExamMeta: Record<string, unknown> = {};
   try {
-    parsedExamMeta = JSON.parse(examMeta || '{}');
-  } catch (e) {
+    const parsed = JSON.parse(String(formData.get('exam_meta') || '{}'));
+    if (parsed && typeof parsed === 'object') {
+      parsedExamMeta = parsed as Record<string, unknown>;
+    }
+  } catch {
     parsedExamMeta = {};
   }
 
@@ -230,15 +264,12 @@ export async function submitPublicApplication(formData: FormData) {
   let beceAggregateVal: number | null = null;
   let beceSubjectsVal: BeceSubjectResult[] = [];
 
-  if (selectedLevel === 'SSS' && parsedExamMeta?.bece) {
-    const beceData = parsedExamMeta.bece as any;
-    beceSubjectsVal = beceData?.subjects || [];
-    beceAggregateVal = beceData?.aggregate ?? null;
+  if (selectedLevel === 'SSS' && parsedExamMeta.bece && typeof parsedExamMeta.bece === 'object') {
+    const beceData = parsedExamMeta.bece as { subjects?: BeceSubjectResult[]; aggregate?: number | null };
+    beceSubjectsVal = Array.isArray(beceData.subjects) ? beceData.subjects : [];
+    beceAggregateVal = toNumberOrNull(beceData.aggregate);
 
-    // Auto-allocate when preferredStream is empty (user checked auto-allocate)
-    // OR prioritize user's selected stream when provided
     if (!preferredStream) {
-      // Auto-allocate based on BECE subjects
       if (beceSubjectsVal.length > 0) {
         const autoStream = allocateStream(beceSubjectsVal);
         if (autoStream) {
@@ -254,135 +285,116 @@ export async function submitPublicApplication(formData: FormData) {
   }
 
   // 2. Insert the applicant
-  const { data: applicant, error: applicantError } = await supabaseAdmin
-    .from('applicants')
-    .insert({
-      tenant_id: tenantId,
-      first_name: formData.get('first_name') as string,
-      last_name: formData.get('last_name') as string,
-      dob: formData.get('dob') as string,
-      gender: formData.get('gender') as string,
-      blood_group: (formData.get('blood_group') as string) || null,
-      nin: (formData.get('nin') as string) || null,
-      email: (formData.get('email') as string) || null,
-      phone: (formData.get('phone') as string) || null,
-      address: formData.get('address') as string,
-      city: formData.get('city') as string,
-      target_grade: formData.get('target_grade') as string,
-      previous_school: (formData.get('previous_school') as string) || null,
-      parent_name: formData.get('parent_name') as string,
-      parent_phone: formData.get('parent_phone') as string,
-      parent_email: formData.get('parent_email') as string,
-      parent_relation: formData.get('parent_relation') as string,
-      avatar_url: (formData.get('avatar_url') as string) || null,
-      documents: parsedDocs,
-      stage: 'Application',
-      status: 'active',
-      source: 'online',
-      school_level: selectedLevel,
-      target_stream: targetStream,
-      stream_auto_placed: streamAutoPlaced,
-      stream_placed_at: streamAutoPlaced ? new Date().toISOString() : null,
-      bece_aggregate: beceAggregateVal,
-      bece_subjects: beceSubjectsVal.length > 0 ? JSON.stringify(beceSubjectsVal) : null,
-      docs_verified: false,
-      account_provisioned: false,
-      student_password_changed: false,
-      parent_password_changed: false,
-    })
-    .select('id, first_name, last_name')
-    .single();
+  const { data: applicant, error: applicantError } = await insertApplicant({
+    tenant_id: tenantId,
+    first_name: String(formData.get('first_name') || '').trim(),
+    last_name: String(formData.get('last_name') || '').trim(),
+    dob: String(formData.get('dob') || '').trim() || null,
+    gender: String(formData.get('gender') || '').trim() || null,
+    blood_group: String(formData.get('blood_group') || '').trim() || null,
+    nin: String(formData.get('nin') || '').trim() || null,
+    email: String(formData.get('email') || '').trim() || null,
+    phone: String(formData.get('phone') || '').trim() || null,
+    address: String(formData.get('address') || '').trim(),
+    city: String(formData.get('city') || '').trim(),
+    target_grade: String(formData.get('target_grade') || '').trim(),
+    previous_school: String(formData.get('previous_school') || '').trim() || null,
+    parent_name: String(formData.get('parent_name') || '').trim(),
+    parent_phone: String(formData.get('parent_phone') || '').trim(),
+    parent_email: String(formData.get('parent_email') || '').trim(),
+    parent_relation: String(formData.get('parent_relation') || '').trim(),
+    avatar_url: safeAvatarUrl,
+    documents: parsedDocs,
+    stage: 'Application',
+    status: 'active',
+    source: 'online',
+    school_level: selectedLevel || null,
+    target_stream: targetStream,
+    stream_auto_placed: streamAutoPlaced,
+    stream_placed_at: streamAutoPlaced ? new Date().toISOString() : null,
+    bece_aggregate: beceAggregateVal,
+    bece_subjects: beceSubjectsVal.length > 0 ? beceSubjectsVal : null,
+    docs_verified: false,
+    account_provisioned: false,
+    student_password_changed: false,
+    parent_password_changed: false,
+  });
 
-  if (applicantError) {
+  if (applicantError || !applicant) {
     console.error('Public Application Error:', applicantError);
-    return { success: false, error: applicantError.message };
+    return { success: false, error: applicantError || 'Failed to submit application.' };
   }
 
-  // Generate Reference Code (e.g., APP-849201AB)
   const referenceCode = `APP-${applicant.id.substring(0, 8).toUpperCase()}`;
-
-  const applicantName = `${applicant.first_name} ${applicant.last_name}`;
+  const applicantName = `${applicant.first_name} ${applicant.last_name}`.trim();
 
   // 3. Record admission history
-  await supabaseAdmin
-    .from('admission_history')
-    .insert({
-      tenant_id: tenantId,
-      applicant_id: applicant.id,
-      to_stage: 'Application',
-      comment: 'Submitted via Public Admissions Portal',
-    });
+  await insertAdmissionHistory({
+    tenantId,
+    applicantId: applicant.id,
+    fromStage: null,
+    toStage: 'Application',
+    comment: 'Submitted via Public Admissions Portal',
+    createdBy: null,
+  });
 
-  // 4. Create approval workflow chain for administrative review
-  const documentsCount = parsedDocs?.length || 0;
+  // 4. Create 5-stage approval workflow chain for administrative review
   const approvalResults = await createApprovalWorkflowChain(
-    supabaseAdmin,
     tenantId,
     applicant.id,
     applicantName,
     selectedLevel,
     targetStream,
-    documentsCount
+    parsedDocs.length
   );
 
-  // Check for approval creation errors
-  const failedApprovals = approvalResults.filter(r => r.error);
+  const failedApprovals = approvalResults.filter((r) => r.error);
   if (failedApprovals.length > 0) {
-    console.error('Failed to create approval requests:', failedApprovals);
-    // Application was still created, but approvals failed - log and continue
+    console.error('Failed to create approval requests:', failedApprovals.map((f) => f.error));
   }
+
+  revalidatePortalAndAdmin(tenantSlug);
 
   return {
     success: true,
     referenceCode,
     applicantId: applicant.id,
     applicantName,
-    approvalStagesCreated: approvalResults.filter(r => !r.error).length,
-    approvalErrors: failedApprovals.length > 0 ? failedApprovals.map(f => f.error?.message) : [],
+    approvalStagesCreated: approvalResults.filter((r) => !r.error).length,
+    approvalErrors: failedApprovals.map((f) => f.error).filter((msg): msg is string => Boolean(msg)),
   };
 }
 
 export async function lookupApplicationStatus(tenantSlug: string, query: string) {
-  const supabaseAdmin = createAdminClient();
   if (!query || !query.trim()) {
-    return { success: false, error: 'Please enter a reference code, phone number, or email.' };
+    return { success: false, error: 'Please enter a reference code.' };
   }
 
+  const cleanSlug = String(tenantSlug || '').trim();
   const cleanQuery = query.trim();
 
   // 1. Resolve tenant_id from slug
-  const { data: tenantData } = await supabaseAdmin
-    .from('tenants')
-    .select('id, bursary_settings')
-    .eq('slug', tenantSlug)
-    .single();
-
-  if (!tenantData) {
+  const { data: tenantData, error: tenantError } = await findTenantBySlug(cleanSlug);
+  if (tenantError || !tenantData?.id) {
     return { success: false, error: 'School not found.' };
   }
+  const tenantId = String(tenantData.id);
 
-  // If query starts with APP-, extract the prefix UUID part
-  let rawIdPrefix = cleanQuery.toUpperCase().replace(/^APP-/, '').toLowerCase();
+  const rawIdPrefix = cleanQuery.toUpperCase().replace(/^APP-/, '').toLowerCase();
 
-  // Fetch applicants matching tenant_id
-  const { data: applicants, error } = await supabaseAdmin
-    .from('applicants')
-    .select('id, first_name, last_name, target_grade, stage, created_at, docs_verified, interview_score, assessment_score, parent_name, parent_email, parent_phone, phone, email, status, rejection_reason, documents, interview_date, interview_location, assessment_date, assessment_location, assessment_details, offer_accepted, accepted_at, parent_signature, offer_expiration_date, fee_breakdown, policy_agreements, payment_cleared, receipt_number, payment_method, payment_receipt_url, payment_phone, transaction_id, class_arm, student_id_number, student_username, parent_username, account_provisioned, student_password_changed, parent_password_changed, school_level, target_stream, stream_auto_placed, stream_placed_at, bece_aggregate, bece_subjects, wassce_credits, wassce_subjects, admission_letter_sent, admission_letter_sent_at')
-    .eq('tenant_id', tenantData.id);
-
+  const { data: applicants, error } = await findTenantApplicantsForLookup(tenantId);
   if (error || !applicants || applicants.length === 0) {
     return { success: false, error: 'No matching application found.' };
   }
 
-  // Filter in memory for maximum flexibility (UUID prefix match OR phone match OR email match)
   const match = applicants.find((app) => {
-    const refCode = `APP-${app.id.substring(0, 8).toUpperCase()}`;
-    const idPrefix = app.id.substring(0, 8).toLowerCase();
-
+    const id = String(app.id || '');
+    const refCode = `APP-${id.substring(0, 8).toUpperCase()}`;
+    const idPrefix = id.substring(0, 8).toLowerCase();
     return (
       cleanQuery.toUpperCase() === refCode ||
       rawIdPrefix === idPrefix ||
-      app.id === cleanQuery
+      id.toLowerCase() === cleanQuery.toLowerCase()
     );
   });
 
@@ -390,154 +402,160 @@ export async function lookupApplicationStatus(tenantSlug: string, query: string)
     return { success: false, error: 'No application found with that reference code.' };
   }
 
-  // Fetch stage history for this applicant
-  const { data: history } = await supabaseAdmin
-    .from('admission_history')
-    .select('to_stage, created_at, comment')
-    .eq('applicant_id', match.id)
-    .order('created_at', { ascending: true });
+  const matchId = String(match.id);
+  const parentEmail = match.parent_email ? String(match.parent_email) : null;
 
-  // Look up matching student in students table if enrolled
-  let liveStudentNumber = match.student_username || match.student_id_number;
-  let liveParentUser = match.parent_email || match.parent_username || match.parent_phone;
+  // Fetch tenant-scoped stage history, matched student, and approval workflow in parallel
+  const [historyRes, studentRes, approvalRes] = await Promise.all([
+    listApplicantHistoryBatch(tenantId, [matchId], 'asc'),
+    findStudentForApplicant(tenantId, matchId, parentEmail),
+    getApprovalWorkflowByApplicationId(tenantId, matchId),
+  ]);
 
-  const { data: matchedStudent } = await supabaseAdmin
-    .from('students')
-    .select('admission_number, guardian_email, guardian_phone')
-    .eq('tenant_id', tenantData.id)
-    .eq('guardian_email', match.parent_email)
-    .maybeSingle();
+  let liveStudentNumber =
+    (match.student_username ? String(match.student_username) : null) ||
+    (match.student_id_number ? String(match.student_id_number) : null);
+  let liveParentUser =
+    parentEmail ||
+    (match.parent_username ? String(match.parent_username) : null) ||
+    (match.parent_phone ? String(match.parent_phone) : null);
 
-  if (matchedStudent) {
-    if (matchedStudent.admission_number) {
-      liveStudentNumber = matchedStudent.admission_number;
+  if (studentRes.data) {
+    if (studentRes.data.admission_number) {
+      liveStudentNumber = studentRes.data.admission_number;
     }
-    if (matchedStudent.guardian_email) {
-      liveParentUser = matchedStudent.guardian_email;
+    if (studentRes.data.guardian_email) {
+      liveParentUser = studentRes.data.guardian_email;
     }
   }
 
-  // Check password reset status in profiles
   let isStudentPasswordChanged = Boolean(match.student_password_changed);
   let isParentPasswordChanged = Boolean(match.parent_password_changed);
 
-  const stuUser = liveStudentNumber;
-  const parUser = liveParentUser;
-
-  if (stuUser) {
-    const { data: stuProf } = await supabaseAdmin
-      .from('profiles')
-      .select('requires_password_change')
-      .eq('tenant_id', tenantData.id)
-      .eq('id', stuUser)
-      .maybeSingle();
-    if (stuProf && stuProf.requires_password_change === false) {
-      isStudentPasswordChanged = true;
-    }
+  if (!isStudentPasswordChanged && liveStudentNumber && isValidUuid(liveStudentNumber)) {
+    isStudentPasswordChanged = await isProfilePasswordUpdated(tenantId, { id: liveStudentNumber });
+  }
+  if (!isParentPasswordChanged && liveParentUser && liveParentUser.includes('@')) {
+    isParentPasswordChanged = await isProfilePasswordUpdated(tenantId, { email: liveParentUser });
   }
 
-  if (parUser) {
-    const { data: parProf } = await supabaseAdmin
-      .from('profiles')
-      .select('requires_password_change')
-      .eq('tenant_id', tenantData.id)
-      .eq('email', parUser)
-      .maybeSingle();
-    if (parProf && parProf.requires_password_change === false) {
-      isParentPasswordChanged = true;
-    }
-  }
+  const history = (historyRes.data || []).map((row) => ({
+    id: String(row.id),
+    from_stage: row.from_stage ? String(row.from_stage) : null,
+    to_stage: String(row.to_stage || ''),
+    comment: row.comment ? String(row.comment) : null,
+    created_at: serializeIso(row.created_at),
+  }));
 
-  // Fetch approval workflow for this applicant
-  const { data: approvalWorkflow } = await getApprovalWorkflowByApplicationId(tenantData.id, match.id);
+  const approvalWorkflow = (approvalRes.data || []).map((item) => ({
+    id: item.id,
+    title: item.title,
+    description: item.description,
+    status: item.status,
+    current_stage: item.current_stage,
+    notes: item.notes,
+    due_at: serializeIso(item.due_at),
+    resolved_at: serializeIso(item.resolved_at),
+    created_at: serializeIso(item.created_at),
+  }));
 
   return {
     success: true,
     applicant: {
-      id: match.id,
-      referenceCode: `APP-${match.id.substring(0, 8).toUpperCase()}`,
-      name: `${match.first_name} ${match.last_name}`,
-      targetGrade: match.target_grade,
-      stage: match.stage,
-      appliedDate: match.created_at,
-      parentName: match.parent_name,
-      docsVerified: match.docs_verified,
-      interviewScore: match.interview_score,
-      assessmentScore: match.assessment_score,
-      status: match.status || 'active',
-      rejectionReason: match.rejection_reason || null,
-      documents: match.documents || [],
-      interviewDate: match.interview_date || null,
-      interviewLocation: match.interview_location || null,
-      assessmentDate: match.assessment_date || null,
-      assessmentLocation: match.assessment_location || null,
+      id: matchId,
+      referenceCode: `APP-${matchId.substring(0, 8).toUpperCase()}`,
+      name: `${String(match.first_name || '')} ${String(match.last_name || '')}`.trim(),
+      targetGrade: String(match.target_grade || ''),
+      stage: String(match.stage || 'Application'),
+      appliedDate: serializeIso(match.created_at),
+      parentName: String(match.parent_name || ''),
+      docsVerified: Boolean(match.docs_verified),
+      interviewScore: toNumberOrNull(match.interview_score),
+      assessmentScore: toNumberOrNull(match.assessment_score),
+      status: String(match.status || 'active'),
+      rejectionReason: match.rejection_reason ? String(match.rejection_reason) : null,
+      documents: sanitizeDocuments(match.documents),
+      interviewDate: serializeIso(match.interview_date),
+      interviewLocation: match.interview_location ? String(match.interview_location) : null,
+      assessmentDate: serializeIso(match.assessment_date),
+      assessmentLocation: match.assessment_location ? String(match.assessment_location) : null,
       assessmentDetails: match.assessment_details || null,
-      offerAccepted: match.offer_accepted || false,
-      acceptedAt: match.accepted_at || null,
-      parentSignature: match.parent_signature || null,
-      offerExpirationDate: match.offer_expiration_date || null,
+      offerAccepted: Boolean(match.offer_accepted),
+      acceptedAt: serializeIso(match.accepted_at),
+      parentSignature: match.parent_signature ? String(match.parent_signature) : null,
+      offerExpirationDate: serializeIso(match.offer_expiration_date),
       feeBreakdown: match.fee_breakdown || {
         tuitionFee: 4500,
         registrationFee: 500,
         learningMaterials: 800,
         total: 5800,
-        currency: 'SLE'
+        currency: 'SLE',
       },
       policyAgreements: match.policy_agreements || null,
-      paymentCleared: match.payment_cleared || false,
-      receiptNumber: match.receipt_number || null,
-      paymentMethod: match.payment_method || null,
-      paymentReceiptUrl: match.payment_receipt_url || null,
-      paymentPhone: match.payment_phone || null,
-      transactionId: match.transaction_id || null,
-      classArm: match.class_arm || null,
-      studentIdNumber: match.student_id_number || null,
-      studentUsername: liveStudentNumber || match.student_username || match.student_id_number || `STU-${match.id.substring(0, 8).toUpperCase()}`,
-      // Password fields removed - credentials are never exposed via public endpoints
+      paymentCleared: Boolean(match.payment_cleared),
+      receiptNumber: match.receipt_number ? String(match.receipt_number) : null,
+      paymentMethod: match.payment_method ? String(match.payment_method) : null,
+      paymentReceiptUrl: match.payment_receipt_url ? String(match.payment_receipt_url) : null,
+      paymentPhone: match.payment_phone ? String(match.payment_phone) : null,
+      transactionId: match.transaction_id ? String(match.transaction_id) : null,
+      classArm: match.class_arm ? String(match.class_arm) : null,
+      studentIdNumber: match.student_id_number ? String(match.student_id_number) : null,
+      studentUsername:
+        liveStudentNumber ||
+        (match.student_username ? String(match.student_username) : null) ||
+        (match.student_id_number ? String(match.student_id_number) : null) ||
+        `STU-${matchId.substring(0, 8).toUpperCase()}`,
       studentPasswordChanged: isStudentPasswordChanged,
-      parentUsername: liveParentUser || match.parent_username || match.parent_email || match.parent_phone || match.parent_name,
+      parentUsername:
+        liveParentUser ||
+        (match.parent_username ? String(match.parent_username) : null) ||
+        parentEmail ||
+        (match.parent_phone ? String(match.parent_phone) : null) ||
+        String(match.parent_name || ''),
       parentPasswordChanged: isParentPasswordChanged,
-      accountProvisioned: match.account_provisioned || false,
-      // Sierra Leone national exam fields
-      schoolLevel: match.school_level || null,
-      targetStream: match.target_stream || null,
-      streamAutoPlaced: match.stream_auto_placed || false,
-      streamPlacedAt: match.stream_placed_at || null,
-      beceAggregate: match.bece_aggregate || null,
-      beceSubjects: match.bece_subjects || [],
-      wassceCredits: match.wassce_credits || null,
-      wassceSubjects: match.wassce_subjects || [],
-      admissionLetterSent: match.admission_letter_sent || false,
-      admissionLetterSentAt: match.admission_letter_sent_at || null,
+      accountProvisioned: Boolean(match.account_provisioned),
+      schoolLevel: match.school_level ? String(match.school_level) : null,
+      targetStream: match.target_stream ? String(match.target_stream) : null,
+      streamAutoPlaced: Boolean(match.stream_auto_placed),
+      streamPlacedAt: serializeIso(match.stream_placed_at),
+      beceAggregate: toNumberOrNull(match.bece_aggregate),
+      beceSubjects: parseJsonArray(match.bece_subjects),
+      wassceCredits: toNumberOrNull(match.wassce_credits),
+      wassceSubjects: parseJsonArray(match.wassce_subjects),
+      admissionLetterSent: Boolean(match.admission_letter_sent),
+      admissionLetterSentAt: serializeIso(match.admission_letter_sent_at),
     },
-    history: history || [],
+    history,
     bursarySettings: tenantData.bursary_settings || null,
-    approvalWorkflow: approvalWorkflow || [],
+    approvalWorkflow,
   };
 }
 
 export async function resubmitApplication(
   applicantId: string,
-  updatedDocuments: Array<{ type: string; name: string; url: string }>,
+  updatedDocuments: UploadedDocument[],
   parentNotes: string
 ) {
-  const supabaseAdmin = createAdminClient();
-  const { data: applicant, error: fetchErr } = await supabaseAdmin
-    .from('applicants')
-    .select('id, tenant_id, stage, documents')
-    .eq('id', applicantId)
-    .single();
+  if (!isValidUuid(applicantId)) {
+    return { success: false, error: 'Invalid applicant ID.' };
+  }
 
+  const { data: applicant, error: fetchErr } = await findApplicantPublicSummary(applicantId);
   if (fetchErr || !applicant) {
     return { success: false, error: 'Applicant record not found.' };
   }
 
-  // Merge existing documents with updated documents
-  const currentDocs = applicant.documents || [];
-  const mergedDocs = [...currentDocs];
+  const tenantId = String(applicant.tenant_id);
+  const currentDocs = sanitizeDocuments(applicant.documents);
+  const incomingDocs = sanitizeDocuments(updatedDocuments);
 
-  for (const newDoc of updatedDocuments) {
-    const existingIdx = mergedDocs.findIndex(d => d.type === newDoc.type);
+  if (Array.isArray(updatedDocuments) && updatedDocuments.length > 0 && incomingDocs.length === 0) {
+    return { success: false, error: 'One or more uploaded document links have an unsupported format.' };
+  }
+
+  const mergedDocs = [...currentDocs];
+  for (const newDoc of incomingDocs) {
+    const existingIdx = mergedDocs.findIndex((d) => d.type === newDoc.type);
     if (existingIdx >= 0) {
       mergedDocs[existingIdx] = newDoc;
     } else {
@@ -545,31 +563,36 @@ export async function resubmitApplication(
     }
   }
 
-  // Update applicant: set status = 'active', clear rejection_reason, set docs_verified = false
-  const { error: updateError } = await supabaseAdmin
-    .from('applicants')
-    .update({
-      documents: mergedDocs,
-      status: 'active',
-      rejection_reason: null,
-      docs_verified: false,
-    })
-    .eq('id', applicantId);
-
-  if (updateError) {
-    return { success: false, error: updateError.message };
-  }
-
-  // Log in admission_history
-  await supabaseAdmin.from('admission_history').insert({
-    tenant_id: applicant.tenant_id,
-    applicant_id: applicantId,
-    from_stage: 'Rejected',
-    to_stage: applicant.stage,
-    comment: parentNotes ? `Resubmitted by parent: ${parentNotes}` : 'Resubmitted with updated documents by parent.',
+  const { data: updated, error: updateError } = await updateApplicantScoped(tenantId, applicantId, {
+    documents: mergedDocs,
+    status: 'active',
+    rejection_reason: null,
+    docs_verified: false,
   });
 
-  revalidatePath('/[tenant]/apply/status', 'page');
+  if (updateError || !updated) {
+    return { success: false, error: updateError || 'Failed to update application.' };
+  }
+
+  const cleanNotes = typeof parentNotes === 'string' ? parentNotes.trim().slice(0, 1000) : '';
+  const stage = String(applicant.stage || 'Application');
+  const historyRes = await insertAdmissionHistory({
+    tenantId,
+    applicantId,
+    fromStage: 'Rejected',
+    toStage: stage,
+    comment: cleanNotes
+      ? `Resubmitted by parent: ${cleanNotes}`
+      : 'Resubmitted with updated documents by parent.',
+    createdBy: null,
+  });
+
+  revalidatePortalAndAdmin();
+
+  if (historyRes.error) {
+    return { success: false, error: 'Application updated, but tracking history failed to record.' };
+  }
+
   return { success: true };
 }
 
@@ -578,44 +601,55 @@ export async function acceptAdmissionOffer(
   parentSignature: string,
   policyAgreements?: { codeOfConduct: boolean; medicalConsent: boolean; mediaRelease: boolean }
 ) {
-  const supabaseAdmin = createAdminClient();
-  const { data: applicant, error: fetchErr } = await supabaseAdmin
-    .from('applicants')
-    .select('id, tenant_id, parent_name')
-    .eq('id', applicantId)
-    .single();
+  if (!isValidUuid(applicantId)) {
+    return { success: false, error: 'Invalid applicant ID.' };
+  }
 
+  const cleanSignature = typeof parentSignature === 'string' ? parentSignature.trim().slice(0, 180) : '';
+  if (!cleanSignature) {
+    return { success: false, error: 'Parent or guardian signature is required.' };
+  }
+
+  const { data: applicant, error: fetchErr } = await findApplicantPublicSummary(applicantId);
   if (fetchErr || !applicant) {
     return { success: false, error: 'Applicant record not found.' };
   }
 
+  const tenantId = String(applicant.tenant_id);
   const acceptedAt = new Date().toISOString();
+  const normalizedPolicies = {
+    codeOfConduct: policyAgreements ? Boolean(policyAgreements.codeOfConduct) : true,
+    medicalConsent: policyAgreements ? Boolean(policyAgreements.medicalConsent) : true,
+    mediaRelease: policyAgreements ? Boolean(policyAgreements.mediaRelease) : true,
+  };
 
-  // Update applicant record
-  const { error: updateErr } = await supabaseAdmin
-    .from('applicants')
-    .update({
-      offer_accepted: true,
-      accepted_at: acceptedAt,
-      parent_signature: parentSignature,
-      policy_agreements: policyAgreements || { codeOfConduct: true, medicalConsent: true, mediaRelease: true },
-    })
-    .eq('id', applicantId);
-
-  if (updateErr) {
-    return { success: false, error: updateErr.message };
-  }
-
-  // Insert history log
-  await supabaseAdmin.from('admission_history').insert({
-    tenant_id: applicant.tenant_id,
-    applicant_id: applicantId,
-    from_stage: 'Acceptance',
-    to_stage: 'Acceptance',
-    comment: `Provisional Admission Offer formally accepted by parent (${applicant.parent_name}). Signed: "${parentSignature}".`,
+  const { data: updated, error: updateErr } = await updateApplicantScoped(tenantId, applicantId, {
+    offer_accepted: true,
+    accepted_at: acceptedAt,
+    parent_signature: cleanSignature,
+    policy_agreements: normalizedPolicies,
   });
 
-  revalidatePath('/[tenant]/apply/status', 'page');
+  if (updateErr || !updated) {
+    return { success: false, error: updateErr || 'Failed to record offer acceptance.' };
+  }
+
+  const parentName = String(applicant.parent_name || 'Parent/Guardian');
+  const historyRes = await insertAdmissionHistory({
+    tenantId,
+    applicantId,
+    fromStage: 'Acceptance',
+    toStage: 'Acceptance',
+    comment: `Provisional Admission Offer formally accepted by parent (${parentName}). Signed: "${cleanSignature}".`,
+    createdBy: null,
+  });
+
+  revalidatePortalAndAdmin();
+
+  if (historyRes.error) {
+    return { success: false, error: 'Offer accepted, but tracking history failed to record.' };
+  }
+
   return { success: true };
 }
 
@@ -626,40 +660,54 @@ export async function uploadPaymentReceipt(
   paymentPhone?: string,
   transactionId?: string
 ) {
-  const supabaseAdmin = createAdminClient();
-  const { data: applicant, error: fetchErr } = await supabaseAdmin
-    .from('applicants')
-    .select('id, tenant_id, parent_name')
-    .eq('id', applicantId)
-    .single();
+  if (!isValidUuid(applicantId)) {
+    return { success: false, error: 'Invalid applicant ID.' };
+  }
 
+  const cleanUrl = typeof receiptUrl === 'string' ? receiptUrl.trim() : '';
+  const cleanTxId = typeof transactionId === 'string' ? transactionId.trim().slice(0, 140) : '';
+  const cleanPhone = typeof paymentPhone === 'string' ? paymentPhone.trim().slice(0, 40) : '';
+  const cleanMethod = typeof method === 'string' && method.trim() ? method.trim().slice(0, 80) : 'Bank Transfer';
+
+  if (!cleanUrl && !cleanTxId) {
+    return { success: false, error: 'Please upload a receipt file or provide a transaction ID.' };
+  }
+  if (cleanUrl && !isSafeUploadedUrl(cleanUrl)) {
+    return { success: false, error: 'Uploaded receipt uses an unsupported file format.' };
+  }
+
+  const { data: applicant, error: fetchErr } = await findApplicantPublicSummary(applicantId);
   if (fetchErr || !applicant) {
     return { success: false, error: 'Applicant record not found.' };
   }
 
-  const { error: updateErr } = await supabaseAdmin
-    .from('applicants')
-    .update({
-      payment_receipt_url: receiptUrl,
-      payment_method: method || 'Bank Transfer',
-      payment_phone: paymentPhone || null,
-      transaction_id: transactionId || null,
-    })
-    .eq('id', applicantId);
-
-  if (updateErr) {
-    return { success: false, error: updateErr.message };
-  }
-
-  // Insert history log
-  await supabaseAdmin.from('admission_history').insert({
-    tenant_id: applicant.tenant_id,
-    applicant_id: applicantId,
-    from_stage: 'Enrollment',
-    to_stage: 'Enrollment',
-    comment: `Proof of payment receipt uploaded by parent (${applicant.parent_name}). Method: ${method || 'Bank Transfer'}. ${paymentPhone ? `Phone: ${paymentPhone}. ` : ''}${transactionId ? `TxID: ${transactionId}. ` : ''}Awaiting Bursary Clearance.`,
+  const tenantId = String(applicant.tenant_id);
+  const { data: updated, error: updateErr } = await updateApplicantScoped(tenantId, applicantId, {
+    payment_receipt_url: cleanUrl || null,
+    payment_method: cleanMethod,
+    payment_phone: cleanPhone || null,
+    transaction_id: cleanTxId || null,
   });
 
-  revalidatePath('/[tenant]/apply/status', 'page');
+  if (updateErr || !updated) {
+    return { success: false, error: updateErr || 'Failed to upload payment proof.' };
+  }
+
+  const parentName = String(applicant.parent_name || 'Parent/Guardian');
+  const historyRes = await insertAdmissionHistory({
+    tenantId,
+    applicantId,
+    fromStage: 'Enrollment',
+    toStage: 'Enrollment',
+    comment: `Proof of payment submitted by parent (${parentName}). Method: ${cleanMethod}. ${cleanPhone ? `Phone: ${cleanPhone}. ` : ''}${cleanTxId ? `TxID: ${cleanTxId}. ` : ''}Awaiting Bursary Clearance.`,
+    createdBy: null,
+  });
+
+  revalidatePortalAndAdmin();
+
+  if (historyRes.error) {
+    return { success: false, error: 'Payment proof saved, but tracking history failed to record.' };
+  }
+
   return { success: true };
 }

@@ -1,166 +1,703 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import {
-  Clock, CheckCircle2, AlertCircle, FileText,
-  ArrowRight, Eye, Calendar, ClipboardCheck,
-  CheckCircle, MessageSquare, BarChart3, Layers, X, Kanban, List, Link2, Award, DollarSign
+  AlertCircle,
+  ArrowRight,
+  BarChart3,
+  Calendar,
+  CheckCircle2,
+  DollarSign,
+  Eye,
+  FileText,
+  Kanban,
+  Link2,
+  List,
+  Search,
+  X,
 } from 'lucide-react';
-import { progressApplicantStage, rejectApplicant, scheduleApplicantInterview, scheduleApplicantAssessment, toggleApplicantDocsVerified, toggleApplicantFeeCleared, allocateAndMatriculateApplicant } from '../../admissions/actions';
-import type { Applicant } from '../../admissions/types';
+import {
+  allocateAndMatriculateApplicant,
+  progressApplicantStage,
+  rejectApplicant,
+  saveApplicantEvaluation,
+  scheduleApplicantAssessment,
+  scheduleApplicantInterview,
+  toggleApplicantDocsVerified,
+  toggleApplicantFeeCleared,
+} from '../../admissions/actions';
+import type {
+  Applicant,
+  ApplicantHistoryItem,
+  ApplicantStage,
+  ClassArmOption,
+} from '../../admissions/types';
+import { ApplicantInspectModal, type ModalActionResult } from './applicant-inspect-modal';
+import {
+  DEFAULT_ASSESSMENT_LOCATION,
+  DEFAULT_INTERVIEW_LOCATION,
+  PIPELINE_STAGES,
+  STAGE_REJECTION_PRESETS,
+  extractLatestScheduleNote,
+  flattenClassArmOptions,
+  formatDisplayDate,
+  formatDisplayDateTime,
+  getInitials,
+  getReferenceCode,
+  getSmartDetectedMissingRequirements,
+  getStageMeta,
+  isImageDocumentUrl,
+  isPdfDocumentUrl,
+  isSafeDocumentUrl,
+  toDateTimeLocalValue,
+  toIsoTimestamp,
+} from './pipeline-utils';
 
-const stagesList = [
-  { name: 'Application', label: '1. Application', desc: 'Online Submission', icon: FileText, color: 'text-blue-400', bg: 'bg-blue-500/10' },
-  { name: 'Verification', label: '2. Verification', desc: 'Docs Audit', icon: ClipboardCheck, color: 'text-amber-400', bg: 'bg-amber-500/10' },
-  { name: 'Interview', label: '3. Interview', desc: 'Face-to-Face', icon: MessageSquare, color: 'text-purple-400', bg: 'bg-purple-500/10' },
-  { name: 'Assessment', label: '4. Assessment', desc: 'Skill Evaluat.', icon: BarChart3, color: 'text-pink-400', bg: 'bg-pink-500/10' },
-  { name: 'Acceptance', label: '5. Acceptance', desc: 'Offer Sent', icon: CheckCircle, color: 'text-teal-400', bg: 'bg-teal-500/10' },
-  { name: 'Enrollment', label: '6. Enrollment', desc: 'Fees Paid', icon: Clock, color: 'text-indigo-400', bg: 'bg-indigo-500/10' },
-  { name: 'Allocation', label: '7. Allocation', desc: 'Class Set', icon: Layers, color: 'text-emerald-400', bg: 'bg-emerald-500/10' },
-];
-
-const STAGE_REJECTION_PRESETS: Record<string, string[]> = {
-  Application: [
-    'Incomplete student or parent information submitted. Please update required fields.',
-    'Student age does not meet entry criteria for target grade level.',
-    'Duplicate application record detected for this academic year.',
-  ],
-  Verification: [
-    'Uploaded Birth Certificate is unreadable or missing official seal. Please re-upload a clear copy.',
-    'Academic Transcript / Report Card missing from previous school.',
-    'Medical & Immunization records incomplete.',
-  ],
-  Interview: [
-    'Applicant did not meet minimum interview performance requirements.',
-    'Missed scheduled interview session without notice. Please contact school to reschedule.',
-  ],
-  Assessment: [
-    'Entrance assessment evaluation score fell below passing threshold.',
-    'Placement test incomplete or unsubmitted.',
-  ],
-  Acceptance: [
-    'Offer letter acceptance deadline has lapsed.',
-    'Class capacity reached for target grade level.',
-  ],
-  Enrollment: [
-    'Admission / tuition fee payment deadline expired.',
-    'Financial clearance documentation incomplete.',
-  ],
-};
-
-function getSmartDetectedMissingRequirements(app: Applicant): string[] {
-  const detected: string[] = [];
-  const docs = app.documents || [];
-  const birthCert = docs.find((d) => d.type.toLowerCase().includes('birth'));
-  const transcript = docs.find((d) => d.type.toLowerCase().includes('transcript') || d.type.toLowerCase().includes('report'));
-  const medical = docs.find((d) => d.type.toLowerCase().includes('medical'));
-  if (!birthCert || !birthCert.url || !birthCert.name) detected.push('Missing required document: Official Birth Certificate.');
-  if (!transcript || !transcript.url || !transcript.name) detected.push('Missing required document: Previous School Academic Transcript / Report Card.');
-  if (!medical || !medical.url || !medical.name) detected.push('Missing required document: Medical & Immunization Records.');
-  if (!app.prevSchool) detected.push('Missing information: Previous school attended is unrecorded.');
-  if (app.stage === 'Interview' && (app.interviewScore === null || app.interviewScore === undefined)) detected.push('Stage requirement unfulfilled: Student interview score has not been recorded.');
-  if (app.stage === 'Assessment' && (app.assessmentScore === null || app.assessmentScore === undefined)) detected.push('Stage requirement unfulfilled: Entrance assessment score has not been recorded.');
-  if (app.stage === 'Verification' && !app.docsVerified) detected.push('Audit requirement unfulfilled: Document verification audit check pending.');
-  return detected;
-}
-
-export function ApplicationsPipeline({ serverApplicants, tenantSlug }: { serverApplicants: Applicant[], tenantSlug: string }) {
+export function ApplicationsPipeline({
+  serverApplicants,
+  tenantSlug,
+  classOptions = [],
+}: {
+  serverApplicants: Applicant[];
+  tenantSlug: string;
+  classOptions?: ClassArmOption[];
+}) {
+  const router = useRouter();
   const [applicants, setApplicants] = useState<Applicant[]>(serverApplicants);
-  const [selectedStage, setSelectedStage] = useState<string>('Application');
-  const [showApproveModal, setShowApproveModal] = useState<Applicant | null>(null);
-  const [approveComment, setApproveComment] = useState('');
-  const [interviewScoreInput, setInterviewScoreInput] = useState<number | ''>(85);
-  const [showScheduleModal, setShowScheduleModal] = useState<Applicant | null>(null);
-  const [scheduleDate, setScheduleDate] = useState('');
-  const [scheduleLocation, setScheduleLocation] = useState('Admissions Office, Main Campus');
-  const [scheduleNotes, setScheduleNotes] = useState('');
-  const [showScheduleAssessmentModal, setShowScheduleAssessmentModal] = useState<Applicant | null>(null);
-  const [scheduleAssessmentDate, setScheduleAssessmentDate] = useState('');
-  const [scheduleAssessmentLocation, setScheduleAssessmentLocation] = useState('Computer Lab 2, Main Science Building');
-  const [scheduleAssessmentNotes, setScheduleAssessmentNotes] = useState('');
-  const [mathScoreInput, setMathScoreInput] = useState<number | ''>(88);
-  const [englishScoreInput, setEnglishScoreInput] = useState<number | ''>(90);
-  const [scienceScoreInput, setScienceScoreInput] = useState<number | ''>(85);
-  const [receiptNumberInput, setReceiptNumberInput] = useState('REC-2026-9812');
-  const [paymentMethodInput, setPaymentMethodInput] = useState('Bank Transfer');
-  const [selectedAuditApplicant, setSelectedAuditApplicant] = useState<Applicant | null>(null);
-  const [previewingDoc, setPreviewingDoc] = useState<{ type: string; name: string; url: string } | null>(null);
-  const [showRejectModal, setShowRejectModal] = useState<Applicant | null>(null);
-  const [rejectionReasonInput, setRejectionReasonInput] = useState('');
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [selectedStage, setSelectedStage] = useState<ApplicantStage>('Application');
   const [viewMode, setViewMode] = useState<'kanban' | 'list'>('kanban');
   const [search, setSearch] = useState('');
 
+  // Store ID so the open Inspect dialog always reflects live applicant updates
+  const [selectedAuditApplicantId, setSelectedAuditApplicantId] = useState<string | null>(null);
+
+  // Toast feedback (replaces window.alert)
+  const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  // Approve modal state (quick row action)
+  const [showApproveModal, setShowApproveModal] = useState<Applicant | null>(null);
+  const [approveComment, setApproveComment] = useState('');
+  const [interviewScoreInput, setInterviewScoreInput] = useState<string>('');
+  const [mathScoreInput, setMathScoreInput] = useState<string>('');
+  const [englishScoreInput, setEnglishScoreInput] = useState<string>('');
+  const [scienceScoreInput, setScienceScoreInput] = useState<string>('');
+  const [receiptNumberInput, setReceiptNumberInput] = useState('');
+  const [paymentMethodInput, setPaymentMethodInput] = useState('Bank Transfer');
+
+  // Standalone schedule modals (quick row actions)
+  const [showScheduleModal, setShowScheduleModal] = useState<Applicant | null>(null);
+  const [scheduleDate, setScheduleDate] = useState('');
+  const [scheduleLocation, setScheduleLocation] = useState(DEFAULT_INTERVIEW_LOCATION);
+  const [scheduleNotes, setScheduleNotes] = useState('');
+
+  const [showScheduleAssessmentModal, setShowScheduleAssessmentModal] = useState<Applicant | null>(
+    null
+  );
+  const [scheduleAssessmentDate, setScheduleAssessmentDate] = useState('');
+  const [scheduleAssessmentLocation, setScheduleAssessmentLocation] = useState(
+    DEFAULT_ASSESSMENT_LOCATION
+  );
+  const [scheduleAssessmentNotes, setScheduleAssessmentNotes] = useState('');
+
+  // Reject modal state
+  const [showRejectModal, setShowRejectModal] = useState<Applicant | null>(null);
+  const [rejectionReasonInput, setRejectionReasonInput] = useState('');
+
   // Allocation modal state
   const [showAllocationModal, setShowAllocationModal] = useState<Applicant | null>(null);
+  const [allocationClassArm, setAllocationClassArm] = useState('');
+  const [allocationStudentId, setAllocationStudentId] = useState('');
   const [isAllocating, setIsAllocating] = useState(false);
 
-  const nextStageMap: Record<string, string> = {
-    'Application': 'Verification',
-    'Verification': 'Interview',
-    'Interview': 'Assessment',
-    'Assessment': 'Acceptance',
-    'Acceptance': 'Enrollment',
-    'Enrollment': 'Allocation',
-    'Allocation': 'Allocation',
+  // Document preview modal
+  const [previewingDoc, setPreviewingDoc] = useState<{
+    type: string;
+    name: string;
+    url: string;
+  } | null>(null);
+
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Sync with fresh server props ONLY when serverApplicants actually changes
+  useEffect(() => {
+    setApplicants(serverApplicants);
+  }, [serverApplicants]);
+
+  // Auto-dismiss toast notifications
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 4500);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const showToast = (type: 'success' | 'error', message: string) => {
+    setToast({ type, message });
   };
 
-  const handleProgress = async (appId: string) => {
-    const app = applicants.find(a => a.id === appId);
-    if (!app) return;
-    const nextStage = nextStageMap[app.stage] as any;
-    if (!nextStage || nextStage === app.stage) { setShowApproveModal(null); return; }
-    setIsSubmitting(true);
-    let scores: any = undefined;
-    let finalComment = approveComment;
-    if (app.stage === 'Interview') {
-      scores = { interviewScore: Number(interviewScoreInput) || 85 };
-      finalComment = `Interview Score: ${interviewScoreInput || 85}%. ${approveComment}`;
-    } else if (app.stage === 'Assessment') {
-      const m = Number(mathScoreInput) || 80, e = Number(englishScoreInput) || 80, s = Number(scienceScoreInput) || 80;
-      const avg = Math.round((m + e + s) / 3);
-      scores = { assessmentScore: avg, assessmentDetails: { mathScore: m, englishScore: e, scienceScore: s, overallScore: avg } };
-      finalComment = `Assessment Exam Score: Math ${m}%, English ${e}%, Science ${s}% (Aggregate: ${avg}%). ${approveComment}`;
-    } else if (app.stage === 'Enrollment') {
-      scores = { paymentCleared: true, receiptNumber: receiptNumberInput, paymentMethod: paymentMethodInput };
-      finalComment = `Bursary Financial Fee Settlement Approved. Receipt Ref: ${receiptNumberInput} (${paymentMethodInput}). ${approveComment}`;
+  const selectedAuditApplicant = useMemo(
+    () => applicants.find((a) => a.id === selectedAuditApplicantId) ?? null,
+    [applicants, selectedAuditApplicantId]
+  );
+
+  const flatClassArms = useMemo(() => flattenClassArmOptions(classOptions), [classOptions]);
+
+  const filteredApplicants = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return applicants;
+    return applicants.filter((app) => {
+      const ref = getReferenceCode(app.id).toLowerCase();
+      return (
+        app.name.toLowerCase().includes(q) ||
+        app.parentName.toLowerCase().includes(q) ||
+        app.grade.toLowerCase().includes(q) ||
+        ref.includes(q) ||
+        (app.email && app.email.toLowerCase().includes(q))
+      );
+    });
+  }, [applicants, search]);
+
+  const stageApplicants = useMemo(
+    () => filteredApplicants.filter((a) => getStageMeta(a.stage).name === selectedStage),
+    [filteredApplicants, selectedStage]
+  );
+
+  const applyApplicantUpdate = (
+    appId: string,
+    patch: Partial<Applicant>,
+    historyEntry?: ApplicantHistoryItem,
+    nextComment?: string
+  ) => {
+    setApplicants((prev) =>
+      prev.map((a) => {
+        if (a.id !== appId) return a;
+        const existingHistory = a.history || [];
+        const updatedHistory =
+          historyEntry && !existingHistory.some((h) => h.id === historyEntry.id)
+            ? [historyEntry, ...existingHistory]
+            : existingHistory;
+        return {
+          ...a,
+          ...patch,
+          ...(nextComment ? { comment: nextComment } : {}),
+          history: updatedHistory,
+        };
+      })
+    );
+    router.refresh();
+  };
+
+  const openApproveModalFor = (app: Applicant) => {
+    setShowApproveModal(app);
+    setApproveComment('');
+    setInterviewScoreInput(
+      app.interviewScore !== null && app.interviewScore !== undefined
+        ? String(app.interviewScore)
+        : ''
+    );
+    setMathScoreInput(
+      app.assessmentDetails?.mathScore != null ? String(app.assessmentDetails.mathScore) : ''
+    );
+    setEnglishScoreInput(
+      app.assessmentDetails?.englishScore != null ? String(app.assessmentDetails.englishScore) : ''
+    );
+    setScienceScoreInput(
+      app.assessmentDetails?.scienceScore != null ? String(app.assessmentDetails.scienceScore) : ''
+    );
+    setReceiptNumberInput(app.receiptNumber || '');
+    setPaymentMethodInput(app.paymentMethod || 'Bank Transfer');
+  };
+
+  const openScheduleInterviewFor = (app: Applicant) => {
+    setShowScheduleModal(app);
+    setScheduleDate(toDateTimeLocalValue(app.interviewDate));
+    setScheduleLocation(app.interviewLocation || DEFAULT_INTERVIEW_LOCATION);
+    setScheduleNotes(
+      extractLatestScheduleNote(app.history, 'interview') ||
+        'Please ensure the candidate is accompanied by a parent or guardian and arrives 15 minutes early.'
+    );
+  };
+
+  const openScheduleAssessmentFor = (app: Applicant) => {
+    setShowScheduleAssessmentModal(app);
+    setScheduleAssessmentDate(toDateTimeLocalValue(app.assessmentDate));
+    setScheduleAssessmentLocation(app.assessmentLocation || DEFAULT_ASSESSMENT_LOCATION);
+    setScheduleAssessmentNotes(
+      extractLatestScheduleNote(app.history, 'assessment') ||
+        `Candidate must present reference code ${getReferenceCode(app.id)}.`
+    );
+  };
+
+  const openAllocationModalFor = (app: Applicant) => {
+    setShowAllocationModal(app);
+    setAllocationClassArm(app.classArm || '');
+    setAllocationStudentId(app.studentIdNumber || '');
+  };
+
+  const toUnexpectedError = (err: unknown, fallback: string) =>
+    err instanceof Error && err.message ? err.message : fallback;
+
+  // Shared action handlers used by both row modals and ApplicantInspectModal
+  const handleToggleDocsVerified = async (
+    applicantId: string,
+    verified: boolean
+  ): Promise<ModalActionResult> => {
+    try {
+      const res = await toggleApplicantDocsVerified(tenantSlug, applicantId, verified);
+      if (res.success) {
+        applyApplicantUpdate(
+          applicantId,
+          { docsVerified: res.docsVerified ?? verified },
+          res.historyEntry,
+          res.comment
+        );
+        const message = verified
+          ? 'Documents verified and tracking updated.'
+          : 'Document verification reverted to pending.';
+        showToast('success', message);
+        return { success: true, message };
+      }
+      showToast('error', res.error || 'Failed to update document verification.');
+      return { success: false, error: res.error };
+    } catch (err) {
+      const error = toUnexpectedError(err, 'Failed to update document verification.');
+      showToast('error', error);
+      return { success: false, error };
     }
-    const res = await progressApplicantStage(tenantSlug, appId, app.stage, nextStage, finalComment, scores);
+  };
+
+  const handleScheduleInterview = async (
+    applicantId: string,
+    isoDate: string,
+    location: string,
+    notes: string
+  ): Promise<ModalActionResult> => {
+    try {
+      const res = await scheduleApplicantInterview(tenantSlug, applicantId, isoDate, location, notes);
+      if (res.success) {
+        applyApplicantUpdate(
+          applicantId,
+          {
+            interviewDate: res.interviewDate || isoDate,
+            interviewLocation: res.interviewLocation || location,
+          },
+          res.historyEntry,
+          res.comment
+        );
+        const message = 'Interview scheduled and admission tracking updated.';
+        showToast('success', message);
+        return { success: true, message };
+      }
+      showToast('error', res.error || 'Failed to schedule interview.');
+      return { success: false, error: res.error };
+    } catch (err) {
+      const error = toUnexpectedError(err, 'Failed to schedule interview.');
+      showToast('error', error);
+      return { success: false, error };
+    }
+  };
+
+  const handleScheduleAssessment = async (
+    applicantId: string,
+    isoDate: string,
+    location: string,
+    notes: string
+  ): Promise<ModalActionResult> => {
+    try {
+      const res = await scheduleApplicantAssessment(
+        tenantSlug,
+        applicantId,
+        isoDate,
+        location,
+        notes
+      );
+      if (res.success) {
+        applyApplicantUpdate(
+          applicantId,
+          {
+            assessmentDate: res.assessmentDate || isoDate,
+            assessmentLocation: res.assessmentLocation || location,
+          },
+          res.historyEntry,
+          res.comment
+        );
+        const message = 'Entrance exam scheduled and admission tracking updated.';
+        showToast('success', message);
+        return { success: true, message };
+      }
+      showToast('error', res.error || 'Failed to schedule entrance exam.');
+      return { success: false, error: res.error };
+    } catch (err) {
+      const error = toUnexpectedError(err, 'Failed to schedule entrance exam.');
+      showToast('error', error);
+      return { success: false, error };
+    }
+  };
+
+  const handleSaveEvaluation = async (
+    applicantId: string,
+    payload: Parameters<typeof saveApplicantEvaluation>[2]
+  ): Promise<ModalActionResult> => {
+    try {
+      const res = await saveApplicantEvaluation(tenantSlug, applicantId, payload);
+      if (res.success) {
+        applyApplicantUpdate(
+          applicantId,
+          {
+            ...(res.interviewScore !== undefined ? { interviewScore: res.interviewScore } : {}),
+            ...(res.assessmentScore !== undefined ? { assessmentScore: res.assessmentScore } : {}),
+            ...(res.assessmentDetails !== undefined
+              ? { assessmentDetails: res.assessmentDetails }
+              : {}),
+          },
+          res.historyEntry,
+          res.comment
+        );
+        const message = 'Evaluation score saved and tracking updated.';
+        showToast('success', message);
+        return { success: true, message };
+      }
+      showToast('error', res.error || 'Failed to save evaluation score.');
+      return { success: false, error: res.error };
+    } catch (err) {
+      const error = toUnexpectedError(err, 'Failed to save evaluation score.');
+      showToast('error', error);
+      return { success: false, error };
+    }
+  };
+
+  const handleToggleFeeCleared = async (
+    applicantId: string,
+    cleared: boolean,
+    receiptNumber?: string,
+    paymentMethod?: string
+  ): Promise<ModalActionResult> => {
+    try {
+      const res = await toggleApplicantFeeCleared(
+        tenantSlug,
+        applicantId,
+        cleared,
+        receiptNumber,
+        paymentMethod
+      );
+      if (res.success) {
+        applyApplicantUpdate(
+          applicantId,
+          {
+            paymentCleared: res.paymentCleared ?? cleared,
+            ...(res.receiptNumber !== undefined ? { receiptNumber: res.receiptNumber } : {}),
+            ...(res.paymentMethod !== undefined ? { paymentMethod: res.paymentMethod } : {}),
+          },
+          res.historyEntry,
+          res.comment
+        );
+        const message = cleared
+          ? 'Fee clearance confirmed and tracking updated.'
+          : 'Fee clearance reverted to pending.';
+        showToast('success', message);
+        return { success: true, message };
+      }
+      showToast('error', res.error || 'Failed to update fee clearance.');
+      return { success: false, error: res.error };
+    } catch (err) {
+      const error = toUnexpectedError(err, 'Failed to update fee clearance.');
+      showToast('error', error);
+      return { success: false, error };
+    }
+  };
+
+  const handleAdvanceStage = async (
+    app: Applicant,
+    options: {
+      comment: string;
+      interviewScore?: number | null;
+      assessmentScore?: number | null;
+      assessmentDetails?: {
+        mathScore?: number;
+        englishScore?: number;
+        scienceScore?: number;
+        overallScore?: number;
+      } | null;
+      docsVerified?: boolean;
+      paymentCleared?: boolean;
+      receiptNumber?: string;
+      paymentMethod?: string;
+    }
+  ): Promise<ModalActionResult> => {
+    const meta = getStageMeta(app.stage);
+    if (!meta.nextStage) return { success: false, error: 'Already at the final stage.' };
+
+    try {
+      const res = await progressApplicantStage(
+        tenantSlug,
+        app.id,
+        meta.name,
+        meta.nextStage,
+        options.comment,
+        {
+          interviewScore: options.interviewScore,
+          assessmentScore: options.assessmentScore,
+          assessmentDetails: options.assessmentDetails,
+          docsVerified: options.docsVerified,
+          paymentCleared: options.paymentCleared,
+          receiptNumber: options.receiptNumber,
+          paymentMethod: options.paymentMethod,
+        }
+      );
+
+      if (res.success) {
+        const nextStage = getStageMeta(res.stage || meta.nextStage).name;
+        applyApplicantUpdate(
+          app.id,
+          {
+            stage: nextStage,
+            status: res.status || 'active',
+            rejectionReason: undefined,
+            docsVerified: res.docsVerified ?? app.docsVerified,
+            paymentCleared: res.paymentCleared ?? app.paymentCleared,
+            receiptNumber: res.receiptNumber ?? app.receiptNumber,
+            paymentMethod: res.paymentMethod ?? app.paymentMethod,
+            interviewScore: res.interviewScore ?? app.interviewScore,
+            assessmentScore: res.assessmentScore ?? app.assessmentScore,
+            assessmentDetails: res.assessmentDetails ?? app.assessmentDetails,
+          },
+          res.historyEntry,
+          res.comment
+        );
+        if (selectedAuditApplicantId === app.id) {
+          setSelectedStage(nextStage);
+        }
+        const message = `${app.name} moved to ${nextStage}.`;
+        showToast('success', message);
+        return { success: true, message };
+      }
+      showToast('error', res.error || 'Failed to advance stage.');
+      return { success: false, error: res.error };
+    } catch (err) {
+      const error = toUnexpectedError(err, 'Failed to advance stage.');
+      showToast('error', error);
+      return { success: false, error };
+    }
+  };
+
+  const handleAllocateEnroll = async (
+    app: Applicant,
+    classArm: string,
+    studentIdNumber: string
+  ): Promise<ModalActionResult> => {
+    try {
+      const res = await allocateAndMatriculateApplicant(
+        tenantSlug,
+        app.id,
+        classArm,
+        studentIdNumber
+      );
+      if (res.success) {
+        applyApplicantUpdate(
+          app.id,
+          {
+            stage: 'Allocation',
+            status: 'enrolled',
+            docsVerified: true,
+            classArm: res.classArm,
+            studentIdNumber: res.matriculationNo,
+            accountProvisioned: true,
+          },
+          res.historyEntry,
+          res.comment
+        );
+        const message = `${app.name} enrolled (${res.matriculationNo}).`;
+        showToast('success', message);
+        return { success: true, message };
+      }
+      showToast('error', res.error || 'Allocation failed. Please try again.');
+      return { success: false, error: res.error };
+    } catch (err) {
+      const error = toUnexpectedError(err, 'Allocation failed. Please try again.');
+      showToast('error', error);
+      return { success: false, error };
+    }
+  };
+
+  // Standalone Approve Modal submit
+  const handleQuickApproveSubmit = async () => {
+    if (!showApproveModal) return;
+    const app = showApproveModal;
+    setIsSubmitting(true);
+
+    let options: Parameters<typeof handleAdvanceStage>[1] = {
+      comment: approveComment.trim(),
+    };
+
+    if (app.stage === 'Verification') {
+      options = {
+        comment: approveComment.trim() || 'Documents verified and approved for interview.',
+        docsVerified: true,
+      };
+    } else if (app.stage === 'Interview') {
+      const score = interviewScoreInput.trim() === '' ? null : Number(interviewScoreInput);
+      if (score !== null && (!Number.isFinite(score) || score < 0 || score > 100)) {
+        setIsSubmitting(false);
+        showToast('error', 'Interview score must be between 0 and 100.');
+        return;
+      }
+      options = {
+        interviewScore: score,
+        comment:
+          score !== null
+            ? `Interview Score: ${score}%. ${approveComment.trim()}`.trim()
+            : approveComment.trim() || 'Interview approved.',
+      };
+    } else if (app.stage === 'Assessment') {
+      const parseOpt = (v: string) => (v.trim() === '' ? undefined : Number(v));
+      const m = parseOpt(mathScoreInput);
+      const e = parseOpt(englishScoreInput);
+      const s = parseOpt(scienceScoreInput);
+      const validNums = [m, e, s].filter((n): n is number => n !== undefined);
+      if (validNums.some((n) => !Number.isFinite(n) || n < 0 || n > 100)) {
+        setIsSubmitting(false);
+        showToast('error', 'Each exam score must be between 0 and 100.');
+        return;
+      }
+      const avg =
+        validNums.length > 0
+          ? Math.round(validNums.reduce((sum, n) => sum + n, 0) / validNums.length)
+          : app.assessmentScore;
+      options = {
+        assessmentScore: avg,
+        assessmentDetails:
+          validNums.length > 0
+            ? {
+                ...(m !== undefined ? { mathScore: m } : {}),
+                ...(e !== undefined ? { englishScore: e } : {}),
+                ...(s !== undefined ? { scienceScore: s } : {}),
+                ...(avg !== null ? { overallScore: avg } : {}),
+              }
+            : undefined,
+        comment:
+          avg !== null
+            ? `Assessment aggregate: ${avg}%. ${approveComment.trim()}`.trim()
+            : approveComment.trim() || 'Assessment approved and offer issued.',
+      };
+    } else if (app.stage === 'Enrollment') {
+      const receipt = receiptNumberInput.trim();
+      const method = paymentMethodInput || 'Bank Transfer';
+      options = {
+        paymentCleared: true,
+        receiptNumber: receipt || undefined,
+        paymentMethod: method,
+        comment:
+          `Fee clearance approved.${receipt ? ` Receipt: ${receipt}` : ''} (${method}). ${approveComment.trim()}`.trim(),
+      };
+    }
+
+    const res = await handleAdvanceStage(app, options);
     setIsSubmitting(false);
     if (res.success) {
       setShowApproveModal(null);
       setApproveComment('');
-      setApplicants(prev => prev.map(a => a.id === appId ? {
-        ...a, stage: nextStage,
-        interviewScore: scores?.interviewScore || a.interviewScore,
-        assessmentScore: scores?.assessmentScore || a.assessmentScore,
-        assessmentDetails: scores?.assessmentDetails || a.assessmentDetails,
-        comment: finalComment || a.comment
-      } : a));
-    } else { alert(res.error); }
-  };
-
-  const handleAllocate = async () => {
-    if (!showAllocationModal) return;
-    setIsAllocating(true);
-    const studentIdNumber = `STU-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
-    const res = await allocateAndMatriculateApplicant(
-      tenantSlug,
-      showAllocationModal.id,
-      '', // classArm — auto-derived from applicant target_grade
-      studentIdNumber,
-    );
-    setIsAllocating(false);
-    if (res.success) {
-      setShowAllocationModal(null);
-      setApplicants(prev => prev.filter(a => a.id !== showAllocationModal.id));
-      alert(`✅ ${showAllocationModal.name} has been successfully enrolled and added to the Active Students registry!\n\nStudent ID: ${studentIdNumber}`);
-    } else {
-      alert(res.error || 'Allocation failed. Please try again.');
     }
   };
 
-  if (applicants !== serverApplicants) setApplicants(serverApplicants);
+  const renderStepStatusCell = (app: Applicant) => {
+    switch (selectedStage) {
+      case 'Application': {
+        const docCount = app.documents?.length || 0;
+        const missing = getSmartDetectedMissingRequirements(app).length;
+        return (
+          <div className="text-xs space-y-0.5 tabular-nums">
+            <p className="text-[hsl(var(--text-primary))] font-medium">
+              {docCount} {docCount === 1 ? 'document' : 'documents'}
+            </p>
+            <p className={missing > 0 ? 'text-amber-400' : 'text-emerald-400'}>
+              {missing > 0 ? `${missing} missing` : 'Complete'}
+            </p>
+          </div>
+        );
+      }
+      case 'Verification': {
+        const docCount = app.documents?.length || 0;
+        return (
+          <div className="text-xs space-y-0.5 tabular-nums">
+            <p className={app.docsVerified ? 'text-emerald-400 font-medium' : 'text-amber-400 font-medium'}>
+              {app.docsVerified ? 'Verified' : 'Needs audit'}
+            </p>
+            <p className="text-[hsl(var(--text-tertiary))]">{docCount} uploaded</p>
+          </div>
+        );
+      }
+      case 'Interview':
+        return (
+          <div className="text-xs space-y-0.5 tabular-nums">
+            <p className={app.interviewDate ? 'text-[hsl(var(--text-primary))] font-medium' : 'text-[hsl(var(--text-tertiary))]'}>
+              {app.interviewDate ? formatDisplayDateTime(app.interviewDate) : 'Not scheduled'}
+            </p>
+            <p className="text-[hsl(var(--text-secondary))]">
+              {app.interviewLocation ? `${app.interviewLocation} · ` : ''}
+              {app.interviewScore !== null && app.interviewScore !== undefined
+                ? `Score ${app.interviewScore}%`
+                : 'Not graded'}
+            </p>
+          </div>
+        );
+      case 'Assessment':
+        return (
+          <div className="text-xs space-y-0.5 tabular-nums">
+            <p className={app.assessmentDate ? 'text-[hsl(var(--text-primary))] font-medium' : 'text-[hsl(var(--text-tertiary))]'}>
+              {app.assessmentDate ? formatDisplayDateTime(app.assessmentDate) : 'Not scheduled'}
+            </p>
+            <p className="text-[hsl(var(--text-secondary))]">
+              {app.assessmentLocation ? `${app.assessmentLocation} · ` : ''}
+              {app.assessmentScore !== null && app.assessmentScore !== undefined
+                ? `Score ${app.assessmentScore}%`
+                : 'Not graded'}
+            </p>
+          </div>
+        );
+      case 'Acceptance':
+        return (
+          <div className="text-xs space-y-0.5 tabular-nums">
+            <p className={app.offerAccepted ? 'text-emerald-400 font-medium' : 'text-amber-400 font-medium'}>
+              {app.offerAccepted ? 'Offer accepted' : 'Awaiting signature'}
+            </p>
+            {app.offerAccepted && app.acceptedAt && (
+              <p className="text-[hsl(var(--text-tertiary))]">{formatDisplayDate(app.acceptedAt)}</p>
+            )}
+          </div>
+        );
+      case 'Enrollment':
+        return (
+          <div className="text-xs space-y-0.5 tabular-nums">
+            <p className={app.paymentCleared ? 'text-emerald-400 font-medium' : 'text-amber-400 font-medium'}>
+              {app.paymentCleared
+                ? 'Fee cleared'
+                : app.paymentReceiptUrl
+                ? 'Receipt uploaded'
+                : 'Awaiting payment'}
+            </p>
+            {app.receiptNumber && (
+              <p className="text-[hsl(var(--text-tertiary))] font-mono">{app.receiptNumber}</p>
+            )}
+          </div>
+        );
+      case 'Allocation':
+        return (
+          <div className="text-xs space-y-0.5 tabular-nums">
+            <p className={app.status === 'enrolled' ? 'text-emerald-400 font-medium' : 'text-[hsl(var(--text-primary))] font-medium'}>
+              {app.status === 'enrolled' ? 'Enrolled' : 'Ready to enroll'}
+            </p>
+            <p className="text-[hsl(var(--text-tertiary))]">
+              {app.classArm || (app.studentIdNumber ? app.studentIdNumber : 'No class arm set')}
+            </p>
+          </div>
+        );
+    }
+  };
+
+  const quickApproveMeta = showApproveModal ? getStageMeta(showApproveModal.stage) : null;
+  const rejectMissingHints = showRejectModal
+    ? getSmartDetectedMissingRequirements(showRejectModal)
+    : [];
 
   return (
     <>
@@ -168,27 +705,50 @@ export function ApplicationsPipeline({ serverApplicants, tenantSlug }: { serverA
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-bold text-[hsl(var(--text-primary))]">Online Applications Pipeline</h1>
+            <h1 className="text-2xl font-bold text-[hsl(var(--text-primary))]">
+              Online Applications Pipeline
+            </h1>
             <p className="text-sm text-[hsl(var(--text-secondary))] mt-1">
-              Process online student applications submitted via the public portal through the 7-stage pipeline.
+              Review online student applications submitted via the public portal across the 7-stage pipeline.
             </p>
           </div>
           <div className="flex items-center gap-3 w-full sm:w-auto">
             <div className="flex bg-[hsl(var(--bg-tertiary))] p-1 rounded-lg border border-[hsl(var(--border))]">
-              <button onClick={() => setViewMode('kanban')} className={`px-3 py-1.5 text-sm font-medium rounded-md transition-colors flex items-center gap-2 ${viewMode === 'kanban' ? 'bg-[hsl(var(--bg-primary))] text-[hsl(var(--text-primary))] shadow-sm' : 'text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-secondary))]'}`}>
-                <Kanban className="w-4 h-4" /> Kanban
+              <button
+                type="button"
+                onClick={() => setViewMode('kanban')}
+                className={`px-3 py-1.5 text-sm font-medium rounded-md transition-colors flex items-center gap-2 whitespace-nowrap ${
+                  viewMode === 'kanban'
+                    ? 'bg-[hsl(var(--bg-primary))] text-[hsl(var(--text-primary))] shadow-sm'
+                    : 'text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-secondary))]'
+                }`}
+              >
+                <Kanban className="w-4 h-4" /> Stages
               </button>
-              <button onClick={() => setViewMode('list')} className={`px-3 py-1.5 text-sm font-medium rounded-md transition-colors flex items-center gap-2 ${viewMode === 'list' ? 'bg-[hsl(var(--bg-primary))] text-[hsl(var(--text-primary))] shadow-sm' : 'text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-secondary))]'}`}>
-                <List className="w-4 h-4" /> List
+              <button
+                type="button"
+                onClick={() => setViewMode('list')}
+                className={`px-3 py-1.5 text-sm font-medium rounded-md transition-colors flex items-center gap-2 whitespace-nowrap ${
+                  viewMode === 'list'
+                    ? 'bg-[hsl(var(--bg-primary))] text-[hsl(var(--text-primary))] shadow-sm'
+                    : 'text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-secondary))]'
+                }`}
+              >
+                <List className="w-4 h-4" /> All
               </button>
             </div>
             <button
-              onClick={() => {
-                const url = `${window.location.origin}/${tenantSlug}/apply`;
-                navigator.clipboard.writeText(url);
-                alert('Public Application Link copied!\n\n' + url);
+              type="button"
+              onClick={async () => {
+                try {
+                  const url = `${window.location.origin}/${tenantSlug}/apply`;
+                  await navigator.clipboard.writeText(url);
+                  showToast('success', 'Public application portal link copied.');
+                } catch {
+                  showToast('error', 'Unable to copy link in this browser context.');
+                }
               }}
-              className="flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] text-sm font-semibold hover:bg-[hsl(var(--border))] transition-colors"
+              className="flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] text-sm font-semibold hover:bg-[hsl(var(--border))] transition-colors whitespace-nowrap shrink-0"
             >
               <Link2 className="w-4 h-4" /> Copy Portal Link
             </button>
@@ -199,107 +759,202 @@ export function ApplicationsPipeline({ serverApplicants, tenantSlug }: { serverA
           <>
             {/* Stage tabs */}
             <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
-              {stagesList.map((stg) => {
-                const count = applicants.filter(a => a.stage === stg.name).length;
+              {PIPELINE_STAGES.map((stg) => {
+                const count = applicants.filter((a) => getStageMeta(a.stage).name === stg.name).length;
                 const isActive = selectedStage === stg.name;
                 const Icon = stg.icon;
                 return (
-                  <div key={stg.name} onClick={() => setSelectedStage(stg.name)}
-                    className={`rounded-xl border p-4 text-center cursor-pointer hover:scale-105 transition-all select-none ${isActive ? 'bg-[hsl(var(--accent)/0.12)] border-[hsl(var(--accent))] shadow-md' : 'bg-[hsl(var(--bg-secondary))] border-[hsl(var(--border))]'}`}
+                  <button
+                    key={stg.name}
+                    type="button"
+                    onClick={() => setSelectedStage(stg.name)}
+                    aria-pressed={isActive}
+                    className={`rounded-xl border p-4 text-center cursor-pointer transition-colors select-none ${
+                      isActive
+                        ? 'bg-[hsl(var(--accent)/0.12)] border-[hsl(var(--accent))] shadow-sm'
+                        : 'bg-[hsl(var(--bg-secondary))] border-[hsl(var(--border))] hover:border-[hsl(var(--border-hover))]'
+                    }`}
                   >
-                    <div className={`w-8 h-8 rounded-lg ${stg.bg} flex items-center justify-center mx-auto mb-2`}>
+                    <div
+                      className={`w-8 h-8 rounded-lg ${stg.bg} flex items-center justify-center mx-auto mb-2`}
+                    >
                       <Icon className={`w-4 h-4 ${stg.color}`} />
                     </div>
-                    <p className="text-xs font-semibold text-[hsl(var(--text-primary))] truncate">{stg.name}</p>
-                    <p className="text-xs text-[hsl(var(--text-tertiary))] mt-0.5">{stg.desc}</p>
-                    <p className={`text-base font-bold mt-2 ${isActive ? 'text-[hsl(var(--accent))]' : 'text-[hsl(var(--text-secondary))]'}`}>
+                    <p className="text-xs font-semibold text-[hsl(var(--text-primary))] truncate">
+                      {stg.name}
+                    </p>
+                    <p className="text-xs text-[hsl(var(--text-tertiary))] mt-0.5 truncate">
+                      {stg.desc}
+                    </p>
+                    <p
+                      className={`text-sm font-semibold mt-2 tabular-nums ${
+                        isActive ? 'text-[hsl(var(--accent))]' : 'text-[hsl(var(--text-secondary))]'
+                      }`}
+                    >
                       {count} {count === 1 ? 'applicant' : 'applicants'}
                     </p>
-                  </div>
+                  </button>
                 );
               })}
             </div>
 
             {/* Applicants table for current stage */}
             <div className="glass-card">
-              <div className="px-5 py-4 border-b border-[hsl(var(--border))] flex items-center justify-between flex-wrap gap-2">
-                <h3 className="text-base font-semibold text-[hsl(var(--text-primary))]">Stage: {selectedStage}</h3>
-                <span className="text-xs text-[hsl(var(--text-tertiary))]">
-                  {applicants.filter(a => a.stage === selectedStage).length} applicants in this step
-                </span>
+              <div className="px-5 py-4 border-b border-[hsl(var(--border))] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-semibold text-[hsl(var(--text-primary))]">
+                    Stage: {selectedStage}
+                  </h2>
+                  <p className="text-xs text-[hsl(var(--text-tertiary))] mt-0.5 tabular-nums">
+                    {stageApplicants.length}{' '}
+                    {stageApplicants.length === 1 ? 'applicant' : 'applicants'} shown
+                    {search.trim() ? ` matching "${search.trim()}"` : ''}
+                  </p>
+                </div>
+                <div className="relative w-full sm:w-72">
+                  <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[hsl(var(--text-tertiary))]" />
+                  <input
+                    type="search"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search name, parent, ref code..."
+                    aria-label="Search applicants"
+                    className="w-full h-9 pl-9 pr-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs text-[hsl(var(--text-primary))] placeholder:text-[hsl(var(--text-tertiary))] focus:outline-none focus:border-[hsl(var(--accent))]"
+                  />
+                </div>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full">
                   <thead>
                     <tr className="border-b border-[hsl(var(--border))]">
-                      {['Applicant', 'Grade', 'Parent/Guardian', 'Docs Audit', 'Assessments/Notes', 'Workflow comments', ''].map(h => (
-                        <th key={h} className="text-left text-xs font-medium text-[hsl(var(--text-tertiary))] uppercase tracking-wider px-5 py-3 whitespace-nowrap">{h}</th>
+                      {[
+                        'Applicant',
+                        'Grade',
+                        'Parent / Guardian',
+                        'Step Status',
+                        'Latest Tracking Update',
+                        '',
+                      ].map((h) => (
+                        <th
+                          key={h}
+                          className="text-left text-xs font-medium text-[hsl(var(--text-tertiary))] px-5 py-3 whitespace-nowrap"
+                        >
+                          {h}
+                        </th>
                       ))}
                     </tr>
                   </thead>
                   <tbody>
-                    {applicants.filter(a => a.stage === selectedStage).length === 0 ? (
-                      <tr><td colSpan={7} className="px-5 py-10 text-center text-sm text-[hsl(var(--text-tertiary))]">No applicants in this stage currently.</td></tr>
+                    {stageApplicants.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={6}
+                          className="px-5 py-10 text-center text-sm text-[hsl(var(--text-tertiary))]"
+                        >
+                          {search.trim()
+                            ? 'No applicants match your search in this stage.'
+                            : 'No applicants in this stage currently.'}
+                        </td>
+                      </tr>
                     ) : (
-                      applicants.filter(a => a.stage === selectedStage).map(app => (
-                        <tr key={app.id} className="border-b border-[hsl(var(--border)/0.5)] table-row-hover transition-colors">
+                      stageApplicants.map((app) => (
+                        <tr
+                          key={app.id}
+                          className="border-b border-[hsl(var(--border)/0.5)] table-row-hover transition-colors"
+                        >
                           <td className="px-5 py-3.5">
                             <div className="flex items-center gap-3">
-                              {app.photoUrl ? <img src={app.photoUrl} alt={app.name} className="w-9 h-9 rounded-full object-cover border border-[hsl(var(--border))]" /> : (
-                                <div className="w-9 h-9 rounded-full bg-[hsl(var(--accent)/0.1)] flex items-center justify-center text-[hsl(var(--accent))] text-xs font-bold">
-                                  {app.name.split(' ').map(n => n[0]).join('')}
+                              {app.photoUrl && isImageDocumentUrl(app.photoUrl) ? (
+                                <img
+                                  src={app.photoUrl}
+                                  alt={app.name}
+                                  className="w-9 h-9 rounded-full object-cover border border-[hsl(var(--border))] shrink-0"
+                                />
+                              ) : (
+                                <div className="w-9 h-9 rounded-full bg-[hsl(var(--accent)/0.1)] flex items-center justify-center text-[hsl(var(--accent))] text-xs font-semibold shrink-0">
+                                  {getInitials(app.name)}
                                 </div>
                               )}
-                              <div>
-                                <p className="text-sm font-semibold text-[hsl(var(--text-primary))]">{app.name}</p>
-                                <p className="text-[10px] text-[hsl(var(--text-tertiary))]">Applied: {app.appliedDate}</p>
+                              <div className="min-w-0">
+                                <p className="text-sm font-semibold text-[hsl(var(--text-primary))] truncate">
+                                  {app.name}
+                                </p>
+                                <p className="text-xs text-[hsl(var(--text-tertiary))] tabular-nums">
+                                  <span className="font-mono">{getReferenceCode(app.id)}</span>
+                                  {' · '}
+                                  {app.appliedDate}
+                                </p>
                               </div>
                             </div>
                           </td>
-                          <td className="px-5 py-3.5 text-sm text-[hsl(var(--text-secondary))]">{app.grade}</td>
-                          <td className="px-5 py-3.5 text-sm text-[hsl(var(--text-secondary))]">{app.parentName}</td>
-                          <td className="px-5 py-3.5">
-                            <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${app.docsVerified ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/20' : 'bg-amber-500/15 text-amber-400 border border-amber-500/20'}`}>
-                              {app.docsVerified ? 'Verified' : 'Pending'}
-                            </span>
+                          <td className="px-5 py-3.5 text-sm text-[hsl(var(--text-secondary))] whitespace-nowrap">
+                            {app.grade}
                           </td>
-                          <td className="px-5 py-3.5">
-                            <div className="text-xs space-y-1">
-                              {selectedStage === 'Interview' && <p className="text-[hsl(var(--text-secondary))]">Score: <span className="font-semibold text-[hsl(var(--text-primary))]">{app.interviewScore || 'Not graded'}</span></p>}
-                              {selectedStage === 'Assessment' && <p className="text-[hsl(var(--text-secondary))]">Score: <span className="font-semibold text-[hsl(var(--text-primary))]">{app.assessmentScore || 'Not graded'}</span></p>}
-                              {selectedStage !== 'Interview' && selectedStage !== 'Assessment' && <p className="text-[hsl(var(--text-tertiary))]">Compliant</p>}
-                            </div>
+                          <td className="px-5 py-3.5 text-sm text-[hsl(var(--text-secondary))]">
+                            {app.parentName}
                           </td>
-                          <td className="px-5 py-3.5 text-xs text-[hsl(var(--text-secondary))] max-w-[250px] truncate" title={app.comment}>{app.comment}</td>
+                          <td className="px-5 py-3.5 whitespace-nowrap">
+                            {renderStepStatusCell(app)}
+                          </td>
+                          <td
+                            className="px-5 py-3.5 text-xs text-[hsl(var(--text-secondary))] max-w-[260px] truncate"
+                            title={app.comment}
+                          >
+                            {app.comment}
+                          </td>
                           <td className="px-5 py-3.5 text-right">
                             <div className="flex items-center justify-end gap-2">
-                              {app.stage === 'Interview' && (
-                                <button onClick={() => { setShowScheduleModal(app); setScheduleDate(app.interviewDate || ''); setScheduleLocation(app.interviewLocation || 'Admissions Office, Main Campus'); setScheduleNotes('Please ensure the candidate is accompanied by at least one parent/guardian. Kindly arrive 15 minutes prior.'); }}
-                                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-purple-500/10 border border-purple-500/20 text-purple-400 hover:bg-purple-500 hover:text-white transition-all text-xs font-semibold">
-                                  <Calendar className="w-3.5 h-3.5" />{app.interviewDate ? 'Reschedule' : 'Schedule'}
+                              {getStageMeta(app.stage).name === 'Interview' && (
+                                <button
+                                  type="button"
+                                  onClick={() => openScheduleInterviewFor(app)}
+                                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-purple-500/10 border border-purple-500/20 text-purple-400 hover:bg-purple-500 hover:text-white transition-colors text-xs font-semibold whitespace-nowrap shrink-0"
+                                >
+                                  <Calendar className="w-3.5 h-3.5" />
+                                  {app.interviewDate ? 'Reschedule' : 'Schedule'}
                                 </button>
                               )}
-                              {app.stage === 'Assessment' && (
-                                <button onClick={() => { setShowScheduleAssessmentModal(app); setScheduleAssessmentDate(app.assessmentDate || ''); setScheduleAssessmentLocation(app.assessmentLocation || 'Computer Lab 2, Main Science Building'); setScheduleAssessmentNotes(`Candidate must present reference code (APP-${app.id.substring(0, 8).toUpperCase()}).`); }}
-                                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-pink-500/10 border border-pink-500/20 text-pink-400 hover:bg-pink-500 hover:text-white transition-all text-xs font-semibold">
-                                  <Calendar className="w-3.5 h-3.5" />{app.assessmentDate ? 'Reschedule' : 'Schedule Exam'}
+                              {getStageMeta(app.stage).name === 'Assessment' && (
+                                <button
+                                  type="button"
+                                  onClick={() => openScheduleAssessmentFor(app)}
+                                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-pink-500/10 border border-pink-500/20 text-pink-400 hover:bg-pink-500 hover:text-white transition-colors text-xs font-semibold whitespace-nowrap shrink-0"
+                                >
+                                  <Calendar className="w-3.5 h-3.5" />
+                                  {app.assessmentDate ? 'Reschedule Exam' : 'Schedule Exam'}
                                 </button>
                               )}
-                              <button onClick={() => setSelectedAuditApplicant(app)}
-                                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--border))] transition-all text-xs font-semibold">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedAuditApplicantId(app.id)}
+                                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--border))] transition-colors text-xs font-semibold whitespace-nowrap shrink-0"
+                              >
                                 <Eye className="w-3.5 h-3.5" /> Inspect
                               </button>
                               {app.status === 'rejected' ? (
-                                <span className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-rose-500/10 text-rose-400 border border-rose-500/20">Rejected</span>
+                                <span className="text-xs font-medium px-2.5 py-1 rounded-md bg-rose-500/10 text-rose-400 whitespace-nowrap">
+                                  Revision requested
+                                </span>
+                              ) : app.status === 'enrolled' ? (
+                                <span className="text-xs font-medium px-2.5 py-1 rounded-md bg-emerald-500/10 text-emerald-400 whitespace-nowrap">
+                                  Enrolled
+                                </span>
                               ) : selectedStage !== 'Allocation' ? (
-                                <button onClick={() => { setShowApproveModal(app); setApproveComment(''); setInterviewScoreInput(app.interviewScore || 85); }}
-                                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[hsl(var(--accent)/0.12)] text-[hsl(var(--accent))] hover:bg-[hsl(var(--accent))] hover:text-white transition-all text-xs font-semibold">
+                                <button
+                                  type="button"
+                                  onClick={() => openApproveModalFor(app)}
+                                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[hsl(var(--accent)/0.12)] text-[hsl(var(--accent))] hover:bg-[hsl(var(--accent))] hover:text-white transition-colors text-xs font-semibold whitespace-nowrap shrink-0"
+                                >
                                   Approve Step <ArrowRight className="w-3.5 h-3.5" />
                                 </button>
                               ) : (
-                                <button onClick={() => setShowAllocationModal(app)}
-                                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500 hover:text-white transition-all text-xs font-semibold">
-                                  Complete Allocation & Enroll <CheckCircle2 className="w-3.5 h-3.5" />
+                                <button
+                                  type="button"
+                                  onClick={() => openAllocationModalFor(app)}
+                                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500 hover:text-white transition-colors text-xs font-semibold whitespace-nowrap shrink-0"
+                                >
+                                  Complete Allocation &amp; Enroll{' '}
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
                                 </button>
                               )}
                             </div>
@@ -314,45 +969,132 @@ export function ApplicationsPipeline({ serverApplicants, tenantSlug }: { serverA
           </>
         ) : (
           <div className="glass-card overflow-hidden">
+            <div className="px-5 py-4 border-b border-[hsl(var(--border))] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-[hsl(var(--text-primary))]">
+                  All online applications
+                </h2>
+                <p className="text-xs text-[hsl(var(--text-tertiary))] mt-0.5 tabular-nums">
+                  {filteredApplicants.length}{' '}
+                  {filteredApplicants.length === 1 ? 'application' : 'applications'}
+                </p>
+              </div>
+              <div className="relative w-full sm:w-72">
+                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[hsl(var(--text-tertiary))]" />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search name, parent, ref code..."
+                  aria-label="Search all applicants"
+                  className="w-full h-9 pl-9 pr-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs text-[hsl(var(--text-primary))] placeholder:text-[hsl(var(--text-tertiary))] focus:outline-none focus:border-[hsl(var(--accent))]"
+                />
+              </div>
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full">
                 <thead>
                   <tr className="border-b border-[hsl(var(--border))]">
-                    {['Applicant', 'Grade', 'Parent/Guardian', 'Applied Date', 'Documents', 'Status'].map(h => (
-                      <th key={h} className="text-left text-xs font-medium text-[hsl(var(--text-tertiary))] uppercase tracking-wider px-5 py-3 whitespace-nowrap">{h}</th>
+                    {[
+                      'Applicant',
+                      'Grade',
+                      'Parent / Guardian',
+                      'Applied',
+                      'Stage',
+                      'Documents',
+                      '',
+                    ].map((h) => (
+                      <th
+                        key={h}
+                        className="text-left text-xs font-medium text-[hsl(var(--text-tertiary))] px-5 py-3 whitespace-nowrap"
+                      >
+                        {h}
+                      </th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
-                  {applicants.length === 0 ? (
-                    <tr><td colSpan={6} className="px-5 py-10 text-center text-sm text-[hsl(var(--text-tertiary))]">No online applications found.</td></tr>
+                  {filteredApplicants.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={7}
+                        className="px-5 py-10 text-center text-sm text-[hsl(var(--text-tertiary))]"
+                      >
+                        No online applications found.
+                      </td>
+                    </tr>
                   ) : (
-                    applicants.map(app => (
-                      <tr key={app.id} className="border-b border-[hsl(var(--border)/0.5)] table-row-hover transition-colors">
-                        <td className="px-5 py-3.5">
-                          <div className="flex items-center gap-3">
-                            {app.photoUrl ? <img src={app.photoUrl} alt={app.name} className="w-9 h-9 rounded-full object-cover border border-[hsl(var(--border))]" /> : (
-                              <div className="w-9 h-9 rounded-full bg-[hsl(var(--accent)/0.1)] flex items-center justify-center text-[hsl(var(--accent))] text-xs font-bold">
-                                {app.name.split(' ').map(n => n[0]).join('')}
+                    filteredApplicants.map((app) => {
+                      const meta = getStageMeta(app.stage);
+                      return (
+                        <tr
+                          key={app.id}
+                          className="border-b border-[hsl(var(--border)/0.5)] table-row-hover transition-colors"
+                        >
+                          <td className="px-5 py-3.5">
+                            <div className="flex items-center gap-3">
+                              {app.photoUrl && isImageDocumentUrl(app.photoUrl) ? (
+                                <img
+                                  src={app.photoUrl}
+                                  alt={app.name}
+                                  className="w-9 h-9 rounded-full object-cover border border-[hsl(var(--border))] shrink-0"
+                                />
+                              ) : (
+                                <div className="w-9 h-9 rounded-full bg-[hsl(var(--accent)/0.1)] flex items-center justify-center text-[hsl(var(--accent))] text-xs font-semibold shrink-0">
+                                  {getInitials(app.name)}
+                                </div>
+                              )}
+                              <div>
+                                <p className="text-sm font-semibold text-[hsl(var(--text-primary))]">
+                                  {app.name}
+                                </p>
+                                <p className="text-xs text-[hsl(var(--text-tertiary))] font-mono tabular-nums">
+                                  {getReferenceCode(app.id)}
+                                </p>
                               </div>
-                            )}
-                            <div>
-                              <p className="text-sm font-semibold text-[hsl(var(--text-primary))]">{app.name}</p>
-                              <p className="text-xs text-[hsl(var(--text-tertiary))]">{app.email}</p>
                             </div>
-                          </div>
-                        </td>
-                        <td className="px-5 py-3.5 text-sm text-[hsl(var(--text-secondary))]">{app.grade}</td>
-                        <td className="px-5 py-3.5 text-sm text-[hsl(var(--text-secondary))]">{app.parentName}</td>
-                        <td className="px-5 py-3.5 text-xs text-[hsl(var(--text-tertiary))]">{new Date(app.appliedDate).toLocaleDateString()}</td>
-                        <td className="px-5 py-3.5 text-xs text-[hsl(var(--text-secondary))] flex items-center gap-1"><FileText className="w-3.5 h-3.5 text-[hsl(var(--text-tertiary))]" />{app.docsVerified ? 'Verified' : 'Pending'}</td>
-                        <td className="px-5 py-3.5">
-                          <span className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2 py-0.5 rounded-full border ${stagesList.find(s => s.name === app.stage)?.bg || 'bg-gray-500/10'} ${stagesList.find(s => s.name === app.stage)?.color || 'text-gray-400'} border-current/20`}>
-                            {app.stage}
-                          </span>
-                        </td>
-                      </tr>
-                    ))
+                          </td>
+                          <td className="px-5 py-3.5 text-sm text-[hsl(var(--text-secondary))] whitespace-nowrap">
+                            {app.grade}
+                          </td>
+                          <td className="px-5 py-3.5 text-sm text-[hsl(var(--text-secondary))]">
+                            {app.parentName}
+                          </td>
+                          <td className="px-5 py-3.5 text-xs text-[hsl(var(--text-tertiary))] tabular-nums whitespace-nowrap">
+                            {formatDisplayDate(app.appliedDate)}
+                          </td>
+                          <td className="px-5 py-3.5 whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center text-xs font-medium px-2 py-0.5 rounded-md ${
+                                app.status === 'rejected'
+                                  ? 'bg-rose-500/10 text-rose-400'
+                                  : app.status === 'enrolled'
+                                  ? 'bg-emerald-500/10 text-emerald-400'
+                                  : `${meta.bg} ${meta.color}`
+                              }`}
+                            >
+                              {app.status === 'rejected'
+                                ? `${app.stage} · Revision`
+                                : app.status === 'enrolled'
+                                ? 'Enrolled'
+                                : app.stage}
+                            </span>
+                          </td>
+                          <td className="px-5 py-3.5 text-xs text-[hsl(var(--text-secondary))] whitespace-nowrap">
+                            {app.docsVerified ? 'Verified' : 'Pending'}
+                          </td>
+                          <td className="px-5 py-3.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedAuditApplicantId(app.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--border))] transition-colors text-xs font-semibold whitespace-nowrap"
+                            >
+                              <Eye className="w-3.5 h-3.5" /> Inspect
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -361,52 +1103,158 @@ export function ApplicationsPipeline({ serverApplicants, tenantSlug }: { serverA
         )}
       </div>
 
-      {/* Approve Modal */}
-      {showApproveModal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fade-in">
-          <div className="glass-card max-w-md w-full p-6 space-y-4">
-            <h3 className="text-base font-bold text-[hsl(var(--text-primary))]">Approve Workflow Step</h3>
-            <p className="text-xs text-[hsl(var(--text-secondary))]">
-              Approve <strong>{showApproveModal.name}</strong> to progress from <strong>{showApproveModal.stage}</strong> to the next stage.
-            </p>
+      {/* Step-Adaptive Inspect Modal */}
+      {selectedAuditApplicant && (
+        <ApplicantInspectModal
+          applicant={selectedAuditApplicant}
+          tenantSlug={tenantSlug}
+          classOptions={classOptions}
+          onClose={() => setSelectedAuditApplicantId(null)}
+          onPreviewDoc={(doc) => setPreviewingDoc(doc)}
+          onRequestReject={(app) => {
+            setSelectedAuditApplicantId(null);
+            setShowRejectModal(app);
+            setRejectionReasonInput('');
+          }}
+          onToggleDocsVerified={handleToggleDocsVerified}
+          onScheduleInterview={handleScheduleInterview}
+          onScheduleAssessment={handleScheduleAssessment}
+          onSaveEvaluation={handleSaveEvaluation}
+          onToggleFeeCleared={handleToggleFeeCleared}
+          onAdvanceStage={handleAdvanceStage}
+          onAllocateEnroll={handleAllocateEnroll}
+        />
+      )}
+
+      {/* Quick Approve Modal */}
+      {showApproveModal && quickApproveMeta && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fade-in"
+        >
+          <div className="bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-semibold text-[hsl(var(--text-primary))]">
+                  {quickApproveMeta.approveLabel}
+                </h3>
+                <p className="text-xs text-[hsl(var(--text-secondary))] mt-1">
+                  Move <strong>{showApproveModal.name}</strong> from{' '}
+                  <strong>{showApproveModal.stage}</strong> to{' '}
+                  <strong>{quickApproveMeta.nextStage}</strong>.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowApproveModal(null)}
+                disabled={isSubmitting}
+                aria-label="Close modal"
+                className="p-1.5 rounded-lg text-[hsl(var(--text-tertiary))] hover:bg-[hsl(var(--bg-tertiary))]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {showApproveModal.stage === 'Verification' && !showApproveModal.docsVerified && (
+              <p className="text-xs text-amber-400">
+                Confirming will also mark submitted documents as verified.
+              </p>
+            )}
+
             {showApproveModal.stage === 'Interview' && (
-              <div className="p-3.5 rounded-xl bg-purple-500/10 border border-purple-500/20 space-y-3">
-                <h4 className="text-xs font-bold text-purple-400 uppercase tracking-wider flex items-center gap-1.5"><BarChart3 className="w-4 h-4" /> Interview Evaluation</h4>
+              <div className="pt-3 border-t border-[hsl(var(--border))] space-y-2">
+                <p className="text-xs font-semibold text-purple-400 flex items-center gap-1.5">
+                  <BarChart3 className="w-3.5 h-3.5" /> Interview evaluation
+                </p>
                 <div>
-                  <label className="block text-[10px] font-semibold text-[hsl(var(--text-secondary))] mb-1">Interview Score (0–100%) *</label>
-                  <input type="number" min="0" max="100" value={interviewScoreInput} onChange={e => setInterviewScoreInput(e.target.value === '' ? '' : Number(e.target.value))}
-                    className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm font-bold text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]" />
+                  <label className="block text-xs text-[hsl(var(--text-secondary))] mb-1">
+                    Interview score (0–100%)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={interviewScoreInput}
+                    onChange={(e) => setInterviewScoreInput(e.target.value)}
+                    placeholder="e.g. 85"
+                    className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] tabular-nums focus:outline-none focus:border-[hsl(var(--accent))]"
+                  />
                 </div>
               </div>
             )}
+
             {showApproveModal.stage === 'Assessment' && (
-              <div className="p-3.5 rounded-xl bg-pink-500/10 border border-pink-500/20 space-y-3">
+              <div className="pt-3 border-t border-[hsl(var(--border))] space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-bold text-pink-400 uppercase tracking-wider flex items-center gap-1.5"><BarChart3 className="w-4 h-4" /> Exam Scores</h4>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-pink-500/20 text-pink-300">Agg: {Math.round(((Number(mathScoreInput) || 0) + (Number(englishScoreInput) || 0) + (Number(scienceScoreInput) || 0)) / 3)}%</span>
+                  <p className="text-xs font-semibold text-pink-400 flex items-center gap-1.5">
+                    <BarChart3 className="w-3.5 h-3.5" /> Exam scores
+                  </p>
+                  {(() => {
+                    const nums = [mathScoreInput, englishScoreInput, scienceScoreInput]
+                      .map((v) => (v.trim() === '' ? null : Number(v)))
+                      .filter((n): n is number => n !== null && Number.isFinite(n));
+                    return nums.length > 0 ? (
+                      <span className="text-xs font-semibold text-[hsl(var(--text-primary))] tabular-nums">
+                        Aggregate: {Math.round(nums.reduce((a, b) => a + b, 0) / nums.length)}%
+                      </span>
+                    ) : null;
+                  })()}
                 </div>
                 <div className="grid grid-cols-3 gap-2">
-                  {[['Math', mathScoreInput, setMathScoreInput], ['English', englishScoreInput, setEnglishScoreInput], ['Science', scienceScoreInput, setScienceScoreInput]].map(([label, val, setter]: any) => (
-                    <div key={label as string}>
-                      <label className="block text-[10px] font-semibold text-[hsl(var(--text-secondary))] mb-1">{label} (%)</label>
-                      <input type="number" min="0" max="100" value={val} onChange={e => setter(e.target.value === '' ? '' : Number(e.target.value))}
-                        className="w-full h-9 px-2 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-primary))]" />
+                  {(
+                    [
+                      ['Math', mathScoreInput, setMathScoreInput],
+                      ['English', englishScoreInput, setEnglishScoreInput],
+                      ['Science', scienceScoreInput, setScienceScoreInput],
+                    ] as const
+                  ).map(([label, val, setter]) => (
+                    <div key={label}>
+                      <label className="block text-xs text-[hsl(var(--text-secondary))] mb-1">
+                        {label} (%)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={val}
+                        onChange={(e) => setter(e.target.value)}
+                        placeholder="—"
+                        className="w-full h-9 px-2.5 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs text-[hsl(var(--text-primary))] tabular-nums"
+                      />
                     </div>
                   ))}
                 </div>
               </div>
             )}
+
             {showApproveModal.stage === 'Enrollment' && (
-              <div className="p-3.5 rounded-xl bg-cyan-500/10 border border-cyan-500/20 space-y-3">
-                <h4 className="text-xs font-bold text-cyan-400 uppercase tracking-wider flex items-center gap-1.5"><DollarSign className="w-4 h-4" /> Fee Clearance</h4>
+              <div className="pt-3 border-t border-[hsl(var(--border))] space-y-2.5">
+                <p className="text-xs font-semibold text-emerald-400 flex items-center gap-1.5">
+                  <DollarSign className="w-3.5 h-3.5" /> Fee clearance
+                </p>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block text-[10px] font-semibold text-[hsl(var(--text-secondary))] mb-1">Receipt Ref *</label>
-                    <input type="text" value={receiptNumberInput} onChange={e => setReceiptNumberInput(e.target.value)} className="w-full h-9 px-2 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-mono font-bold text-[hsl(var(--text-primary))]" />
+                    <label className="block text-xs text-[hsl(var(--text-secondary))] mb-1">
+                      Receipt ref
+                    </label>
+                    <input
+                      type="text"
+                      value={receiptNumberInput}
+                      onChange={(e) => setReceiptNumberInput(e.target.value)}
+                      placeholder="REC-2026-..."
+                      className="w-full h-9 px-2.5 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-mono text-[hsl(var(--text-primary))]"
+                    />
                   </div>
                   <div>
-                    <label className="block text-[10px] font-semibold text-[hsl(var(--text-secondary))] mb-1">Payment Method</label>
-                    <select value={paymentMethodInput} onChange={e => setPaymentMethodInput(e.target.value)} className="w-full h-9 px-2 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs text-[hsl(var(--text-primary))]">
+                    <label className="block text-xs text-[hsl(var(--text-secondary))] mb-1">
+                      Payment method
+                    </label>
+                    <select
+                      value={paymentMethodInput}
+                      onChange={(e) => setPaymentMethodInput(e.target.value)}
+                      className="w-full h-9 px-2.5 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs text-[hsl(var(--text-primary))]"
+                    >
                       <option value="Bank Transfer">Bank Transfer</option>
                       <option value="Mobile Money">Mobile Money</option>
                       <option value="Cash Deposit">Cash Deposit</option>
@@ -415,14 +1263,34 @@ export function ApplicationsPipeline({ serverApplicants, tenantSlug }: { serverA
                 </div>
               </div>
             )}
-            <div className="space-y-2">
-              <label className="block text-xs font-medium text-[hsl(var(--text-secondary))]">Workflow Comments / Notes</label>
-              <textarea value={approveComment} onChange={e => setApproveComment(e.target.value)} placeholder="Enter approval details or feedback..."
-                className="w-full min-h-[80px] p-2.5 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] placeholder:text-[hsl(var(--text-tertiary))] focus:outline-none focus:border-[hsl(var(--accent))]" />
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-[hsl(var(--text-secondary))]">
+                Workflow note (optional)
+              </label>
+              <textarea
+                value={approveComment}
+                onChange={(e) => setApproveComment(e.target.value)}
+                placeholder="Add approval details or feedback..."
+                className="w-full min-h-[76px] p-2.5 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] placeholder:text-[hsl(var(--text-tertiary))] focus:outline-none focus:border-[hsl(var(--accent))]"
+              />
             </div>
+
             <div className="flex items-center justify-end gap-2 pt-2">
-              <button onClick={() => setShowApproveModal(null)} disabled={isSubmitting} className="px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))]">Cancel</button>
-              <button onClick={() => handleProgress(showApproveModal.id)} disabled={isSubmitting} className="px-4 py-2 rounded-lg bg-[hsl(var(--accent))] text-white text-xs font-semibold hover:opacity-90">
+              <button
+                type="button"
+                onClick={() => setShowApproveModal(null)}
+                disabled={isSubmitting}
+                className="px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleQuickApproveSubmit}
+                disabled={isSubmitting}
+                className="px-4 py-2 rounded-lg bg-[hsl(var(--accent))] text-white text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+              >
                 {isSubmitting ? 'Approving...' : 'Confirm Approval'}
               </button>
             </div>
@@ -432,174 +1300,396 @@ export function ApplicationsPipeline({ serverApplicants, tenantSlug }: { serverA
 
       {/* Allocation & Enroll Modal */}
       {showAllocationModal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fade-in">
-          <div className="glass-card max-w-md w-full p-6 space-y-4">
-            <h3 className="text-base font-bold text-[hsl(var(--text-primary))] flex items-center gap-2">
-              <CheckCircle2 className="w-5 h-5 text-emerald-400" /> Complete Allocation & Enroll
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fade-in"
+        >
+          <div className="bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-4">
+            <h3 className="text-base font-semibold text-[hsl(var(--text-primary))] flex items-center gap-2">
+              <CheckCircle2 className="w-5 h-5 text-emerald-400" /> Complete Allocation &amp; Enroll
             </h3>
             <p className="text-xs text-[hsl(var(--text-secondary))]">
-              Allocating <strong>{showAllocationModal.name}</strong> will create an active student record and move them to the Students registry.
+              Enrolling <strong>{showAllocationModal.name}</strong> creates an active student record
+              and updates their admission tracker. Class assignment is optional.
             </p>
-            <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs">
-              <p className="font-bold mb-1">✅ Class assignment is optional</p>
-              <p className="opacity-80">You can enroll the student now without a class and assign one later from their profile.</p>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs text-[hsl(var(--text-secondary))] mb-1">
+                  Class / section arm (optional)
+                </label>
+                {flatClassArms.length > 0 ? (
+                  <select
+                    value={allocationClassArm}
+                    onChange={(e) => setAllocationClassArm(e.target.value)}
+                    className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
+                  >
+                    <option value="">Assign later</option>
+                    {allocationClassArm && !flatClassArms.includes(allocationClassArm) && (
+                      <option value={allocationClassArm}>{allocationClassArm}</option>
+                    )}
+                    {flatClassArms.map((arm) => (
+                      <option key={arm} value={arm}>
+                        {arm}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    value={allocationClassArm}
+                    onChange={(e) => setAllocationClassArm(e.target.value)}
+                    placeholder={`e.g. ${showAllocationModal.grade} — A`}
+                    className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
+                  />
+                )}
+              </div>
+              <div>
+                <label className="block text-xs text-[hsl(var(--text-secondary))] mb-1">
+                  Student ID (auto-generated if blank)
+                </label>
+                <input
+                  type="text"
+                  value={allocationStudentId}
+                  onChange={(e) => setAllocationStudentId(e.target.value)}
+                  placeholder={`STU-${new Date().getFullYear()}-...`}
+                  className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm font-mono text-[hsl(var(--text-primary))]"
+                />
+              </div>
             </div>
             <div className="flex items-center justify-end gap-2 pt-2">
-              <button onClick={() => setShowAllocationModal(null)} disabled={isAllocating} className="px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))]">Cancel</button>
-              <button onClick={handleAllocate} disabled={isAllocating} className="px-5 py-2 rounded-lg bg-gradient-to-r from-emerald-500 to-teal-600 text-white text-xs font-bold hover:opacity-90 flex items-center gap-2">
-                {isAllocating ? 'Enrolling...' : <><CheckCircle2 className="w-3.5 h-3.5" /> Confirm Enrollment</>}
+              <button
+                type="button"
+                onClick={() => setShowAllocationModal(null)}
+                disabled={isAllocating}
+                className="px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isAllocating}
+                onClick={async () => {
+                  setIsAllocating(true);
+                  const res = await handleAllocateEnroll(
+                    showAllocationModal,
+                    allocationClassArm.trim(),
+                    allocationStudentId.trim()
+                  );
+                  setIsAllocating(false);
+                  if (res.success) setShowAllocationModal(null);
+                }}
+                className="px-5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-500 disabled:opacity-50 flex items-center gap-1.5"
+              >
+                {isAllocating ? (
+                  'Enrolling...'
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Confirm Enrollment
+                  </>
+                )}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Audit / Inspect Modal */}
-      {selectedAuditApplicant && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fade-in">
-          <div className="glass-card max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-5">
-            <div className="flex items-center justify-between border-b border-[hsl(var(--border))] pb-4">
-              <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-full bg-[hsl(var(--accent)/0.1)] text-[hsl(var(--accent))] flex items-center justify-center font-bold text-lg">
-                  {selectedAuditApplicant.name.substring(0, 2).toUpperCase()}
-                </div>
-                <div>
-                  <h3 className="text-xl font-bold text-[hsl(var(--text-primary))]">{selectedAuditApplicant.name}</h3>
-                  <p className="text-xs text-[hsl(var(--text-secondary))]">Grade: <strong>{selectedAuditApplicant.grade}</strong> | Stage: <strong>{selectedAuditApplicant.stage}</strong></p>
-                </div>
-              </div>
-              <button onClick={() => setSelectedAuditApplicant(null)} className="p-2 rounded-lg text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))]">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="grid grid-cols-2 gap-4 text-xs p-4 rounded-xl bg-[hsl(var(--bg-tertiary)/0.5)] border border-[hsl(var(--border))]">
-              {[['DOB', selectedAuditApplicant.dob], ['Gender', selectedAuditApplicant.gender || 'N/A'], ['Parent', selectedAuditApplicant.parentName], ['Applied', selectedAuditApplicant.appliedDate], ['Email', selectedAuditApplicant.email || 'N/A'], ['Phone', selectedAuditApplicant.phone || 'N/A']].map(([l, v]) => (
-                <div key={l}><span className="text-[10px] text-[hsl(var(--text-tertiary))] uppercase font-semibold">{l}</span><p className="font-bold text-[hsl(var(--text-primary))]">{v}</p></div>
-              ))}
-            </div>
-            {selectedAuditApplicant.documents && selectedAuditApplicant.documents.length > 0 && (
-              <div className="space-y-2">
-                <h4 className="text-xs font-bold text-[hsl(var(--accent))] uppercase tracking-wider">Submitted Documents</h4>
-                <div className="grid grid-cols-2 gap-3">
-                  {selectedAuditApplicant.documents.map((doc, idx) => (
-                    <div key={idx} className="p-3 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] flex items-center justify-between gap-2">
-                      <div><p className="text-xs font-bold text-[hsl(var(--text-primary))]">{doc.type}</p><p className="text-[10px] text-[hsl(var(--text-tertiary))]">{doc.name}</p></div>
-                      {doc.url && <button onClick={() => setPreviewingDoc(doc)} className="px-2 py-1 rounded text-[10px] bg-[hsl(var(--accent)/0.15)] text-[hsl(var(--accent))] hover:bg-[hsl(var(--accent))] hover:text-white transition-colors flex items-center gap-1"><Eye className="w-3 h-3" /> View</button>}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-            <div className="flex items-center justify-between pt-4 border-t border-[hsl(var(--border))]">
-              <button onClick={() => { setShowRejectModal(selectedAuditApplicant); setRejectionReasonInput(''); setSelectedAuditApplicant(null); }}
-                className="px-4 py-2 rounded-lg bg-rose-500/10 text-rose-500 hover:bg-rose-500 hover:text-white transition-colors text-xs font-bold flex items-center gap-1.5">
-                <AlertCircle className="w-4 h-4" /> Reject / Request Correction
-              </button>
-              <div className="flex gap-2">
-                <button onClick={() => setSelectedAuditApplicant(null)} className="px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))]">Close</button>
-                <button onClick={() => { const app = selectedAuditApplicant; setSelectedAuditApplicant(null); setShowApproveModal(app); setApproveComment(''); }}
-                  className="px-5 py-2 rounded-lg bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-xs font-bold hover:opacity-90 flex items-center gap-1.5">
-                  Approve Step <ArrowRight className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Reject Modal */}
+      {/* Reject / Request Revision Modal */}
       {showRejectModal && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fade-in">
-          <div className="glass-card max-w-md w-full p-6 space-y-4">
-            <h3 className="text-base font-bold text-rose-500 flex items-center gap-2"><AlertCircle className="w-5 h-5" /> Reject Application</h3>
-            <p className="text-xs text-[hsl(var(--text-secondary))]">Specify the reason for rejecting <strong>{showRejectModal.name}</strong>'s application.</p>
-            {STAGE_REJECTION_PRESETS[showRejectModal.stage] && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fade-in"
+        >
+          <div className="bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-2xl shadow-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 space-y-4">
+            <h3 className="text-base font-semibold text-rose-400 flex items-center gap-2">
+              <AlertCircle className="w-5 h-5" /> Request Revision / Reject
+            </h3>
+            <p className="text-xs text-[hsl(var(--text-secondary))]">
+              Specify why <strong>{showRejectModal.name}</strong>&apos;s application at{' '}
+              <strong>{showRejectModal.stage}</strong> needs revision or is declined.
+            </p>
+
+            {rejectMissingHints.length > 0 && (
               <div className="space-y-1.5">
-                <label className="block text-[10px] font-bold text-[hsl(var(--text-tertiary))] uppercase tracking-wider">Quick Presets:</label>
+                <p className="text-xs font-medium text-amber-400">Detected missing items</p>
                 <div className="flex flex-col gap-1">
-                  {STAGE_REJECTION_PRESETS[showRejectModal.stage].map((preset, idx) => (
-                    <button key={idx} type="button" onClick={() => setRejectionReasonInput(preset)}
-                      className="text-left text-[11px] px-2.5 py-1.5 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] hover:border-rose-400/50 hover:bg-rose-500/10 transition-all font-medium">
-                      • {preset}
+                  {rejectMissingHints.map((hint, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => setRejectionReasonInput(hint)}
+                      className="text-left text-xs px-2.5 py-1.5 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] hover:border-amber-400/50 transition-colors"
+                    >
+                      {hint}
                     </button>
                   ))}
                 </div>
               </div>
             )}
-            <div className="space-y-2">
-              <label className="block text-xs font-medium text-[hsl(var(--text-secondary))]">Rejection Reason *</label>
-              <textarea value={rejectionReasonInput} onChange={e => setRejectionReasonInput(e.target.value)} placeholder="Describe the reason for rejection..."
-                className="w-full min-h-[100px] p-2.5 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-rose-500" />
+
+            {STAGE_REJECTION_PRESETS[showRejectModal.stage] && (
+              <div className="space-y-1.5">
+                <p className="text-xs font-medium text-[hsl(var(--text-tertiary))]">Quick presets</p>
+                <div className="flex flex-col gap-1">
+                  {STAGE_REJECTION_PRESETS[showRejectModal.stage].map((preset, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => setRejectionReasonInput(preset)}
+                      className="text-left text-xs px-2.5 py-1.5 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] hover:border-rose-400/50 transition-colors"
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-[hsl(var(--text-secondary))]">
+                Reason *
+              </label>
+              <textarea
+                value={rejectionReasonInput}
+                onChange={(e) => setRejectionReasonInput(e.target.value)}
+                placeholder="Describe the required correction or reason..."
+                className="w-full min-h-[96px] p-2.5 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-rose-500"
+              />
             </div>
+
             <div className="flex items-center justify-end gap-2 pt-2">
-              <button onClick={() => setShowRejectModal(null)} disabled={isSubmitting} className="px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))]">Cancel</button>
               <button
+                type="button"
+                onClick={() => setShowRejectModal(null)}
+                disabled={isSubmitting}
+                className="px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
                 onClick={async () => {
-                  if (!rejectionReasonInput.trim()) return;
+                  const reason = rejectionReasonInput.trim();
+                  if (!reason) return;
                   setIsSubmitting(true);
-                  const res = await rejectApplicant(tenantSlug, showRejectModal.id, rejectionReasonInput);
-                  setIsSubmitting(false);
-                  if (res.success) {
-                    setShowRejectModal(null);
-                    setApplicants(prev => prev.map(a => a.id === showRejectModal.id ? { ...a, status: 'rejected', rejectionReason: rejectionReasonInput } : a));
-                  } else { alert(res.error); }
+                  try {
+                    const res = await rejectApplicant(tenantSlug, showRejectModal.id, reason);
+                    if (res.success) {
+                      applyApplicantUpdate(
+                        showRejectModal.id,
+                        { status: 'rejected', rejectionReason: res.rejectionReason || reason },
+                        res.historyEntry,
+                        res.comment
+                      );
+                      showToast('success', 'Revision requested and admission tracking updated.');
+                      setShowRejectModal(null);
+                    } else {
+                      showToast('error', res.error || 'Failed to reject application.');
+                    }
+                  } catch (err) {
+                    showToast('error', toUnexpectedError(err, 'Failed to reject application.'));
+                  } finally {
+                    setIsSubmitting(false);
+                  }
                 }}
                 disabled={isSubmitting || !rejectionReasonInput.trim()}
-                className="px-4 py-2 rounded-lg bg-rose-500 text-white text-xs font-bold hover:bg-rose-600 disabled:opacity-50">
-                {isSubmitting ? 'Submitting...' : 'Confirm Rejection'}
+                className="px-4 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-500 disabled:opacity-50"
+              >
+                {isSubmitting ? 'Submitting...' : 'Confirm'}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Interview Schedule Modal */}
+      {/* Standalone Interview Schedule Modal */}
       {showScheduleModal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fade-in">
-          <div className="glass-card max-w-md w-full p-6 space-y-4">
-            <h3 className="text-base font-bold text-purple-400 flex items-center gap-2"><Calendar className="w-5 h-5" /> Schedule Interview</h3>
-            <p className="text-xs text-[hsl(var(--text-secondary))]">Set the interview date for <strong>{showScheduleModal.name}</strong>.</p>
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fade-in"
+        >
+          <div className="bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-4">
+            <h3 className="text-base font-semibold text-purple-400 flex items-center gap-2">
+              <Calendar className="w-5 h-5" />
+              {showScheduleModal.interviewDate ? 'Reschedule Interview' : 'Schedule Interview'}
+            </h3>
+            <p className="text-xs text-[hsl(var(--text-secondary))]">
+              Set the interview date and venue for <strong>{showScheduleModal.name}</strong>.
+            </p>
             <div className="space-y-3">
-              <div><label className="block text-[10px] font-semibold text-[hsl(var(--text-secondary))] mb-1">Date & Time *</label><input type="datetime-local" value={scheduleDate} onChange={e => setScheduleDate(e.target.value)} className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]" /></div>
-              <div><label className="block text-[10px] font-semibold text-[hsl(var(--text-secondary))] mb-1">Location</label><input value={scheduleLocation} onChange={e => setScheduleLocation(e.target.value)} className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]" /></div>
+              <div>
+                <label className="block text-xs font-medium text-[hsl(var(--text-secondary))] mb-1">
+                  Date &amp; time *
+                </label>
+                <input
+                  type="datetime-local"
+                  step={60}
+                  value={scheduleDate}
+                  onChange={(e) => setScheduleDate(e.target.value)}
+                  className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] tabular-nums focus:outline-none focus:border-[hsl(var(--accent))]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[hsl(var(--text-secondary))] mb-1">
+                  Venue / location
+                </label>
+                <input
+                  type="text"
+                  value={scheduleLocation}
+                  onChange={(e) => setScheduleLocation(e.target.value)}
+                  placeholder={DEFAULT_INTERVIEW_LOCATION}
+                  className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[hsl(var(--text-secondary))] mb-1">
+                  Instructions / notes
+                </label>
+                <textarea
+                  value={scheduleNotes}
+                  onChange={(e) => setScheduleNotes(e.target.value)}
+                  placeholder="Optional instructions for the family..."
+                  className="w-full min-h-[76px] p-2.5 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
+                />
+              </div>
             </div>
             <div className="flex items-center justify-end gap-2 pt-2">
-              <button onClick={() => setShowScheduleModal(null)} className="px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))]">Cancel</button>
-              <button onClick={async () => {
-                if (!scheduleDate) return;
-                setIsSubmitting(true);
-                const res = await scheduleApplicantInterview(tenantSlug, showScheduleModal.id, scheduleDate, scheduleLocation, scheduleNotes);
-                setIsSubmitting(false);
-                if (res.success) { setShowScheduleModal(null); setApplicants(prev => prev.map(a => a.id === showScheduleModal.id ? { ...a, interviewDate: scheduleDate, interviewLocation: scheduleLocation } : a)); }
-                else { alert(res.error); }
-              }} disabled={isSubmitting || !scheduleDate} className="px-4 py-2 rounded-lg bg-purple-600 text-white text-xs font-bold hover:bg-purple-700 disabled:opacity-50 flex items-center gap-2">
-                {isSubmitting ? 'Saving...' : <><Calendar className="w-3.5 h-3.5" /> Confirm Schedule</>}
+              <button
+                type="button"
+                onClick={() => setShowScheduleModal(null)}
+                disabled={isSubmitting}
+                className="px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const iso = toIsoTimestamp(scheduleDate);
+                  if (!iso) {
+                    showToast('error', 'Please select a valid interview date and time.');
+                    return;
+                  }
+                  setIsSubmitting(true);
+                  const res = await handleScheduleInterview(
+                    showScheduleModal.id,
+                    iso,
+                    scheduleLocation.trim() || DEFAULT_INTERVIEW_LOCATION,
+                    scheduleNotes.trim()
+                  );
+                  setIsSubmitting(false);
+                  if (res.success) setShowScheduleModal(null);
+                }}
+                disabled={isSubmitting || !scheduleDate}
+                className="px-4 py-2 rounded-lg bg-purple-600 text-white text-xs font-semibold hover:bg-purple-500 disabled:opacity-50 flex items-center gap-1.5"
+              >
+                {isSubmitting ? (
+                  'Saving...'
+                ) : (
+                  <>
+                    <Calendar className="w-3.5 h-3.5" /> Confirm Schedule
+                  </>
+                )}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Assessment Schedule Modal */}
+      {/* Standalone Assessment Exam Schedule Modal */}
       {showScheduleAssessmentModal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fade-in">
-          <div className="glass-card max-w-md w-full p-6 space-y-4">
-            <h3 className="text-base font-bold text-pink-400 flex items-center gap-2"><Calendar className="w-5 h-5" /> Schedule Assessment Exam</h3>
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fade-in"
+        >
+          <div className="bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-4">
+            <h3 className="text-base font-semibold text-pink-400 flex items-center gap-2">
+              <Calendar className="w-5 h-5" />
+              {showScheduleAssessmentModal.assessmentDate
+                ? 'Reschedule Assessment Exam'
+                : 'Schedule Assessment Exam'}
+            </h3>
+            <p className="text-xs text-[hsl(var(--text-secondary))]">
+              Set the entrance exam date and venue for{' '}
+              <strong>{showScheduleAssessmentModal.name}</strong>.
+            </p>
             <div className="space-y-3">
-              <div><label className="block text-[10px] font-semibold text-[hsl(var(--text-secondary))] mb-1">Exam Date & Time *</label><input type="datetime-local" value={scheduleAssessmentDate} onChange={e => setScheduleAssessmentDate(e.target.value)} className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]" /></div>
-              <div><label className="block text-[10px] font-semibold text-[hsl(var(--text-secondary))] mb-1">Exam Center</label><input value={scheduleAssessmentLocation} onChange={e => setScheduleAssessmentLocation(e.target.value)} className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]" /></div>
+              <div>
+                <label className="block text-xs font-medium text-[hsl(var(--text-secondary))] mb-1">
+                  Exam date &amp; time *
+                </label>
+                <input
+                  type="datetime-local"
+                  step={60}
+                  value={scheduleAssessmentDate}
+                  onChange={(e) => setScheduleAssessmentDate(e.target.value)}
+                  className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] tabular-nums focus:outline-none focus:border-[hsl(var(--accent))]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[hsl(var(--text-secondary))] mb-1">
+                  Exam center / room
+                </label>
+                <input
+                  type="text"
+                  value={scheduleAssessmentLocation}
+                  onChange={(e) => setScheduleAssessmentLocation(e.target.value)}
+                  placeholder={DEFAULT_ASSESSMENT_LOCATION}
+                  className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[hsl(var(--text-secondary))] mb-1">
+                  Candidate instructions / notes
+                </label>
+                <textarea
+                  value={scheduleAssessmentNotes}
+                  onChange={(e) => setScheduleAssessmentNotes(e.target.value)}
+                  placeholder="Optional instructions for the candidate..."
+                  className="w-full min-h-[76px] p-2.5 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
+                />
+              </div>
             </div>
             <div className="flex items-center justify-end gap-2 pt-2">
-              <button onClick={() => setShowScheduleAssessmentModal(null)} className="px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))]">Cancel</button>
-              <button onClick={async () => {
-                if (!scheduleAssessmentDate) return;
-                setIsSubmitting(true);
-                const res = await scheduleApplicantAssessment(tenantSlug, showScheduleAssessmentModal.id, scheduleAssessmentDate, scheduleAssessmentLocation, scheduleAssessmentNotes);
-                setIsSubmitting(false);
-                if (res.success) { setShowScheduleAssessmentModal(null); setApplicants(prev => prev.map(a => a.id === showScheduleAssessmentModal.id ? { ...a, assessmentDate: scheduleAssessmentDate, assessmentLocation: scheduleAssessmentLocation } : a)); }
-                else { alert(res.error); }
-              }} disabled={isSubmitting || !scheduleAssessmentDate} className="px-4 py-2 rounded-lg bg-pink-600 text-white text-xs font-bold hover:bg-pink-700 disabled:opacity-50 flex items-center gap-2">
-                {isSubmitting ? 'Saving...' : <><Calendar className="w-3.5 h-3.5" /> Confirm</>}
+              <button
+                type="button"
+                onClick={() => setShowScheduleAssessmentModal(null)}
+                disabled={isSubmitting}
+                className="px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const iso = toIsoTimestamp(scheduleAssessmentDate);
+                  if (!iso) {
+                    showToast('error', 'Please select a valid entrance exam date and time.');
+                    return;
+                  }
+                  setIsSubmitting(true);
+                  const res = await handleScheduleAssessment(
+                    showScheduleAssessmentModal.id,
+                    iso,
+                    scheduleAssessmentLocation.trim() || DEFAULT_ASSESSMENT_LOCATION,
+                    scheduleAssessmentNotes.trim()
+                  );
+                  setIsSubmitting(false);
+                  if (res.success) setShowScheduleAssessmentModal(null);
+                }}
+                disabled={isSubmitting || !scheduleAssessmentDate}
+                className="px-4 py-2 rounded-lg bg-pink-600 text-white text-xs font-semibold hover:bg-pink-500 disabled:opacity-50 flex items-center gap-1.5"
+              >
+                {isSubmitting ? (
+                  'Saving...'
+                ) : (
+                  <>
+                    <Calendar className="w-3.5 h-3.5" /> Confirm Exam
+                  </>
+                )}
               </button>
             </div>
           </div>
@@ -608,19 +1698,89 @@ export function ApplicationsPipeline({ serverApplicants, tenantSlug }: { serverA
 
       {/* Document Preview Modal */}
       {previewingDoc && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-[60] animate-fade-in">
-          <div className="glass-card max-w-2xl w-full p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-[hsl(var(--text-primary))]">{previewingDoc.type}: {previewingDoc.name}</h3>
-              <button onClick={() => setPreviewingDoc(null)} className="p-2 rounded-lg text-[hsl(var(--text-tertiary))] hover:bg-[hsl(var(--bg-tertiary))]"><X className="w-5 h-5" /></button>
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-[60] animate-fade-in"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPreviewingDoc(null);
+          }}
+        >
+          <div className="bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-2xl shadow-2xl max-w-2xl w-full p-5 space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="text-sm font-semibold text-[hsl(var(--text-primary))] truncate">
+                {previewingDoc.type}: {previewingDoc.name}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPreviewingDoc(null)}
+                aria-label="Close document preview"
+                className="p-2 rounded-lg text-[hsl(var(--text-tertiary))] hover:bg-[hsl(var(--bg-tertiary))]"
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
-            <div className="rounded-xl overflow-hidden bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] max-h-[60vh] flex items-center justify-center">
-              {previewingDoc.url.startsWith('data:image') || previewingDoc.url.match(/\.(png|jpg|jpeg|gif|webp)$/i)
-                ? <img src={previewingDoc.url} alt={previewingDoc.name} className="max-w-full max-h-[60vh] object-contain" />
-                : <div className="p-8 text-center text-sm text-[hsl(var(--text-tertiary))]"><FileText className="w-12 h-12 mx-auto mb-3 opacity-30" /><a href={previewingDoc.url} target="_blank" rel="noreferrer" className="text-[hsl(var(--accent))] hover:underline">Open Document →</a></div>
-              }
+            <div className="rounded-xl overflow-hidden bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] max-h-[65vh] flex items-center justify-center">
+              {!isSafeDocumentUrl(previewingDoc.url) ? (
+                <div className="p-8 text-center text-sm text-rose-400">
+                  <AlertCircle className="w-10 h-10 mx-auto mb-2 opacity-70" />
+                  This file link uses an unsupported address format and cannot be opened.
+                </div>
+              ) : isImageDocumentUrl(previewingDoc.url) ? (
+                <img
+                  src={previewingDoc.url}
+                  alt={previewingDoc.name}
+                  className="max-w-full max-h-[65vh] object-contain"
+                />
+              ) : isPdfDocumentUrl(previewingDoc.url) ? (
+                <iframe
+                  src={previewingDoc.url}
+                  title={previewingDoc.name}
+                  className="w-full h-[65vh] border-0"
+                />
+              ) : (
+                <div className="p-8 text-center text-sm text-[hsl(var(--text-tertiary))]">
+                  <FileText className="w-12 h-12 mx-auto mb-3 opacity-30" />
+                  <a
+                    href={previewingDoc.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[hsl(var(--accent))] hover:underline font-medium"
+                  >
+                    Open document in new tab →
+                  </a>
+                </div>
+              )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Toast Notification */}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-5 right-5 z-[70] max-w-sm px-4 py-3 rounded-xl border shadow-xl text-xs font-medium flex items-center gap-3 animate-fade-in ${
+            toast.type === 'success'
+              ? 'bg-[hsl(var(--bg-secondary))] border-emerald-500/40 text-emerald-400'
+              : 'bg-[hsl(var(--bg-secondary))] border-rose-500/40 text-rose-400'
+          }`}
+        >
+          {toast.type === 'success' ? (
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+          ) : (
+            <AlertCircle className="w-4 h-4 shrink-0" />
+          )}
+          <span className="flex-1 text-[hsl(var(--text-primary))]">{toast.message}</span>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="Dismiss notification"
+            className="text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-primary))]"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
     </>

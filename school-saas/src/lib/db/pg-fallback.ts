@@ -16,9 +16,14 @@ function resolveCaCertificate(): string | undefined {
     }
   }
 
-  const defaultCaPath = path.join(process.cwd(), 'supabase', 'certs', 'prod-ca-2021.crt');
-  if (fs.existsSync(defaultCaPath)) {
-    return fs.readFileSync(defaultCaPath, 'utf8');
+  const candidateCaPaths = [
+    path.join(process.cwd(), 'supabase', 'certs', 'prod-ca-2021.crt'),
+    path.join(process.cwd(), 'school-saas', 'supabase', 'certs', 'prod-ca-2021.crt'),
+  ];
+  for (const caPath of candidateCaPaths) {
+    if (fs.existsSync(caPath)) {
+      return fs.readFileSync(caPath, 'utf8');
+    }
   }
 
   return undefined;

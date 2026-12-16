@@ -1,23 +1,21 @@
-import { createClient } from '@/lib/supabase/server';
-import { createAdminClient } from '@/lib/supabase/admin';
 import { notFound } from 'next/navigation';
+import { findTenantBySlug } from '@/lib/db/admissions-db';
 import { ApplyClient } from './apply-client';
 
+export const dynamic = 'force-dynamic';
+
 export default async function PublicApplyPage({ params }: { params: Promise<{ tenant: string }> }) {
-  const supabase = await createClient();
   const { tenant: tenantSlug } = await params;
-  
-  const supabaseAdmin = createAdminClient();
+  const { data: tenantRow } = await findTenantBySlug(tenantSlug);
 
-  const { data: tenantData } = await supabaseAdmin
-    .from('tenants')
-    .select('name, logo_url, domain')
-    .eq('slug', tenantSlug)
-    .single();
-
-  if (!tenantData) {
+  if (!tenantRow) {
     return notFound();
   }
+
+  const tenantData = {
+    name: String(tenantRow.name || ''),
+    logo_url: tenantRow.logo_url ? String(tenantRow.logo_url) : null,
+  };
 
   return (
     <div className="min-h-screen flex flex-col bg-[hsl(var(--bg-secondary))]">

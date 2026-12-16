@@ -1,11 +1,27 @@
 'use server';
 
-import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
+import {
+  findTenantBySlug,
+  insertApprovalRequestsBatch,
+  isValidUuid,
+  listApprovalRequestsByTenants,
+  listApprovalWorkflowByApplicationId,
+} from '@/lib/db/admissions-db';
 
 export type ApprovalType = 'admission' | 'leave' | 'grade_change' | 'purchase' | 'fee_waiver' | 'custom';
 export type ApprovalPriority = 'low' | 'medium' | 'high' | 'urgent';
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'cancelled';
+
+const VALID_APPROVAL_TYPES = new Set<ApprovalType>([
+  'admission',
+  'leave',
+  'grade_change',
+  'purchase',
+  'fee_waiver',
+  'custom',
+]);
+const VALID_APPROVAL_PRIORITIES = new Set<ApprovalPriority>(['low', 'medium', 'high', 'urgent']);
 
 export interface ApprovalRequest {
   id: string;
@@ -45,7 +61,7 @@ export interface ApprovalRequestDisplay {
 
 /**
  * Create an approval request from public context (e.g., online applications)
- * Uses admin client since no authenticated user session exists
+ * Routes through admissions-db (PG primary + Supabase fallback) since no authenticated user session exists.
  */
 export async function createApprovalRequestPublic(
   tenantId: string,
@@ -61,70 +77,130 @@ export async function createApprovalRequestPublic(
     metadata?: Record<string, unknown>;
   }
 ) {
-  const supabase = createAdminClient();
+  if (!isValidUuid(tenantId)) {
+    return { success: false, error: 'Invalid tenant identifier.' };
+  }
+  const title = typeof payload.title === 'string' ? payload.title.trim().slice(0, 240) : '';
+  if (!title) {
+    return { success: false, error: 'Approval request title is required.' };
+  }
+  const type = VALID_APPROVAL_TYPES.has(payload.type) ? payload.type : 'admission';
+  const priority =
+    payload.priority && VALID_APPROVAL_PRIORITIES.has(payload.priority)
+      ? payload.priority
+      : 'medium';
 
-  const { data, error } = await supabase
-    .from('approval_requests')
-    .insert({
+  const [result] = await insertApprovalRequestsBatch([
+    {
       tenant_id: tenantId,
-      title: payload.title,
-      description: payload.description ?? null,
-      type: payload.type,
-      priority: payload.priority ?? 'medium',
+      title,
+      description: payload.description ? String(payload.description).slice(0, 2000) : null,
+      type,
+      priority,
       status: 'pending',
-      requester_id: null, // No authenticated user in public context
-      requester_name: payload.requester_name ?? 'Public User',
-      current_stage: payload.current_stage ?? 'Stage 1: Initial Review',
-      notes: payload.notes ?? null,
+      requester_id: null,
+      requester_name: payload.requester_name ? String(payload.requester_name).slice(0, 160) : 'Public User',
+      current_stage: payload.current_stage ? String(payload.current_stage).slice(0, 160) : 'Stage 1: Initial Review',
+      notes: payload.notes ? String(payload.notes).slice(0, 2000) : null,
       due_at: payload.due_at ?? null,
-      metadata: payload.metadata ?? {},
-    })
-    .select()
-    .single();
+      metadata: payload.metadata && typeof payload.metadata === 'object' ? payload.metadata : {},
+    },
+  ]);
 
-  if (error) return { success: false, error: error.message };
-  return { success: true, data: data as ApprovalRequest };
+  if (!result || result.error || !result.data) {
+    return { success: false, error: result?.error || 'Failed to create approval request.' };
+  }
+  return { success: true, data: result.data as unknown as ApprovalRequest };
 }
 
 /**
- * Get approval requests for a tenant and its schools
- * Uses admin client for server-side operations (no user session required in some contexts)
+ * Get approval requests for an authenticated tenant and its authorized schools.
+ * Accepts either a tenant UUID or URL slug for `tenantId`.
  */
 export async function getApprovalRequests(tenantId: string, schoolIds: string[]) {
-  // Use admin client for server-side operations
-  const supabase = createAdminClient();
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
 
-  const allTenantIds = [tenantId, ...schoolIds].filter(id => id);
+  if (!user) {
+    return { data: null, error: 'Authentication required.' };
+  }
 
-  const { data, error } = await supabase
-    .from('approval_requests')
-    .select('*')
-    .in('tenant_id', allTenantIds.length > 0 ? allTenantIds : [tenantId])
-    .order('created_at', { ascending: false });
+  const { data: profile } = await supabase
+    .from('profiles')
+    .select('id, role, tenant_id')
+    .eq('id', user.id)
+    .maybeSingle();
 
-  if (error) return { data: null, error: error.message };
-  return { data: data as ApprovalRequest[], error: null };
+  if (!profile) {
+    return { data: null, error: 'Unauthorized.' };
+  }
+
+  const rawTenant = typeof tenantId === 'string' ? tenantId.trim() : '';
+  const uuidCandidate: string | null = rawTenant || null;
+  let resolvedTenantId: string | null = null;
+  if (isValidUuid(uuidCandidate)) {
+    resolvedTenantId = uuidCandidate;
+  } else if (rawTenant) {
+    const tenantRes = await findTenantBySlug(rawTenant);
+    if (tenantRes.data?.id) {
+      resolvedTenantId = String(tenantRes.data.id);
+    }
+  }
+
+  if (!resolvedTenantId) {
+    return { data: [], error: null };
+  }
+
+  const candidateIds = Array.from(
+    new Set([resolvedTenantId, ...(Array.isArray(schoolIds) ? schoolIds : [])].filter(isValidUuid))
+  );
+
+  let allowedTenantIds: string[] = [];
+  if (profile.role === 'super_admin') {
+    allowedTenantIds = candidateIds;
+  } else if (profile.role === 'org_admin' && profile.tenant_id) {
+    const { data: children } = await supabase
+      .from('tenants')
+      .select('id')
+      .eq('parent_id', profile.tenant_id);
+    const permitted = new Set<string>([
+      String(profile.tenant_id),
+      ...(children || []).map((c) => String(c.id)),
+    ]);
+    allowedTenantIds = candidateIds.filter((id) => permitted.has(id));
+  } else if (
+    profile.tenant_id &&
+    (profile.role === 'school_admin' || profile.role === 'teacher' || profile.role === 'exam_officer')
+  ) {
+    allowedTenantIds = candidateIds.filter((id) => id === String(profile.tenant_id));
+  }
+
+  if (allowedTenantIds.length === 0) {
+    return { data: [], error: null };
+  }
+
+  const { data, error } = await listApprovalRequestsByTenants(allowedTenantIds, supabase);
+  if (error) return { data: null, error };
+  return { data: (data || []) as unknown as ApprovalRequest[], error: null };
 }
 
 /**
- * Get approval requests for a specific applicant by application_id
- * This is useful for the application status page to show the approval workflow
+ * Get approval requests for a specific applicant by application_id.
+ * Used by the application status page and applicant detail view.
  */
 export async function getApprovalWorkflowByApplicationId(
   tenantId: string,
   applicationId: string
 ) {
-  const supabase = createAdminClient();
+  if (!isValidUuid(tenantId) || !isValidUuid(applicationId)) {
+    return { data: [] as ApprovalRequest[], error: null };
+  }
 
-  const { data, error } = await supabase
-    .from('approval_requests')
-    .select('*')
-    .eq('tenant_id', tenantId)
-    .eq('metadata->application_id', applicationId)
-    .order('created_at', { ascending: true });
-
-  if (error) return { data: null, error: error.message };
-  return { data: data as ApprovalRequest[], error: null };
+  const { data, error } = await listApprovalWorkflowByApplicationId(tenantId, applicationId);
+  if (error) return { data: null, error };
+  return { data: (data || []) as unknown as ApprovalRequest[], error: null };
 }
 
 export async function createApprovalRequest(

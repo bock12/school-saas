@@ -71,7 +71,9 @@ const STAGES = [
 export function StatusClient({ tenantSlug, schoolName }: { tenantSlug: string; schoolName: string }) {
   const [query, setQuery] = useState('');
   const [isSearching, setIsSearching] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [result, setResult] = useState<any>(null);
 
   // Resubmission state
@@ -104,15 +106,42 @@ export function StatusClient({ tenantSlug, schoolName }: { tenantSlug: string; s
 
     setIsSearching(true);
     setError(null);
+    setStatusNotice(null);
     setResult(null);
 
-    const res = await lookupApplicationStatus(tenantSlug, query.trim());
-    setIsSearching(false);
+    try {
+      const res = await lookupApplicationStatus(tenantSlug, query.trim());
+      if (res.success && res.applicant) {
+        setResult(res);
+      } else {
+        setError(res.error || 'No matching application found.');
+      }
+    } catch {
+      setError('Unable to check application status right now. Please try again.');
+    } finally {
+      setIsSearching(false);
+    }
+  };
 
-    if (res.success && res.applicant) {
-      setResult(res);
-    } else {
-      setError(res.error || 'No matching application found.');
+  const handleRefreshStatus = async (showConfirmation = true) => {
+    const ref = result?.applicant?.referenceCode || query.trim();
+    if (!ref) return;
+    setIsRefreshing(true);
+    setError(null);
+    try {
+      const res = await lookupApplicationStatus(tenantSlug, ref);
+      if (res.success && res.applicant) {
+        setResult(res);
+        if (showConfirmation) {
+          setStatusNotice({ type: 'success', message: 'Application tracking status is up to date.' });
+        }
+      } else {
+        setStatusNotice({ type: 'error', message: res.error || 'Unable to refresh status right now.' });
+      }
+    } catch {
+      setStatusNotice({ type: 'error', message: 'Unable to refresh status right now. Please try again.' });
+    } finally {
+      setIsRefreshing(false);
     }
   };
 
@@ -135,27 +164,31 @@ export function StatusClient({ tenantSlug, schoolName }: { tenantSlug: string; s
   const handleConfirmResubmit = async () => {
     if (!result) return;
     setIsSubmittingResubmit(true);
-    const activeDocs = resubmitDocs.filter((d) => d.url && d.name);
-    const res = await resubmitApplication(result.applicant.id, activeDocs, parentNotesInput.trim());
-    setIsSubmittingResubmit(false);
-
-    if (res.success) {
-      alert('Application resubmitted successfully! The school admissions team has been notified.');
-      setShowResubmitModal(false);
-      // Refresh status lookup
-      const refreshed = await lookupApplicationStatus(tenantSlug, query.trim());
-      if (refreshed.success) {
-        setResult(refreshed);
+    try {
+      const activeDocs = resubmitDocs.filter((d) => d.url && d.name);
+      const res = await resubmitApplication(result.applicant.id, activeDocs, parentNotesInput.trim());
+      if (res.success) {
+        setShowResubmitModal(false);
+        await handleRefreshStatus(false);
+        setStatusNotice({
+          type: 'success',
+          message: 'Application resubmitted successfully. The school admissions team can now review your updated documents.',
+        });
+      } else {
+        setStatusNotice({ type: 'error', message: res.error || 'Failed to resubmit application.' });
       }
-    } else {
-      alert(res.error || 'Failed to resubmit application');
+    } catch {
+      setStatusNotice({ type: 'error', message: 'Unable to resubmit right now. Please try again.' });
+    } finally {
+      setIsSubmittingResubmit(false);
     }
   };
 
-  const isFullyEnrolled = result?.applicant?.status === 'enrolled' || (result?.applicant?.stage === 'Allocation' && result?.applicant?.classArm);
+  const normalizedStage = String(result?.applicant?.stage || '').trim().toLowerCase();
+  const isFullyEnrolled = result?.applicant?.status === 'enrolled' || (normalizedStage === 'allocation' && result?.applicant?.classArm);
 
   const currentStageIndex = result
-    ? (isFullyEnrolled ? STAGES.length : STAGES.findIndex((s) => s.key === result.applicant.stage))
+    ? (isFullyEnrolled ? STAGES.length : STAGES.findIndex((s) => s.key.toLowerCase() === normalizedStage))
     : -1;
 
   return (
@@ -200,6 +233,33 @@ export function StatusClient({ tenantSlug, schoolName }: { tenantSlug: string; s
       {/* Result Display */}
       {result && (
         <div className="space-y-8 animate-fade-in">
+          {statusNotice && (
+            <div
+              role="status"
+              className={`p-3.5 rounded-xl border text-xs font-medium flex items-center justify-between gap-3 ${
+                statusNotice.type === 'success'
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+                  : 'bg-rose-500/10 border-rose-500/30 text-rose-400'
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                {statusNotice.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                )}
+                {statusNotice.message}
+              </span>
+              <button
+                type="button"
+                onClick={() => setStatusNotice(null)}
+                aria-label="Dismiss notice"
+                className="opacity-70 hover:opacity-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
           {/* Rejection Alert Banner */}
           {result.applicant.status === 'rejected' && (
             <div className="p-6 rounded-2xl bg-rose-500/10 border-2 border-rose-500/30 text-rose-500 space-y-4 animate-fade-in">
@@ -227,22 +287,23 @@ export function StatusClient({ tenantSlug, schoolName }: { tenantSlug: string; s
           )}
 
           {/* Scheduled Interview Banner */}
-          {result.applicant.stage === 'Interview' && result.applicant.interviewDate && (
+          {result.applicant.interviewDate &&
+            ['application', 'verification', 'interview'].includes(normalizedStage) && (
             <div className="p-6 rounded-2xl bg-purple-500/10 border-2 border-purple-500/30 text-purple-400 space-y-3 animate-fade-in">
               <div className="flex items-center justify-between flex-wrap gap-3">
                 <div className="flex items-center gap-2.5 font-bold text-lg text-purple-300">
                   <Calendar className="w-6 h-6 shrink-0 text-purple-400" />
                   <span>Scheduled Student &amp; Parent Interview</span>
                 </div>
-                <span className="px-3 py-1 rounded-full text-xs font-bold bg-purple-500/20 text-purple-300 border border-purple-500/30">
-                  📩 Email Notification Dispatched
+                <span className="px-3 py-1 rounded-full text-xs font-semibold bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                  Confirmed Schedule
                 </span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 rounded-xl bg-purple-950/30 border border-purple-500/20 text-xs">
                 <div>
                   <span className="text-[10px] text-purple-400 uppercase font-semibold block mb-0.5">Date &amp; Time</span>
-                  <p className="font-bold text-sm text-purple-200">
+                  <p className="font-bold text-sm text-purple-200 tabular-nums">
                     {new Date(result.applicant.interviewDate).toLocaleString([], { dateStyle: 'full', timeStyle: 'short' })}
                   </p>
                 </div>
@@ -254,29 +315,39 @@ export function StatusClient({ tenantSlug, schoolName }: { tenantSlug: string; s
                 </div>
               </div>
 
-              <p className="text-xs text-purple-300/80">
-                Please ensure the applicant is accompanied by a parent/guardian and arrives 15 minutes prior to the scheduled time. An email notification has been dispatched to <strong>{result.applicant.parentName}</strong>.
-              </p>
+              {(() => {
+                const entry = [...(result.history || [])]
+                  .reverse()
+                  .find((h: any) => /interview (re)?scheduled/i.test(h.comment || ''));
+                const noteIdx = entry?.comment ? entry.comment.indexOf('Note:') : -1;
+                const note = noteIdx >= 0 ? entry.comment.slice(noteIdx + 5).trim() : null;
+                return (
+                  <p className="text-xs text-purple-300/85">
+                    {note || 'Please ensure the applicant is accompanied by a parent/guardian and arrives 15 minutes prior to the scheduled time.'}
+                  </p>
+                );
+              })()}
             </div>
           )}
 
           {/* Scheduled Assessment Exam Banner */}
-          {result.applicant.stage === 'Assessment' && result.applicant.assessmentDate && (
+          {result.applicant.assessmentDate &&
+            ['application', 'verification', 'interview', 'assessment'].includes(normalizedStage) && (
             <div className="p-6 rounded-2xl bg-pink-500/10 border-2 border-pink-500/30 text-pink-400 space-y-3 animate-fade-in">
               <div className="flex items-center justify-between flex-wrap gap-3">
                 <div className="flex items-center gap-2.5 font-bold text-lg text-pink-300">
                   <FileText className="w-6 h-6 shrink-0 text-pink-400" />
                   <span>Scheduled Entrance Assessment Exam</span>
                 </div>
-                <span className="px-3 py-1 rounded-full text-xs font-bold bg-pink-500/20 text-pink-300 border border-pink-500/30">
-                  📩 Exam Confirmation Email Dispatched
+                <span className="px-3 py-1 rounded-full text-xs font-semibold bg-pink-500/20 text-pink-300 border border-pink-500/30">
+                  Confirmed Schedule
                 </span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 rounded-xl bg-pink-950/30 border border-pink-500/20 text-xs">
                 <div>
                   <span className="text-[10px] text-pink-400 uppercase font-semibold block mb-0.5">Exam Date &amp; Time</span>
-                  <p className="font-bold text-sm text-pink-200">
+                  <p className="font-bold text-sm text-pink-200 tabular-nums">
                     {new Date(result.applicant.assessmentDate).toLocaleString([], { dateStyle: 'full', timeStyle: 'short' })}
                   </p>
                 </div>
@@ -288,9 +359,18 @@ export function StatusClient({ tenantSlug, schoolName }: { tenantSlug: string; s
                 </div>
               </div>
 
-              <p className="text-xs text-pink-300/80">
-                Candidate must present reference code <strong>{result.applicant.referenceCode}</strong> and bring HB pencils and writing material. Entrance exam instructions have been emailed to <strong>{result.applicant.parentName}</strong>.
-              </p>
+              {(() => {
+                const entry = [...(result.history || [])]
+                  .reverse()
+                  .find((h: any) => /(entrance exam|assessment) (re)?scheduled/i.test(h.comment || ''));
+                const noteIdx = entry?.comment ? entry.comment.indexOf('Note:') : -1;
+                const note = noteIdx >= 0 ? entry.comment.slice(noteIdx + 5).trim() : null;
+                return (
+                  <p className="text-xs text-pink-300/85">
+                    {note || `Candidate must present reference code ${result.applicant.referenceCode} and bring writing materials.`}
+                  </p>
+                );
+              })()}
             </div>
           )}
 
@@ -547,7 +627,7 @@ export function StatusClient({ tenantSlug, schoolName }: { tenantSlug: string; s
                     </div>
 
                     <div className="flex items-center justify-between pt-1">
-                      {result.applicant.paymentReceiptUrl ? (
+                      {(result.applicant.paymentReceiptUrl || result.applicant.transactionId) ? (
                         <span className="text-xs text-emerald-400 font-semibold flex items-center gap-1">
                           <CheckCircle2 className="w-3.5 h-3.5" /> Proof of Payment Uploaded &amp; Under Review
                         </span>
@@ -561,27 +641,23 @@ export function StatusClient({ tenantSlug, schoolName }: { tenantSlug: string; s
                         type="button"
                         onClick={async () => {
                           if (!receiptFileInput && !transactionIdInput && !result.applicant.paymentReceiptUrl) {
-                            alert('Please provide transaction ID or select a receipt file to upload.');
+                            setStatusNotice({ type: 'error', message: 'Please provide a transaction ID or select a receipt file to upload.' });
                             return;
                           }
                           setIsUploadingReceipt(true);
-                          const urlToSave = receiptFileInput || result.applicant.paymentReceiptUrl || '';
-                          const res = await uploadPaymentReceipt(result.applicant.id, urlToSave, receiptMethod, paymentPhoneInput, transactionIdInput);
-                          setIsUploadingReceipt(false);
-                          if (res.success) {
-                            setResult((prev: any) => prev ? {
-                              ...prev,
-                              applicant: {
-                                ...prev.applicant,
-                                paymentReceiptUrl: urlToSave,
-                                paymentMethod: receiptMethod,
-                                paymentPhone: paymentPhoneInput,
-                                transactionId: transactionIdInput
-                              }
-                            } : null);
-                            alert('Payment proof details uploaded successfully! Sent to Bursary for clearance.');
-                          } else {
-                            alert(res.error || 'Failed to upload receipt');
+                          try {
+                            const urlToSave = receiptFileInput || result.applicant.paymentReceiptUrl || '';
+                            const res = await uploadPaymentReceipt(result.applicant.id, urlToSave, receiptMethod, paymentPhoneInput, transactionIdInput);
+                            if (res.success) {
+                              await handleRefreshStatus(false);
+                              setStatusNotice({ type: 'success', message: 'Payment proof uploaded successfully and sent for bursary clearance.' });
+                            } else {
+                              setStatusNotice({ type: 'error', message: res.error || 'Failed to upload receipt.' });
+                            }
+                          } catch {
+                            setStatusNotice({ type: 'error', message: 'Unable to submit payment proof right now. Please try again.' });
+                          } finally {
+                            setIsUploadingReceipt(false);
                           }
                         }}
                         disabled={isUploadingReceipt}
@@ -743,11 +819,22 @@ export function StatusClient({ tenantSlug, schoolName }: { tenantSlug: string; s
               </div>
             </div>
 
-            <div className="p-4 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-center min-w-[200px]">
-              <span className="text-xs text-[hsl(var(--text-tertiary))] uppercase font-semibold">Current Stage</span>
-              <p className="text-lg font-extrabold text-[hsl(var(--accent))] mt-1">
-                {isFullyEnrolled ? '🎉 Completed & Enrolled' : result.applicant.stage}
-              </p>
+            <div className="flex flex-col sm:flex-row md:flex-col items-stretch sm:items-center md:items-end gap-3">
+              <div className="p-4 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-center min-w-[200px]">
+                <span className="text-xs text-[hsl(var(--text-tertiary))] font-medium">Current Stage</span>
+                <p className="text-lg font-bold text-[hsl(var(--accent))] mt-0.5">
+                  {isFullyEnrolled ? 'Completed & Enrolled' : result.applicant.stage}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleRefreshStatus(true)}
+                disabled={isRefreshing}
+                className="px-3.5 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+                {isRefreshing ? 'Refreshing...' : 'Refresh Status'}
+              </button>
             </div>
           </div>
 
@@ -800,7 +887,7 @@ export function StatusClient({ tenantSlug, schoolName }: { tenantSlug: string; s
                             : isRejected
                             ? 'bg-rose-500 text-white shadow-md shadow-rose-500/20'
                             : isCurrent
-                            ? 'bg-[hsl(var(--accent))] text-white shadow-lg shadow-[hsl(var(--accent)/0.3)] ring-4 ring-[hsl(var(--accent)/0.15)] animate-pulse'
+                            ? 'bg-[hsl(var(--accent))] text-white shadow-lg shadow-[hsl(var(--accent)/0.3)] ring-4 ring-[hsl(var(--accent)/0.15)]'
                             : 'bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-tertiary))] border border-[hsl(var(--border))]'
                         }`}
                       >
@@ -933,7 +1020,7 @@ export function StatusClient({ tenantSlug, schoolName }: { tenantSlug: string; s
                           : isCurrent
                           ? result.applicant.status === 'rejected'
                             ? 'bg-rose-500 text-white shadow-lg ring-4 ring-rose-500/20'
-                            : 'bg-[hsl(var(--accent))] text-white shadow-lg shadow-[hsl(var(--accent)/0.3)] ring-4 ring-[hsl(var(--accent)/0.15)] animate-pulse'
+                            : 'bg-[hsl(var(--accent))] text-white shadow-lg shadow-[hsl(var(--accent)/0.3)] ring-4 ring-[hsl(var(--accent)/0.15)]'
                           : 'bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-tertiary))] border border-[hsl(var(--border))]'
                       }`}
                     >
@@ -976,12 +1063,97 @@ export function StatusClient({ tenantSlug, schoolName }: { tenantSlug: string; s
                         )}
                       </div>
                       <p className="text-xs text-[hsl(var(--text-secondary))]">{stage.desc}</p>
+                      {stage.key === 'Verification' && result.applicant.docsVerified && (
+                        <p className="text-xs text-emerald-400 font-medium pt-0.5">
+                          Submitted documents verified.
+                        </p>
+                      )}
+                      {stage.key === 'Interview' && (result.applicant.interviewDate || result.applicant.interviewScore != null) && (
+                        <p className="text-xs text-purple-300 font-medium pt-0.5 tabular-nums">
+                          {result.applicant.interviewDate
+                            ? `${new Date(result.applicant.interviewDate).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}${result.applicant.interviewLocation ? ` · ${result.applicant.interviewLocation}` : ''}`
+                            : 'Interview completed'}
+                          {result.applicant.interviewScore != null ? ` · Score: ${result.applicant.interviewScore}%` : ''}
+                        </p>
+                      )}
+                      {stage.key === 'Assessment' && (result.applicant.assessmentDate || result.applicant.assessmentScore != null) && (
+                        <p className="text-xs text-pink-300 font-medium pt-0.5 tabular-nums">
+                          {result.applicant.assessmentDate
+                            ? `${new Date(result.applicant.assessmentDate).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}${result.applicant.assessmentLocation ? ` · ${result.applicant.assessmentLocation}` : ''}`
+                            : 'Assessment completed'}
+                          {result.applicant.assessmentScore != null ? ` · Score: ${result.applicant.assessmentScore}%` : ''}
+                        </p>
+                      )}
+                      {stage.key === 'Acceptance' && result.applicant.offerAccepted && (
+                        <p className="text-xs text-emerald-400 font-medium pt-0.5 tabular-nums">
+                          Offer accepted{result.applicant.acceptedAt ? ` on ${new Date(result.applicant.acceptedAt).toLocaleDateString()}` : ''}.
+                        </p>
+                      )}
+                      {stage.key === 'Enrollment' && (result.applicant.paymentCleared || result.applicant.paymentReceiptUrl || result.applicant.transactionId) && (
+                        <p className={`text-xs font-medium pt-0.5 ${result.applicant.paymentCleared ? 'text-emerald-400' : 'text-cyan-300'}`}>
+                          {result.applicant.paymentCleared
+                            ? `Fee cleared${result.applicant.receiptNumber ? ` · Receipt ${result.applicant.receiptNumber}` : ''}.`
+                            : 'Payment proof uploaded — awaiting bursary clearance.'}
+                        </p>
+                      )}
+                      {stage.key === 'Allocation' && (result.applicant.classArm || result.applicant.studentIdNumber) && (
+                        <p className="text-xs text-emerald-400 font-medium pt-0.5 tabular-nums">
+                          {[
+                            result.applicant.classArm ? `Class arm: ${result.applicant.classArm}` : null,
+                            result.applicant.studentIdNumber ? `Student ID: ${result.applicant.studentIdNumber}` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </p>
+                      )}
                     </div>
                   </div>
                 );
               })}
             </div>
           </div>
+
+          {/* Admission Tracking History */}
+          {Array.isArray(result.history) && result.history.length > 0 && (
+            <div className="glass-card p-6 sm:p-8 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-base font-bold text-[hsl(var(--text-primary))] flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-[hsl(var(--accent))]" /> Tracking Updates
+                </h4>
+                <span className="text-xs text-[hsl(var(--text-tertiary))] tabular-nums">
+                  {result.history.length} {result.history.length === 1 ? 'update' : 'updates'}
+                </span>
+              </div>
+              <ol className="divide-y divide-[hsl(var(--border)/0.6)]">
+                {[...result.history].reverse().map((item: any, idx: number) => {
+                  const stageLabel =
+                    item.from_stage && item.from_stage !== item.to_stage
+                      ? `${item.from_stage} → ${item.to_stage}`
+                      : item.to_stage || 'Update';
+                  return (
+                    <li key={item.id || `${item.created_at}-${idx}`} className="py-3 space-y-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-[hsl(var(--text-primary))]">{stageLabel}</span>
+                        {item.created_at && (
+                          <time className="text-[hsl(var(--text-tertiary))] tabular-nums">
+                            {new Date(item.created_at).toLocaleString([], {
+                              dateStyle: 'medium',
+                              timeStyle: 'short',
+                            })}
+                          </time>
+                        )}
+                      </div>
+                      {item.comment && (
+                        <p className="text-xs text-[hsl(var(--text-secondary))] leading-relaxed">
+                          {item.comment}
+                        </p>
+                      )}
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          )}
         </div>
       )}
 
@@ -1209,22 +1381,26 @@ export function StatusClient({ tenantSlug, schoolName }: { tenantSlug: string; s
                 onClick={async () => {
                   if (!signatureInput.trim() || !termsAgreed) return;
                   setIsAccepting(true);
-                  const res = await acceptAdmissionOffer(result.applicant.id, signatureInput.trim());
-                  setIsAccepting(false);
-                  if (res.success) {
-                    setShowAcceptModal(false);
-                    setResult((prev: any) => prev ? {
-                      ...prev,
-                      applicant: {
-                        ...prev.applicant,
-                        offerAccepted: true,
-                        acceptedAt: new Date().toISOString(),
-                        parentSignature: signatureInput.trim(),
-                      }
-                    } : null);
-                    alert(`Admission offer for ${result.applicant.name} has been formally accepted!`);
-                  } else {
-                    alert(res.error || 'Failed to submit acceptance');
+                  try {
+                    const res = await acceptAdmissionOffer(result.applicant.id, signatureInput.trim(), {
+                      codeOfConduct: termsAgreed,
+                      medicalConsent: medicalAgreed,
+                      mediaRelease: mediaAgreed,
+                    });
+                    if (res.success) {
+                      setShowAcceptModal(false);
+                      await handleRefreshStatus(false);
+                      setStatusNotice({
+                        type: 'success',
+                        message: `Admission offer for ${result.applicant.name} has been formally accepted.`,
+                      });
+                    } else {
+                      setStatusNotice({ type: 'error', message: res.error || 'Failed to submit acceptance.' });
+                    }
+                  } catch {
+                    setStatusNotice({ type: 'error', message: 'Unable to submit acceptance right now. Please try again.' });
+                  } finally {
+                    setIsAccepting(false);
                   }
                 }}
                 disabled={isAccepting || !signatureInput.trim() || !termsAgreed}

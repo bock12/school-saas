@@ -8,6 +8,7 @@
 :root,
 html[data-theme="dark"],
 [data-bs-theme="dark"] {
+  color-scheme: dark;
   /* Core backgrounds */
   --bg-primary: 224 71% 4%;
   --bg-secondary: 222 47% 8%;
@@ -72,6 +73,7 @@ html[data-theme="dark"],
 /* Light Mode Theme Overrides */
 html[data-theme="light"],
 [data-bs-theme="light"] {
+  color-scheme: light;
   /* Core backgrounds */
   --bg-primary: 210 40% 98%;
   --bg-secondary: 0 0% 100%;
@@ -270,6 +272,19 @@ input:focus, select:focus, textarea:focus {
   border-color: hsl(var(--accent)) !important;
   box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.25) !important;
   transition: border-color 0.15s ease-in-out, box-shadow 0.15s ease-in-out;
+}
+
+input[type="datetime-local"]::-webkit-calendar-picker-indicator,
+input[type="date"]::-webkit-calendar-picker-indicator,
+input[type="time"]::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  opacity: 0.85;
+}
+
+input[type="datetime-local"]::-webkit-calendar-picker-indicator:hover,
+input[type="date"]::-webkit-calendar-picker-indicator:hover,
+input[type="time"]::-webkit-calendar-picker-indicator:hover {
+  opacity: 1;
 }
 
 .stat-card-gradient {

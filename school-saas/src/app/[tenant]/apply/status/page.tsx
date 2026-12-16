@@ -1,8 +1,10 @@
 import { notFound } from 'next/navigation';
-import { createAdminClient } from '@/lib/supabase/admin';
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
+import { findTenantBySlug } from '@/lib/db/admissions-db';
 import { StatusClient } from './status-client';
+
+export const dynamic = 'force-dynamic';
 
 export default async function PublicApplicationStatusPage({
   params,
@@ -10,19 +12,16 @@ export default async function PublicApplicationStatusPage({
   params: Promise<{ tenant: string }>;
 }) {
   const { tenant: tenantSlug } = await params;
+  const { data: tenantRow } = await findTenantBySlug(tenantSlug);
 
-  // Fetch tenant details using Service Role
-  const supabaseAdmin = createAdminClient();
-
-  const { data: tenant } = await supabaseAdmin
-    .from('tenants')
-    .select('name, logo_url')
-    .eq('slug', tenantSlug)
-    .single();
-
-  if (!tenant) {
+  if (!tenantRow) {
     return notFound();
   }
+
+  const tenant = {
+    name: String(tenantRow.name || ''),
+    logo_url: tenantRow.logo_url ? String(tenantRow.logo_url) : null,
+  };
 
   return (
     <div className="min-h-screen bg-[hsl(var(--bg-secondary))] flex flex-col">
