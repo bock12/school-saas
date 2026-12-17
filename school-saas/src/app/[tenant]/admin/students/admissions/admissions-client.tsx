@@ -59,7 +59,7 @@ export function DirectAdmissionsClient({
 
   const [form, setForm] = useState({
     first_name: '', last_name: '', dob: '', gender: 'Male', blood_group: '',
-    nin: '', email: '', phone: '', address: '', city: '',
+    email: '', phone: '', address: '',
     guardian_name: '', guardian_phone: '', guardian_email: '', guardian_relation: 'Father',
     section_id: '',
   });
@@ -92,13 +92,13 @@ export function DirectAdmissionsClient({
     fd.append('date_of_birth', form.dob);
     fd.append('gender', form.gender);
     if (form.blood_group) fd.append('blood_group', form.blood_group);
-    if (form.email) fd.append('email', form.email);
-    if (form.phone) fd.append('phone', form.phone);
-    if (form.address) fd.append('address', form.address);
-    if (form.guardian_name) fd.append('guardian_name', form.guardian_name);
-    if (form.guardian_phone) fd.append('guardian_phone', form.guardian_phone);
-    if (form.guardian_email) fd.append('guardian_email', form.guardian_email);
-    if (form.guardian_relation) fd.append('guardian_relationship', form.guardian_relation);
+    if (form.email?.trim()) fd.append('email', form.email.trim());
+    if (form.phone?.trim()) fd.append('phone', form.phone.trim());
+    if (form.address?.trim()) fd.append('address', form.address.trim());
+    if (form.guardian_name?.trim()) fd.append('guardian_name', form.guardian_name.trim());
+    if (form.guardian_phone?.trim()) fd.append('guardian_phone', form.guardian_phone.trim());
+    if (form.guardian_email?.trim()) fd.append('guardian_email', form.guardian_email.trim());
+    if (form.guardian_relation?.trim()) fd.append('guardian_relationship', form.guardian_relation.trim());
     if (form.section_id) fd.append('section_id', form.section_id);
     if (avatarUrl) fd.append('avatar_url', avatarUrl);
 
@@ -109,7 +109,7 @@ export function DirectAdmissionsClient({
         setStep(1);
         setForm({
           first_name: '', last_name: '', dob: '', gender: 'Male', blood_group: '',
-          nin: '', email: '', phone: '', address: '', city: '',
+          email: '', phone: '', address: '',
           guardian_name: '', guardian_phone: '', guardian_email: '', guardian_relation: 'Father',
           section_id: '',
         });
@@ -347,7 +347,7 @@ export function DirectAdmissionsClient({
           {step === 4 && (
             <div className="glass-card p-6 space-y-5 animate-fade-in">
               <h3 className="text-sm font-bold text-[hsl(var(--text-primary))] flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                <Shield className="w-4 h-4 text-emerald-400" />
                 Step 4 — Confirm & Admit
               </h3>
 
@@ -373,9 +373,9 @@ export function DirectAdmissionsClient({
                     ['Class', selectedClass?.name || 'Not assigned'],
                     ['Section', selectedSection?.name || 'Not assigned'],
                     ['Guardian', form.guardian_name || '—'],
+                    ['Guardian Email', form.guardian_email || '—'],
                     ['Guardian Phone', form.guardian_phone || '—'],
                     ['Address', form.address || '—'],
-                    ['City', form.city || '—'],
                   ].map(([label, value]) => (
                     <div key={label} className="bg-[hsl(var(--bg-tertiary))] px-4 py-2.5">
                       <p className="text-[10px] text-[hsl(var(--text-tertiary))] uppercase font-semibold">{label}</p>
@@ -387,9 +387,9 @@ export function DirectAdmissionsClient({
 
               <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs">
                 <p className="font-bold flex items-center gap-1.5 mb-0.5">
-                  <CheckCircle2 className="w-3.5 h-3.5" /> Instant Enrollment
+                  <Shield className="w-3.5 h-3.5" /> Admission Successful
                 </p>
-                <p className="opacity-85">Clicking "Admit Student" will immediately create an active student record. The student will appear in the Students dashboard right away.</p>
+                <p className="opacity-85">Student will be immediately enrolled with admission number assigned. Student appears in Active Students registry immediately.</p>
               </div>
 
               {formError && (

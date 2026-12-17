@@ -4,7 +4,7 @@ import { requireServerActionAuthorization } from '@/lib/auth/server-action-guard
 import { getPgPool } from '@/lib/db/pg-fallback';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { revalidatePath } from 'next/cache';
-import { checkDuplicateContact } from '@/lib/validation/uniqueness';
+import { checkDuplicateContact, DuplicateCheckResult } from '@/lib/validation/uniqueness';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

@@ -3,17 +3,23 @@
 import { getPgPool } from '@/lib/db/pg-fallback';
 import { createAdminClient } from '@/lib/supabase/admin';
 
-interface ContactCheck {
+export interface ContactCheck {
   email?: string | null;
   phone?: string | null;
   excludeId?: string;
   excludeType?: 'student' | 'teacher' | 'parent' | 'profile';
 }
 
+export interface DuplicateCheckResult {
+  isDuplicate: boolean;
+  conflictWith?: 'student' | 'teacher' | 'parent';
+  conflictId?: string;
+}
+
 export async function checkDuplicateContact(
   tenantId: string,
   contact: ContactCheck
-): Promise<{ isDuplicate: boolean; conflictWith?: 'student' | 'teacher' | 'parent'; conflictId?: string }> {
+): Promise<DuplicateCheckResult> {
   const email = contact.email?.trim().toLowerCase();
   const phone = contact.phone?.trim();
   const excludeId = contact.excludeId;
@@ -51,6 +57,7 @@ export async function checkDuplicateContact(
     }
 
     if (phone) {
+      const normalizedPhone = phone.replace(/\s+/g, '');
       const tables: { table: 'students' | 'teachers' | 'parents'; type: 'student' | 'teacher' | 'parent' }[] = [
         { table: 'students', type: 'student' },
         { table: 'teachers', type: 'teacher' },
@@ -61,8 +68,8 @@ export async function checkDuplicateContact(
         const whereExclude = excludeId && excludeType === type ? ` AND id != '${excludeId}'` : '';
         try {
           const result = await pool.query(
-            `SELECT id, phone FROM ${table} WHERE tenant_id = $1 AND phone = $2${whereExclude} LIMIT 1`,
-            [tenantId, phone]
+            `SELECT id, phone FROM ${table} WHERE tenant_id = $1 AND REPLACE(phone, ' ', '') = $2${whereExclude} LIMIT 1`,
+            [tenantId, normalizedPhone]
           );
           if (result.rows.length > 0) {
             return { isDuplicate: true, conflictWith: type, conflictId: result.rows[0].id };

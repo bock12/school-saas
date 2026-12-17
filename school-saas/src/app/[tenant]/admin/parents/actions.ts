@@ -2,18 +2,37 @@
 
 import { requireServerActionAuthorization } from '@/lib/auth/server-action-guard';
 import { revalidatePath } from 'next/cache';
+import { checkDuplicateContact, DuplicateCheckResult } from '@/lib/validation/uniqueness';
 
 export async function createParent(tenantSlug: string, formData: FormData) {
   const authorization = await requireServerActionAuthorization({ permission: 'students.records.manage', requestedTenantSlug: tenantSlug });
   const supabase = authorization.supabase;
   const tenantId = authorization.target.tenantId;
 
+  const email = formData.get('email') as string | null;
+  const phone = formData.get('phone') as string | null;
+
+  // Check for duplicate email or phone
+  if (email || phone) {
+    const duplicateCheck = await checkDuplicateContact(tenantId, {
+      email: email || undefined,
+      phone: phone || undefined,
+    });
+
+    if (duplicateCheck.isDuplicate) {
+      return {
+        success: false,
+        error: `Email or phone already exists for ${duplicateCheck.conflictWith} "${duplicateCheck.conflictId?.substring(0, 8)}..."`
+      };
+    }
+  }
+
   const parentData = {
     tenant_id: tenantId,
     first_name: formData.get('firstName') as string,
     last_name: formData.get('lastName') as string,
-    email: formData.get('email') as string || null,
-    phone: formData.get('phone') as string,
+    email: email ?? null,
+    phone: phone ?? null,
     occupation: formData.get('occupation') as string || null,
     address: formData.get('address') as string || null,
   };
@@ -67,7 +86,7 @@ export async function createParent(tenantSlug: string, formData: FormData) {
   }
 
   revalidatePath(`/${tenantSlug}/admin/parents`);
-  return parent;
+  return { success: true, parent };
 }
 
 export async function linkStudentToParent(tenantSlug: string, parentId: string, studentId: string, relationship: string) {
