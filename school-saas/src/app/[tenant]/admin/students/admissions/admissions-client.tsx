@@ -89,16 +89,16 @@ export function DirectAdmissionsClient({
     fd.append('tenant', tenant);
     fd.append('first_name', form.first_name);
     fd.append('last_name', form.last_name);
-    fd.append('dob', form.dob);
+    fd.append('date_of_birth', form.dob);
     fd.append('gender', form.gender);
     if (form.blood_group) fd.append('blood_group', form.blood_group);
-    if (form.nin) fd.append('nin', form.nin);
     if (form.email) fd.append('email', form.email);
     if (form.phone) fd.append('phone', form.phone);
     if (form.address) fd.append('address', form.address);
-    if (form.city) fd.append('city', form.city);
     if (form.guardian_name) fd.append('guardian_name', form.guardian_name);
     if (form.guardian_phone) fd.append('guardian_phone', form.guardian_phone);
+    if (form.guardian_email) fd.append('guardian_email', form.guardian_email);
+    if (form.guardian_relation) fd.append('guardian_relationship', form.guardian_relation);
     if (form.section_id) fd.append('section_id', form.section_id);
     if (avatarUrl) fd.append('avatar_url', avatarUrl);
 

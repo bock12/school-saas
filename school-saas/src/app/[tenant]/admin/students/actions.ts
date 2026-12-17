@@ -22,11 +22,11 @@ export async function addStudent(formData: FormData) {
     date_of_birth: formData.get('date_of_birth') as string || null,
     guardian_name: formData.get('guardian_name') as string || null,
     guardian_phone: formData.get('guardian_phone') as string || null,
+    guardian_email: formData.get('guardian_email') as string || null,
+    guardian_relationship: formData.get('guardian_relationship') as string || null,
     avatar_url: formData.get('avatar_url') as string || null,
     admission_number: formData.get('admission_number') as string || null,
     address: formData.get('address') as string || null,
-    guardian_email: formData.get('guardian_email') as string || null,
-    guardian_relationship: formData.get('guardian_relationship') as string || null,
     blood_group: formData.get('blood_group') as string || null,
     medical_notes: formData.get('medical_notes') as string || null,
   };
