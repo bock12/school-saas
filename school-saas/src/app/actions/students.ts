@@ -1,11 +1,5 @@
 'use server';
 
-export type {
-  StudentRecord,
-  StudentPayload,
-  StudentFilters,
-} from '@/lib/actions/students';
-
 import {
   getStudents as getStudentsAction,
   getStudentById as getStudentByIdAction,
@@ -13,6 +7,12 @@ import {
   updateStudent as updateStudentAction,
   deleteStudent as deleteStudentAction,
   toggleStudentActive as toggleStudentActiveAction,
+} from '@/lib/actions/students';
+
+export type {
+  StudentRecord,
+  StudentPayload,
+  StudentFilters,
 } from '@/lib/actions/students';
 
 export async function getStudents(...args: Parameters<typeof getStudentsAction>) {

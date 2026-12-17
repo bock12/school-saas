@@ -87,6 +87,13 @@ function generateAdmissionNumber(): string {
   return `ADM-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 }
 
+function normalizeGender(gender: string | null | undefined): 'male' | 'female' | 'other' | null {
+  const normalized = typeof gender === 'string' ? gender.trim().toLowerCase() : '';
+  return normalized === 'male' || normalized === 'female' || normalized === 'other'
+    ? normalized
+    : null;
+}
+
 export async function getStudents(
   tenantSlug: string,
   filters: StudentFilters = {}
@@ -211,6 +218,7 @@ export async function addStudent(
   try {
     const pool = getPgPool();
     const admissionNumber = payload.admission_number ?? generateAdmissionNumber();
+    const gender = normalizeGender(payload.gender);
 
     if (pool) {
       const res = await pool.query(
@@ -226,7 +234,7 @@ export async function addStudent(
           payload.last_name,
           payload.email ?? null,
           payload.phone ?? null,
-          payload.gender ?? null,
+          gender,
           payload.date_of_birth ?? null,
           payload.address ?? null,
           payload.guardian_name ?? null,
@@ -272,7 +280,7 @@ export async function addStudent(
         last_name: payload.last_name,
         email: payload.email ?? null,
         phone: payload.phone ?? null,
-        gender: payload.gender ?? null,
+        gender,
         date_of_birth: payload.date_of_birth ?? null,
         address: payload.address ?? null,
         guardian_name: payload.guardian_name ?? null,
@@ -336,6 +344,7 @@ export async function updateStudent(
 
   try {
     const pool = getPgPool();
+    const gender = normalizeGender(payload.gender);
     if (pool) {
       const sets: string[] = ['updated_at = NOW()'];
       const params: unknown[] = [];
@@ -345,7 +354,7 @@ export async function updateStudent(
       if (payload.last_name !== undefined)         { sets.push(`last_name = $${pIdx++}`);             params.push(payload.last_name); }
       if (payload.email !== undefined)             { sets.push(`email = $${pIdx++}`);                 params.push(payload.email ?? null); }
       if (payload.phone !== undefined)             { sets.push(`phone = $${pIdx++}`);                 params.push(payload.phone ?? null); }
-      if (payload.gender !== undefined)            { sets.push(`gender = $${pIdx++}`);                params.push(payload.gender ?? null); }
+      if (payload.gender !== undefined)            { sets.push(`gender = $${pIdx++}`);                params.push(gender); }
       if (payload.date_of_birth !== undefined)     { sets.push(`date_of_birth = $${pIdx++}`);         params.push(payload.date_of_birth ?? null); }
       if (payload.address !== undefined)           { sets.push(`address = $${pIdx++}`);               params.push(payload.address ?? null); }
       if (payload.guardian_name !== undefined)     { sets.push(`guardian_name = $${pIdx++}`);         params.push(payload.guardian_name ?? null); }
@@ -367,7 +376,7 @@ export async function updateStudent(
       if (payload.last_name !== undefined) updates.last_name = payload.last_name;
       if (payload.email !== undefined) updates.email = payload.email ?? null;
       if (payload.phone !== undefined) updates.phone = payload.phone ?? null;
-      if (payload.gender !== undefined) updates.gender = payload.gender ?? null;
+      if (payload.gender !== undefined) updates.gender = gender;
       if (payload.date_of_birth !== undefined) updates.date_of_birth = payload.date_of_birth ?? null;
       if (payload.address !== undefined) updates.address = payload.address ?? null;
       if (payload.guardian_name !== undefined) updates.guardian_name = payload.guardian_name ?? null;

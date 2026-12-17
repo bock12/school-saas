@@ -534,7 +534,7 @@ export function MergedStudentsClient({
                   <div><label className={labelCls}>Phone</label><input name="phone" type="tel" className={inputCls} placeholder="e.g. +232 76 000 001" /></div>
                   <div>
                     <label className={labelCls}>Gender</label>
-                    <select name="gender" className={selectCls}><option value="">— Select —</option><option>Male</option><option>Female</option><option>Other</option></select>
+                    <select name="gender" className={selectCls}><option value="">— Select —</option><option value="male">Male</option><option value="female">Female</option><option value="other">Other</option></select>
                   </div>
                   <div><label className={labelCls}>Date of Birth</label><input name="date_of_birth" type="date" className={inputCls} /></div>
                   <div><label className={labelCls}>Guardian Name</label><input name="guardian_name" className={inputCls} placeholder="e.g. Patricia Johnson" /></div>

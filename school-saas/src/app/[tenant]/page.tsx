@@ -65,46 +65,58 @@ export default async function PublicTenantLanding({ params }: { params: Promise<
   const isOrg = tenant.type === 'organization';
   const accentColor = tenant.primary_color || '#6366f1';
 
-  // Fetch child schools if org
-  let childSchools: Array<{
+  // Fetch child schools/campuses if org
+  interface ChildTenant {
     id: string;
     name: string;
-    slug: string;
+    slug: string | null;
+    type: 'school' | 'campus';
     logo_url: string | null;
     address: string | null;
     city: string | null;
     country: string | null;
     contact_email: string | null;
     primary_color: string | null;
-  }> = [];
+  }
+
+  let childTenants: ChildTenant[] = [];
 
   if (isOrg) {
     if (pool) {
       try {
-        const schoolsRes = await pool.query(
-          `SELECT id, name, slug, logo_url, address, city, country, contact_email, primary_color
+        const res = await pool.query(
+          `SELECT id, name, slug, type, logo_url, address, city, country, contact_email, primary_color
            FROM tenants
            WHERE parent_id = $1
-           ORDER BY name ASC`,
+           ORDER BY type, name ASC`,
           [tenant.id]
         );
-        childSchools = schoolsRes.rows || [];
+        childTenants = (res.rows || []).map(row => ({
+          ...row,
+          type: row.type === 'campus' ? 'campus' : 'school',
+          slug: row.slug || null,
+        }));
       } catch (err) {
-        console.warn('[PublicTenantLanding] Child schools PG lookup failed:', err);
+        console.warn('[PublicTenantLanding] Child tenants PG lookup failed:', err);
       }
     }
 
-    if (childSchools.length === 0) {
+    if (childTenants.length === 0) {
       const SUPA_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
       const SUPA_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
-      const schoolsRes = await fetch(
-        `${SUPA_URL}/rest/v1/tenants?parent_id=eq.${tenant.id}&select=id,name,slug,logo_url,address,city,country,contact_email,primary_color&order=name.asc`,
+      const res = await fetch(
+        `${SUPA_URL}/rest/v1/tenants?parent_id=eq.${tenant.id}&select=id,name,slug,type,logo_url,address,city,country,contact_email,primary_color&order=type.asc,name.asc`,
         {
           headers: { apikey: SUPA_KEY, Authorization: `Bearer ${SUPA_KEY}` },
           cache: 'no-store',
         }
       );
-      childSchools = schoolsRes.ok ? await schoolsRes.json() : [];
+      const rows = res.ok ? await res.json() : [];
+      childTenants = rows.map((row: any) => ({
+        ...row,
+        type: row.type === 'campus' ? 'campus' : 'school',
+        slug: row.slug || null,
+      }));
     }
   }
 
@@ -322,14 +334,14 @@ export default async function PublicTenantLanding({ params }: { params: Promise<
                     <School className="w-3 h-3" /> Member Schools & Campuses
                   </div>
                   <h3 className="text-2xl sm:text-3xl font-black text-[hsl(var(--text-primary))]">Our Institutions</h3>
-                  <p className="text-sm text-[hsl(var(--text-secondary))] mt-1">Select a school to visit its portal, apply, or login.</p>
+                  <p className="text-sm text-[hsl(var(--text-secondary))] mt-1">Select a school or campus to visit its portal.</p>
                 </div>
                 <span className="text-xs font-bold px-3 py-1.5 rounded-full bg-[hsl(var(--bg-primary))] border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] self-start sm:self-auto">
-                  {childSchools.length} {childSchools.length === 1 ? 'Campus' : 'Campuses'}
+                  {childTenants.length} {childTenants.length === 1 ? 'Institution' : 'Institutions'}
                 </span>
               </div>
 
-              {childSchools.length === 0 ? (
+              {childTenants.length === 0 ? (
                 <div className="text-center py-20 glass-card rounded-2xl border border-[hsl(var(--border))]">
                   <School className="w-16 h-16 text-[hsl(var(--text-tertiary))] mx-auto mb-4" />
                   <p className="text-base font-bold text-[hsl(var(--text-secondary))] mb-2">No member schools added yet.</p>
@@ -339,55 +351,76 @@ export default async function PublicTenantLanding({ params }: { params: Promise<
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-                  {childSchools.map(school => {
-                    const schoolAccent = school.primary_color || accentColor;
+                  {childTenants.map(institution => {
+                    const instAccent = institution.primary_color || accentColor;
+                    const isCampus = institution.type === 'campus';
                     return (
                       <div
-                        key={school.id}
+                        key={institution.id}
                         className="glass-card rounded-2xl p-5 flex flex-col justify-between gap-5 hover:-translate-y-1 hover:shadow-xl transition-all duration-300 group border border-[hsl(var(--border))] hover:border-[hsl(var(--accent)/0.3)]"
                       >
                         <div className="space-y-3">
                           <div className="flex items-center gap-3">
-                            {school.logo_url ? (
-                              <img src={school.logo_url} alt={school.name} className="w-12 h-12 rounded-xl object-cover border border-[hsl(var(--border))] flex-shrink-0" />
+                            {institution.logo_url ? (
+                              <img src={institution.logo_url} alt={institution.name} className="w-12 h-12 rounded-xl object-cover border border-[hsl(var(--border))] flex-shrink-0" />
                             ) : (
                               <div
                                 className="w-12 h-12 rounded-xl flex items-center justify-center font-black text-white text-sm flex-shrink-0 shadow-md"
-                                style={{ background: `linear-gradient(135deg, ${schoolAccent}, ${schoolAccent}99)` }}
+                                style={{ background: `linear-gradient(135deg, ${instAccent}, ${instAccent}99)` }}
                               >
-                                {school.name.substring(0, 2).toUpperCase()}
+                                {institution.name.substring(0, 2).toUpperCase()}
                               </div>
                             )}
                             <div className="min-w-0">
                               <h4 className="text-sm font-black text-[hsl(var(--text-primary))] group-hover:text-[hsl(var(--accent))] transition-colors leading-tight">
-                                {school.name}
+                                {institution.name}
                               </h4>
-                              <span className="text-[10px] font-mono text-[hsl(var(--text-tertiary))]">{school.slug}</span>
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[10px] font-mono text-[hsl(var(--text-tertiary))]">
+                                  {institution.slug || '-'}
+                                </span>
+                                {isCampus && (
+                                  <span className="text-[9px] px-1.5 py-0.5 rounded-full text-[hsl(var(--text-tertiary))] bg-[hsl(var(--bg-tertiary))] font-mono">
+                                    campus
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           </div>
 
-                          {(school.city || school.country) && (
+                          {(institution.city || institution.country) && (
                             <div className="flex items-center gap-1.5 text-xs text-[hsl(var(--text-secondary))]">
                               <MapPin className="w-3.5 h-3.5 text-[hsl(var(--text-tertiary))] shrink-0" />
-                              <span>{[school.city, school.country].filter(Boolean).join(', ')}</span>
+                              <span>{[institution.city, institution.country].filter(Boolean).join(', ')}</span>
                             </div>
                           )}
 
-                          {school.contact_email && (
+                          {institution.contact_email && (
                             <div className="flex items-center gap-1.5 text-xs text-[hsl(var(--text-tertiary))]">
                               <Mail className="w-3.5 h-3.5 shrink-0" />
-                              <span className="truncate">{school.contact_email}</span>
+                              <span className="truncate">{institution.contact_email}</span>
                             </div>
                           )}
                         </div>
 
+                        {institution.slug ? (
                         <Link
-                          href={tenantPath(school.slug)}
+                          href={tenantPath(institution.slug)}
                           className="w-full py-2.5 px-4 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all duration-200 text-white"
-                          style={{ background: `linear-gradient(135deg, ${schoolAccent}, ${schoolAccent}cc)` }}
+                          style={{ background: `linear-gradient(135deg, ${instAccent}, ${instAccent}cc)` }}
                         >
-                          Visit School Portal <ExternalLink className="w-3.5 h-3.5" />
+                          {isCampus ? 'Visit Campus Portal' : 'Visit School Portal'}
+                          <ExternalLink className="w-3.5 h-3.5" />
                         </Link>
+                      ) : (
+                        <div
+                          className="w-full py-2.5 px-4 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 cursor-not-allowed text-[hsl(var(--text-tertiary))]"
+                          style={{ background: `${instAccent}10` }}
+                        >
+                          {isCampus ? 'Visit Campus Portal' : 'Visit School Portal'}
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </div>
+                      )}
                       </div>
                     );
                   })}
