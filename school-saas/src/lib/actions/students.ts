@@ -4,6 +4,7 @@ import { requireServerActionAuthorization } from '@/lib/auth/server-action-guard
 import { getPgPool } from '@/lib/db/pg-fallback';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { revalidatePath } from 'next/cache';
+import { checkDuplicateContact } from '@/lib/validation/uniqueness';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -215,6 +216,21 @@ export async function addStudent(
 
   const tenantId = authorization.target.tenantId;
 
+  // Check for duplicate email or phone
+  if (payload.email || payload.phone) {
+    const duplicateCheck = await checkDuplicateContact(tenantId, {
+      email: payload.email,
+      phone: payload.phone,
+    });
+
+    if (duplicateCheck.isDuplicate) {
+      return {
+        success: false,
+        error: `Email or phone already exists for ${duplicateCheck.conflictWith} "${duplicateCheck.conflictId?.substring(0, 8)}..."`
+      };
+    }
+  }
+
   try {
     const pool = getPgPool();
     const admissionNumber = payload.admission_number ?? generateAdmissionNumber();
@@ -341,6 +357,23 @@ export async function updateStudent(
   });
 
   const tenantId = authorization.target.tenantId;
+
+  // Check for duplicate email or phone (excluding current student)
+  if (payload.email !== undefined || payload.phone !== undefined) {
+    const duplicateCheck = await checkDuplicateContact(tenantId, {
+      email: payload.email ?? undefined,
+      phone: payload.phone ?? undefined,
+      excludeId: studentId,
+      excludeType: 'student',
+    });
+
+    if (duplicateCheck.isDuplicate) {
+      return {
+        success: false,
+        error: `Email or phone already exists for ${duplicateCheck.conflictWith} "${duplicateCheck.conflictId?.substring(0, 8)}..."`
+      };
+    }
+  }
 
   try {
     const pool = getPgPool();

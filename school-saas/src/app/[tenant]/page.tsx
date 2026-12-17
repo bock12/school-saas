@@ -405,7 +405,7 @@ export default async function PublicTenantLanding({ params }: { params: Promise<
 
                         {institution.slug ? (
                         <Link
-                          href={tenantPath(institution.slug)}
+                          href={tenantPath(tenantSlug, `/campuses/${institution.slug}`)}
                           className="w-full py-2.5 px-4 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all duration-200 text-white"
                           style={{ background: `linear-gradient(135deg, ${instAccent}, ${instAccent}cc)` }}
                         >

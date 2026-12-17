@@ -1,12 +1,12 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { useState, useTransition, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   ArrowLeft, Mail, Phone, MapPin, Calendar, BookOpen, Users, CalendarCheck,
   BarChart3, User, Heart, Shield, DollarSign, FileText, CheckCircle2, ChevronRight,
   GraduationCap, Edit, Trash2, Save, X, Loader2, AlertCircle, Download,
-  UserX, UserCheck, CreditCard
+  UserX, UserCheck, CreditCard, Camera, Upload
 } from 'lucide-react';
 import Link from 'next/link';
 import { updateStudent, deleteStudent, toggleStudentActive } from '../../actions';
@@ -91,6 +91,8 @@ export function StudentDetailClient({ student, classOptions, tenant }: StudentDe
   const [activeTab, setActiveTab] = useState('overview');
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [showIdCard, setShowIdCard] = useState(false);
+  const [avatarPreview, setAvatarPreview] = useState('');
+  const avatarFileRef = useRef<HTMLInputElement>(null);
 
   // Edit modal state
   const [editModalOpen, setEditModalOpen] = useState(false);
@@ -108,7 +110,20 @@ export function StudentDetailClient({ student, classOptions, tenant }: StudentDe
     address: student.address || '',
     blood_group: student.blood_group || '',
     medical_notes: student.medical_notes || '',
+    avatar: student.avatar_url || '',
   });
+
+  const handleAvatarFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = ev => {
+      const dataUrl = ev.target?.result as string;
+      setAvatarPreview(dataUrl);
+      setFormData(prev => ({ ...prev, avatar: dataUrl }));
+    };
+    reader.readAsDataURL(file);
+  };
 
   const handleEdit = () => setEditModalOpen(true);
 
@@ -130,6 +145,7 @@ export function StudentDetailClient({ student, classOptions, tenant }: StudentDe
       fd.append('address', formData.address);
       fd.append('blood_group', formData.blood_group);
       fd.append('medical_notes', formData.medical_notes);
+      fd.append('avatar_url', formData.avatar);
 
       const res = await updateStudent(fd);
       if (res.success) {
@@ -677,6 +693,39 @@ export function StudentDetailClient({ student, classOptions, tenant }: StudentDe
 
             <div className="overflow-y-auto p-5 flex-1">
               <form onSubmit={(e) => { e.preventDefault(); handleUpdate(); }} className="space-y-4">
+                {/* Avatar Upload */}
+                <div>
+                  <label className="text-xs text-[hsl(var(--text-tertiary))]">Profile Picture</label>
+                  <div className="flex items-center gap-3 mt-1">
+                    <div className="w-14 h-14 rounded-xl overflow-hidden border border-[hsl(var(--border))] bg-[hsl(var(--bg-tertiary))] flex items-center justify-center flex-shrink-0">
+                      {formData.avatar ? (
+                        <img src={formData.avatar} alt="preview" className="w-full h-full object-cover" />
+                      ) : (
+                        <Camera className="w-6 h-6 text-[hsl(var(--text-tertiary))]" />
+                      )}
+                    </div>
+                    <div className="flex-1 space-y-1.5">
+                      <input ref={avatarFileRef} type="file" accept="image/*" onChange={handleAvatarFile} className="hidden" />
+                      <button
+                        type="button"
+                        onClick={() => avatarFileRef.current?.click()}
+                        className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-dashed border-[hsl(var(--border))] text-xs text-[hsl(var(--text-secondary))] hover:border-[hsl(var(--accent)/0.4)] transition-all"
+                      >
+                        <Upload className="w-3.5 h-3.5" /> Upload Photo
+                      </button>
+                      {!formData.avatar && (
+                        <input
+                          type="url"
+                          value={formData.avatar}
+                          onChange={e => setFormData({ ...formData, avatar: e.target.value })}
+                          placeholder="Or paste image URL…"
+                          className="mt-1 w-full bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] rounded-lg px-3 py-2 text-sm text-[hsl(var(--text-primary))] placeholder:text-[hsl(var(--text-tertiary))]"
+                        />
+                      )}
+                    </div>
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="text-xs text-[hsl(var(--text-tertiary))]">First Name</label>
