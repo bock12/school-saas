@@ -3,30 +3,64 @@
 import { useState, useEffect } from 'react';
 import { useParams } from 'next/navigation';
 import { Save, Loader2, AlertTriangle } from 'lucide-react';
-import { getExamSchedules, getExamSessions } from '@/app/actions/examinations';
+import { getExamSchedules, getExamSessions, getExamMarks, updateExamMark } from '@/app/actions/examinations';
 
 interface StudentMark {
   id: string;
+  session_id: string;
+  schedule_id: string;
+  tenant_id: string;
   student_id: string;
   student_name: string;
-  admission_number: string;
+  admission_number: string | null;
+  class_name: string;
+  subject_name: string;
   ca_score: number | null;
   exam_score: number | null;
   total_score: number | null;
   grade: string | null;
   status: string;
+  marked_by: string | null;
+  marked_at: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 interface ExamSchedule {
   id: string;
+  session_id: string;
+  subject_id: string | null;
   subject_name: string;
   class_name: string;
   exam_date: string | null;
+  start_time: string | null;
+  end_time: string | null;
+  room_number: string | null;
+  invigilator_name: string | null;
+  status: string;
+  created_at: string;
 }
 
 interface ExamSession {
   id: string;
   name: string;
+  academic_year: string;
+  term: string;
+  type: string;
+  mode: string;
+  weightage: string;
+  start_date: string | null;
+  end_date: string | null;
+  status: string;
+  classes_count: number;
+  candidates_count: number;
+  clearance_required: boolean;
+  mark_deadline: string | null;
+  approved_by: string | null;
+  approved_at: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export default function MarksEntryPage() {
@@ -57,12 +91,7 @@ export default function MarksEntryPage() {
     if (!tenant || !selectedSession) return;
     const result = await getExamSchedules(tenant, selectedSession);
     if (result.success) {
-      setSchedules(result.data.map(s => ({
-        id: s.id,
-        subject_name: s.subject_name,
-        class_name: s.class_name,
-        exam_date: s.exam_date
-      })));
+      setSchedules(result.data);
       if (result.data.length > 0 && !selectedSchedule) {
         setSelectedSchedule(result.data[0].id);
       }
@@ -70,9 +99,16 @@ export default function MarksEntryPage() {
   };
 
   const fetchMarks = async () => {
-    // In a real implementation, this would call a getExamMarks server action
-    // For now, we'll show empty state and let users add marks
-    setMarks([]);
+    if (!selectedSchedule) return;
+    setLoading(true);
+    setError(null);
+    const result = await getExamMarks(tenant, selectedSchedule);
+    if (result.success) {
+      setMarks(result.data);
+    } else {
+      setError(result.error || 'Failed to load marks');
+    }
+    setLoading(false);
   };
 
   useEffect(() => {
@@ -106,10 +142,20 @@ export default function MarksEntryPage() {
   };
 
   const handleSave = async (mark: StudentMark) => {
+    if (!mark.id) return;
     setSaving(mark.id);
-    // In a real implementation, this would call an updateExamMark server action
-    // For now, just simulate
-    await new Promise(resolve => setTimeout(resolve, 500));
+    const result = await updateExamMark(tenant, mark.id, {
+      ca_score: mark.ca_score,
+      exam_score: mark.exam_score,
+      total_score: (mark.ca_score || 0) + (mark.exam_score || 0),
+      grade: mark.grade,
+      status: 'Finalized'
+    });
+    if (result.success) {
+      fetchMarks();
+    } else {
+      setError(result.error || 'Failed to save marks');
+    }
     setSaving(null);
   };
 

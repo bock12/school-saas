@@ -194,8 +194,8 @@ export default function TimetablePage() {
                       <label className="block text-xs text-[hsl(var(--text-tertiary))] mb-1">Date</label>
                       <input
                         type="date"
-                        defaultValue={row.exam_date ?? ''}
-                        onChange={(e) => handleUpdate(row.id, { exam_date: e.target.value })}
+                        value={row.exam_date || ''}
+                        onChange={(e) => handleUpdate(row.id, { exam_date: e.target.value || undefined })}
                         className="w-full h-9 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
                       />
                     </div>
@@ -203,8 +203,8 @@ export default function TimetablePage() {
                       <label className="block text-xs text-[hsl(var(--text-tertiary))] mb-1">Room</label>
                       <input
                         type="text"
-                        defaultValue={row.room_number ?? ''}
-                        onChange={(e) => handleUpdate(row.id, { room_number: e.target.value })}
+                        value={row.room_number || ''}
+                        onChange={(e) => handleUpdate(row.id, { room_number: e.target.value || undefined })}
                         className="w-full h-9 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
                       />
                     </div>
@@ -212,8 +212,8 @@ export default function TimetablePage() {
                       <label className="block text-xs text-[hsl(var(--text-tertiary))] mb-1">Start Time</label>
                       <input
                         type="time"
-                        defaultValue={row.start_time ?? ''}
-                        onChange={(e) => handleUpdate(row.id, { start_time: e.target.value })}
+                        value={row.start_time || ''}
+                        onChange={(e) => handleUpdate(row.id, { start_time: e.target.value || undefined })}
                         className="w-full h-9 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
                       />
                     </div>
@@ -221,8 +221,8 @@ export default function TimetablePage() {
                       <label className="block text-xs text-[hsl(var(--text-tertiary))] mb-1">End Time</label>
                       <input
                         type="time"
-                        defaultValue={row.end_time ?? ''}
-                        onChange={(e) => handleUpdate(row.id, { end_time: e.target.value })}
+                        value={row.end_time || ''}
+                        onChange={(e) => handleUpdate(row.id, { end_time: e.target.value || undefined })}
                         className="w-full h-9 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
                       />
                     </div>

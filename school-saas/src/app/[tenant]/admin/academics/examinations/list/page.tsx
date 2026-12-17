@@ -22,11 +22,14 @@ export default function ExaminationsListPage() {
   const [newSession, setNewSession] = useState({
     name: '',
     academic_year: '',
-    term_name: '',
+    term: '',
+    type: 'EXAM',
+    mode: 'ONLINE',
+    weightage: '-',
     start_date: '',
     end_date: '',
-    release_date: '',
-    status: 'Draft'
+    status: 'Draft',
+    clearance_required: true
   });
 
   const fetchSessions = async () => {
@@ -59,15 +62,15 @@ export default function ExaminationsListPage() {
     const result = await createExamSession(tenant, {
       name: newSession.name,
       academic_year: newSession.academic_year,
-      term: newSession.term_name,
+      term: newSession.term,
       start_date: newSession.start_date || null,
       end_date: newSession.end_date || null,
-      mark_deadline: newSession.release_date || null,
+      mark_deadline: null,
       status: newSession.status,
     });
     if (result.success) {
       setCreating(false);
-      setNewSession({ name: '', academic_year: '', term_name: '', start_date: '', end_date: '', release_date: '', status: 'Draft' });
+      setNewSession({ name: '', academic_year: '', term: '', type: 'EXAM', mode: 'ONLINE', weightage: '-', start_date: '', end_date: '', status: 'Draft', clearance_required: true });
       fetchSessions();
     } else {
       setCreating(false);
@@ -208,8 +211,8 @@ export default function ExaminationsListPage() {
               <label className="block text-xs font-medium text-[hsl(var(--text-secondary))] mb-1">Term *</label>
               <input
                 type="text"
-                value={newSession.term_name}
-                onChange={(e) => setNewSession({...newSession, term_name: e.target.value})}
+                value={newSession.term}
+                onChange={(e) => setNewSession({...newSession, term: e.target.value})}
                 required
                 className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
                 placeholder="e.g., First Term"
@@ -236,15 +239,6 @@ export default function ExaminationsListPage() {
                   className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
                 />
               </div>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-[hsl(var(--text-secondary))] mb-1">Release Date</label>
-              <input
-                type="date"
-                value={newSession.release_date}
-                onChange={(e) => setNewSession({...newSession, release_date: e.target.value})}
-                className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
-              />
             </div>
             <div className="flex gap-2 pt-2">
               <button

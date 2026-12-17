@@ -10,7 +10,11 @@ export type {
   ExamSessionPayload,
   ExamSchedulePayload,
   ExamPublishRecord,
+  ExamMarkRecord,
+  ExamMarkPayload,
   InvigilationRecord,
+  ExamCategoryRecord,
+  ExamCategoryPayload,
 } from '@/lib/actions/examinations';
 
 import {
@@ -30,6 +34,13 @@ import {
   toggleExamPublication as toggleExamPublicationAction,
   getInvigilationAssignments as getInvigilationAssignmentsAction,
   assignInvigilator as assignInvigilatorAction,
+  getExamMarks as getExamMarksAction,
+  updateExamMark as updateExamMarkAction,
+  createExamMark as createExamMarkAction,
+  getExamCategories as getExamCategoriesAction,
+  createExamCategory as createExamCategoryAction,
+  updateExamCategory as updateExamCategoryAction,
+  deleteExamCategory as deleteExamCategoryAction,
 } from '@/lib/actions/examinations';
 
 // Next.js requires server-action exports to be locally declared async functions.
@@ -95,4 +106,32 @@ export async function getInvigilationAssignments(...args: Parameters<typeof getI
 
 export async function assignInvigilator(...args: Parameters<typeof assignInvigilatorAction>) {
   return assignInvigilatorAction(...args);
+}
+
+export async function getExamMarks(...args: Parameters<typeof getExamMarksAction>) {
+  return getExamMarksAction(...args);
+}
+
+export async function updateExamMark(...args: Parameters<typeof updateExamMarkAction>) {
+  return updateExamMarkAction(...args);
+}
+
+export async function createExamMark(...args: Parameters<typeof createExamMarkAction>) {
+  return createExamMarkAction(...args);
+}
+
+export async function getExamCategories(...args: Parameters<typeof getExamCategoriesAction>) {
+  return getExamCategoriesAction(...args);
+}
+
+export async function createExamCategory(...args: Parameters<typeof createExamCategoryAction>) {
+  return createExamCategoryAction(...args);
+}
+
+export async function updateExamCategory(...args: Parameters<typeof updateExamCategoryAction>) {
+  return updateExamCategoryAction(...args);
+}
+
+export async function deleteExamCategory(...args: Parameters<typeof deleteExamCategoryAction>) {
+  return deleteExamCategoryAction(...args);
 }

@@ -50,29 +50,42 @@ export interface ExamScheduleRecord {
 
 export interface ExamApprovalRecord {
   id: string;
-  session_id: string;
+  session_id: string | null;
   tenant_id: string;
-  class_name: string;
+  subject_id: string | null;
   subject_name: string;
-  teacher_name: string | null;
+  class_name: string;
+  marks_entered_by: string | null;
   hod_approved: boolean;
+  hod_approved_by: string | null;
+  hod_approved_at: string | null;
   principal_approved: boolean;
+  principal_approved_by: string | null;
+  principal_approved_at: string | null;
   status: string;
-  submitted_at: string;
+  created_at: string;
 }
 
 export interface ExamMalpracticeRecord {
   id: string;
   session_id: string | null;
-  tenant_id: string;
+  student_id: string | null;
   student_name: string;
-  candidate_no: string | null;
+  exam_schedule_id: string | null;
   subject_name: string;
+  class_name: string | null;
+  candidate_no: string | null;
   hall_name: string | null;
   offense_type: string;
   description: string | null;
+  reported_by: string | null;
   status: string;
+  resolution: string | null;
+  resolved_by: string | null;
+  resolved_at: string | null;
+  resolved: boolean | null;
   reported_at: string;
+  created_at: string;
 }
 
 export interface ExamAppealRecord {
@@ -488,18 +501,25 @@ export async function approveExamResult(
   });
 
   const tenantId = authorization.target.tenantId;
+  const userId = authorization.authContext.actorId;
 
   try {
     const pool = getPgPool();
     if (!pool) return { success: false, error: 'Database connection unavailable.' };
 
+    const now = new Date().toISOString();
     const columnToUpdate = approvalType === 'hod' ? 'hod_approved' : 'principal_approved';
+    const byColumn = approvalType === 'hod' ? 'hod_approved_by' : 'principal_approved_by';
+    const atColumn = approvalType === 'hod' ? 'hod_approved_at' : 'principal_approved_at';
+
     await pool.query(
       `UPDATE exam_results_approval
        SET ${columnToUpdate} = true,
+           ${byColumn} = $3,
+           ${atColumn} = $4,
            status = CASE WHEN hod_approved AND principal_approved THEN 'Approved' ELSE status END
        WHERE id = $1 AND tenant_id = $2`,
-      [approvalId, tenantId]
+      [approvalId, tenantId, userId, now]
     );
 
     revalidatePath(`/${tenantSlug}/admin/academics/examinations/approval`);
@@ -516,7 +536,8 @@ export async function approveExamResult(
 // ─────────────────────────────────────────────────────────────
 
 export async function getExamMalpractices(
-  tenantSlug: string
+  tenantSlug: string,
+  sessionId?: string
 ): Promise<{ success: boolean; data: ExamMalpracticeRecord[]; error?: string }> {
   try {
     const tenantId = await resolveTenantId(tenantSlug);
@@ -524,19 +545,26 @@ export async function getExamMalpractices(
 
     const pool = getPgPool();
     if (pool) {
-      const res = await pool.query(
-        'SELECT * FROM exam_malpractices WHERE tenant_id = $1 ORDER BY reported_at DESC',
-        [tenantId]
-      );
+      let query = 'SELECT * FROM exam_malpractices WHERE tenant_id = $1';
+      const params: unknown[] = [tenantId];
+      if (sessionId) {
+        query += ' AND session_id = $2';
+        params.push(sessionId);
+      }
+      query += ' ORDER BY reported_at DESC';
+      const res = await pool.query(query, params);
       return { success: true, data: res.rows };
     }
 
-    const { data, error } = await createAdminClient()
+    let query = createAdminClient()
       .from('exam_malpractices')
       .select('*')
       .eq('tenant_id', tenantId)
       .order('reported_at', { ascending: false });
 
+    if (sessionId) query = query.eq('session_id', sessionId);
+
+    const { data, error } = await query;
     if (error) throw error;
     return { success: true, data: (data || []) as any };
   } catch (err: any) {
@@ -672,6 +700,35 @@ export interface ExamPublishRecord {
   updated_at: string;
 }
 
+export interface ExamMarkRecord {
+  id: string;
+  session_id: string;
+  schedule_id: string;
+  tenant_id: string;
+  student_id: string;
+  student_name: string;
+  admission_number: string | null;
+  class_name: string;
+  subject_name: string;
+  ca_score: number | null;
+  exam_score: number | null;
+  total_score: number | null;
+  grade: string | null;
+  status: string;
+  marked_by: string | null;
+  marked_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ExamMarkPayload {
+  ca_score?: number | null;
+  exam_score?: number | null;
+  total_score?: number | null;
+  grade?: string | null;
+  status?: string;
+}
+
 export async function getExamPublications(
   tenantSlug: string
 ): Promise<{ success: boolean; data: ExamPublishRecord[]; error?: string }> {
@@ -801,6 +858,327 @@ export async function assignInvigilator(
     );
 
     revalidatePath(`/${tenantSlug}/admin/academics/examinations/invigilation`);
+
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// EXAM MARKS ACTIONS
+// ─────────────────────────────────────────────────────────────
+
+export async function getExamMarks(
+  tenantSlug: string,
+  scheduleId: string
+): Promise<{ success: boolean; data: ExamMarkRecord[]; error?: string }> {
+  try {
+    const tenantId = await resolveTenantId(tenantSlug);
+    if (!tenantId) return { success: false, data: [], error: 'Tenant not found.' };
+
+    const pool = getPgPool();
+    if (pool) {
+      const res = await pool.query(
+        `SELECT * FROM exam_marks
+         WHERE tenant_id = $1 AND schedule_id = $2
+         ORDER BY student_name ASC`,
+        [tenantId, scheduleId]
+      );
+      return { success: true, data: res.rows };
+    }
+
+    const { data, error } = await createAdminClient()
+      .from('exam_marks')
+      .select('*')
+      .eq('tenant_id', tenantId)
+      .eq('schedule_id', scheduleId)
+      .order('student_name', { ascending: true });
+
+    if (error) throw error;
+    return { success: true, data: (data || []) as any };
+  } catch (err: any) {
+    return { success: false, data: [], error: err.message };
+  }
+}
+
+export async function updateExamMark(
+  tenantSlug: string,
+  markId: string,
+  payload: ExamMarkPayload
+): Promise<{ success: boolean; error?: string }> {
+  const authorization = await requireServerActionAuthorization({
+    permission: 'exams.results.enter',
+    requestedTenantSlug: tenantSlug,
+  });
+
+  const tenantId = authorization.target.tenantId;
+
+  try {
+    const pool = getPgPool();
+    if (!pool) return { success: false, error: 'Database connection unavailable.' };
+
+    const sets: string[] = ['updated_at = NOW()'];
+    const params: unknown[] = [];
+    let pIdx = 1;
+
+    if (payload.ca_score !== undefined) {
+      sets.push(`ca_score = ${pIdx++}`);
+      params.push(payload.ca_score);
+    }
+    if (payload.exam_score !== undefined) {
+      sets.push(`exam_score = ${pIdx++}`);
+      params.push(payload.exam_score);
+    }
+    if (payload.total_score !== undefined) {
+      sets.push(`total_score = ${pIdx++}`);
+      params.push(payload.total_score);
+    }
+    if (payload.grade !== undefined) {
+      sets.push(`grade = ${pIdx++}`);
+      params.push(payload.grade);
+    }
+    if (payload.status !== undefined) {
+      sets.push(`status = ${pIdx++}`);
+      params.push(payload.status);
+    }
+
+    params.push(markId, tenantId);
+
+    await pool.query(
+      `UPDATE exam_marks SET ${sets.join(', ')} WHERE id = $${pIdx} AND tenant_id = $${pIdx + 1}`,
+      params
+    );
+
+    revalidatePath(`/${tenantSlug}/admin/academics/examinations/marks`);
+
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
+}
+
+export async function createExamMark(
+  tenantSlug: string,
+  scheduleId: string,
+  payload: {
+    student_id: string;
+    student_name: string;
+    admission_number?: string;
+    class_name: string;
+    subject_name: string;
+    ca_score?: number | null;
+    exam_score?: number | null;
+    total_score?: number | null;
+    grade?: string | null;
+  }
+): Promise<{ success: boolean; mark?: ExamMarkRecord; error?: string }> {
+  const authorization = await requireServerActionAuthorization({
+    permission: 'exams.results.enter',
+    requestedTenantSlug: tenantSlug,
+  });
+
+  const tenantId = authorization.target.tenantId;
+
+  try {
+    const pool = getPgPool();
+    if (!pool) return { success: false, error: 'Database connection unavailable.' };
+
+    const total = (payload.ca_score || 0) + (payload.exam_score || 0);
+
+    const res = await pool.query(
+      `INSERT INTO exam_marks (
+        tenant_id, schedule_id, student_id, student_name, admission_number,
+        class_name, subject_name, ca_score, exam_score, total_score, grade, status
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'Pending Finalization')
+      RETURNING *`,
+      [
+        tenantId,
+        scheduleId,
+        payload.student_id,
+        payload.student_name,
+        payload.admission_number || null,
+        payload.class_name,
+        payload.subject_name,
+        payload.ca_score || null,
+        payload.exam_score || null,
+        total,
+        payload.grade || null,
+      ]
+    );
+
+    revalidatePath(`/${tenantSlug}/admin/academics/examinations/marks`);
+
+    return { success: true, mark: res.rows[0] };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// EXAM CATEGORIES ACTIONS
+// ─────────────────────────────────────────────────────────────
+
+export interface ExamCategoryRecord {
+  id: string;
+  tenant_id: string;
+  name: string;
+  weight: number;
+  max_score: number;
+  pass_score: number;
+  type: string;
+  description: string | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ExamCategoryPayload {
+  name: string;
+  weight?: number;
+  max_score?: number;
+  pass_score?: number;
+  type?: string;
+  description?: string | null;
+  is_active?: boolean;
+}
+
+export async function getExamCategories(
+  tenantSlug: string
+): Promise<{ success: boolean; data: ExamCategoryRecord[]; error?: string }> {
+  try {
+    const tenantId = await resolveTenantId(tenantSlug);
+    if (!tenantId) return { success: false, data: [], error: 'Tenant not found.' };
+
+    const pool = getPgPool();
+    if (pool) {
+      const res = await pool.query(
+        'SELECT * FROM exam_categories WHERE tenant_id = $1 ORDER BY name ASC',
+        [tenantId]
+      );
+      return { success: true, data: res.rows };
+    }
+
+    const { data, error } = await createAdminClient()
+      .from('exam_categories')
+      .select('*')
+      .eq('tenant_id', tenantId)
+      .order('name', { ascending: true });
+
+    if (error) throw error;
+    return { success: true, data: (data || []) as any };
+  } catch (err: any) {
+    return { success: false, data: [], error: err.message };
+  }
+}
+
+export async function createExamCategory(
+  tenantSlug: string,
+  payload: ExamCategoryPayload
+): Promise<{ success: boolean; category?: ExamCategoryRecord; error?: string }> {
+  const authorization = await requireServerActionAuthorization({
+    permission: 'exams.categories.manage',
+    requestedTenantSlug: tenantSlug,
+  });
+
+  const tenantId = authorization.target.tenantId;
+
+  try {
+    const pool = getPgPool();
+    if (!pool) return { success: false, error: 'Database connection unavailable.' };
+
+    const res = await pool.query(
+      `INSERT INTO exam_categories (
+        tenant_id, name, weight, max_score, pass_score, type, description, is_active
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      RETURNING *`,
+      [
+        tenantId,
+        payload.name.trim(),
+        payload.weight ?? 0,
+        payload.max_score ?? 100,
+        payload.pass_score ?? 50,
+        payload.type || 'General',
+        payload.description?.trim() || null,
+        payload.is_active ?? true,
+      ]
+    );
+
+    const category = res.rows[0];
+    revalidatePath(`/${tenantSlug}/admin/academics/examinations/categories`);
+    revalidatePath(`/${tenantSlug}/admin/academics/examinations`);
+
+    return { success: true, category };
+  } catch (err: any) {
+    console.error('createExamCategory error:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+export async function updateExamCategory(
+  tenantSlug: string,
+  categoryId: string,
+  payload: Partial<ExamCategoryPayload>
+): Promise<{ success: boolean; error?: string }> {
+  const authorization = await requireServerActionAuthorization({
+    permission: 'exams.categories.manage',
+    requestedTenantSlug: tenantSlug,
+  });
+
+  const tenantId = authorization.target.tenantId;
+
+  try {
+    const pool = getPgPool();
+    if (!pool) return { success: false, error: 'Database connection unavailable.' };
+
+    const sets: string[] = ['updated_at = NOW()'];
+    const params: unknown[] = [];
+    let pIdx = 1;
+
+    if (payload.name !== undefined) { sets.push(`name = $${pIdx++}`); params.push(payload.name.trim()); }
+    if (payload.weight !== undefined) { sets.push(`weight = $${pIdx++}`); params.push(payload.weight); }
+    if (payload.max_score !== undefined) { sets.push(`max_score = $${pIdx++}`); params.push(payload.max_score); }
+    if (payload.pass_score !== undefined) { sets.push(`pass_score = $${pIdx++}`); params.push(payload.pass_score); }
+    if (payload.type !== undefined) { sets.push(`type = $${pIdx++}`); params.push(payload.type); }
+    if (payload.description !== undefined) { sets.push(`description = $${pIdx++}`); params.push(payload.description?.trim() || null); }
+    if (payload.is_active !== undefined) { sets.push(`is_active = $${pIdx++}`); params.push(payload.is_active); }
+
+    params.push(categoryId, tenantId);
+
+    await pool.query(
+      `UPDATE exam_categories SET ${sets.join(', ')} WHERE id = $${pIdx} AND tenant_id = $${pIdx + 1}`,
+      params
+    );
+
+    revalidatePath(`/${tenantSlug}/admin/academics/examinations/categories`);
+
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
+}
+
+export async function deleteExamCategory(
+  tenantSlug: string,
+  categoryId: string
+): Promise<{ success: boolean; error?: string }> {
+  const authorization = await requireServerActionAuthorization({
+    permission: 'exams.categories.manage',
+    requestedTenantSlug: tenantSlug,
+  });
+
+  const tenantId = authorization.target.tenantId;
+
+  try {
+    const pool = getPgPool();
+    if (!pool) return { success: false, error: 'Database connection unavailable.' };
+
+    await pool.query(
+      'DELETE FROM exam_categories WHERE id = $1 AND tenant_id = $2',
+      [categoryId, tenantId]
+    );
+
+    revalidatePath(`/${tenantSlug}/admin/academics/examinations/categories`);
 
     return { success: true };
   } catch (err: any) {
