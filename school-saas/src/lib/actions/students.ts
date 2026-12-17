@@ -1,0 +1,500 @@
+'use server';
+
+import { requireServerActionAuthorization } from '@/lib/auth/server-action-guard';
+import { getPgPool } from '@/lib/db/pg-fallback';
+import { createAdminClient } from '@/lib/supabase/admin';
+import { revalidatePath } from 'next/cache';
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export interface StudentRecord {
+  id: string;
+  tenant_id: string;
+  profile_id: string | null;
+  admission_number: string | null;
+  first_name: string;
+  last_name: string;
+  date_of_birth: string | null;
+  gender: string | null;
+  email: string | null;
+  phone: string | null;
+  address: string | null;
+  guardian_name: string | null;
+  guardian_phone: string | null;
+  guardian_email: string | null;
+  guardian_relationship: string | null;
+  blood_group: string | null;
+  medical_notes: string | null;
+  avatar_url: string | null;
+  is_active: boolean;
+  admitted_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StudentPayload {
+  first_name: string;
+  last_name: string;
+  email?: string | null;
+  phone?: string | null;
+  gender?: string | null;
+  date_of_birth?: string | null;
+  address?: string | null;
+  guardian_name?: string | null;
+  guardian_phone?: string | null;
+  guardian_email?: string | null;
+  guardian_relationship?: string | null;
+  blood_group?: string | null;
+  medical_notes?: string | null;
+  avatar_url?: string | null;
+  admission_number?: string | null;
+}
+
+export interface StudentFilters {
+  search?: string;
+  is_active?: boolean;
+  limit?: number;
+  offset?: number;
+}
+
+async function resolveTenantId(slugOrId: string): Promise<string | null> {
+  if (!slugOrId || slugOrId === 'undefined' || slugOrId === 'null') {
+    return null;
+  }
+
+  const isUuid = UUID_REGEX.test(slugOrId);
+  if (isUuid) return slugOrId;
+
+  const pool = getPgPool();
+  if (pool) {
+    const res = await pool.query(
+      'SELECT id FROM tenants WHERE slug = $1 LIMIT 1',
+      [slugOrId.toLowerCase().trim()]
+    );
+    if (res.rows.length > 0) return res.rows[0].id;
+  }
+
+  const admin = createAdminClient();
+  const { data } = await admin
+    .from('tenants')
+    .select('id')
+    .eq('slug', slugOrId.toLowerCase().trim())
+    .maybeSingle();
+  return data?.id || null;
+}
+
+function generateAdmissionNumber(): string {
+  return `ADM-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
+}
+
+export async function getStudents(
+  tenantSlug: string,
+  filters: StudentFilters = {}
+): Promise<{ success: boolean; data: StudentRecord[]; total: number; error?: string }> {
+  try {
+    const tenantId = await resolveTenantId(tenantSlug);
+    if (!tenantId) return { success: false, data: [], total: 0, error: 'Tenant not found.' };
+
+    const pool = getPgPool();
+    if (pool) {
+      const conditions: string[] = ['s.tenant_id = $1'];
+      const params: unknown[] = [tenantId];
+      let pIdx = 2;
+
+      if (filters.search) {
+        conditions.push(`(s.first_name ILIKE $${pIdx} OR s.last_name ILIKE $${pIdx} OR s.admission_number ILIKE $${pIdx} OR s.email ILIKE $${pIdx})`);
+        params.push(`%${filters.search}%`);
+        pIdx++;
+      }
+      if (filters.is_active !== undefined) {
+        conditions.push(`s.is_active = $${pIdx}`);
+        params.push(filters.is_active);
+        pIdx++;
+      }
+
+      const where = conditions.join(' AND ');
+      const limit = filters.limit ?? 50;
+      const offset = filters.offset ?? 0;
+
+      const countRes = await pool.query(
+        `SELECT COUNT(*) FROM students s WHERE ${where}`,
+        params
+      );
+      const total = parseInt(countRes.rows[0].count);
+
+      const dataRes = await pool.query(
+        `SELECT * FROM students s
+          WHERE ${where}
+          ORDER BY s.last_name ASC, s.first_name ASC
+          LIMIT $${pIdx} OFFSET $${pIdx + 1}`,
+        [...params, limit, offset]
+      );
+      const formatted = dataRes.rows.map((s: any) => ({
+        ...s,
+        created_at: s.created_at instanceof Date ? s.created_at.toISOString() : (s.created_at ? String(s.created_at) : undefined),
+        updated_at: s.updated_at instanceof Date ? s.updated_at.toISOString() : (s.updated_at ? String(s.updated_at) : undefined),
+      }));
+
+      return { success: true, data: formatted, total };
+    }
+
+    let query = createAdminClient()
+      .from('students')
+      .select('*', { count: 'exact' })
+      .eq('tenant_id', tenantId)
+      .order('last_name');
+
+    if (filters.search) query = query.or(`first_name.ilike.%${filters.search}%,last_name.ilike.%${filters.search}%,admission_number.ilike.%${filters.search}%`);
+    if (filters.is_active !== undefined) query = query.eq('is_active', filters.is_active);
+    if (filters.limit) query = query.limit(filters.limit);
+
+    const { data, count, error } = await query;
+    if (error) throw error;
+    return { success: true, data: (data || []) as any, total: count || 0 };
+  } catch (err: any) {
+    console.error('getStudents error:', err);
+    return { success: false, data: [], total: 0, error: err.message };
+  }
+}
+
+export async function getStudentById(
+  tenantSlug: string,
+  studentId: string
+): Promise<{ success: boolean; data?: StudentRecord; error?: string }> {
+  try {
+    const tenantId = await resolveTenantId(tenantSlug);
+    if (!tenantId) return { success: false, error: 'Tenant not found.' };
+
+    const pool = getPgPool();
+    if (pool) {
+      const res = await pool.query(
+        `SELECT * FROM students WHERE id = $1 AND tenant_id = $2`,
+        [studentId, tenantId]
+      );
+      if (res.rows.length === 0) return { success: false, error: 'Student not found.' };
+      const row = res.rows[0];
+      return {
+        success: true,
+        data: {
+          ...row,
+          created_at: row.created_at instanceof Date ? row.created_at.toISOString() : (row.created_at ? String(row.created_at) : undefined),
+          updated_at: row.updated_at instanceof Date ? row.updated_at.toISOString() : (row.updated_at ? String(row.updated_at) : undefined),
+        },
+      };
+    }
+
+    const { data, error } = await createAdminClient()
+      .from('students')
+      .select('*')
+      .eq('id', studentId)
+      .eq('tenant_id', tenantId)
+      .single();
+    if (error) throw error;
+    return { success: true, data: data as any };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
+}
+
+export async function addStudent(
+  tenantSlug: string,
+  payload: StudentPayload,
+  sectionId?: string | null
+): Promise<{ success: boolean; student?: StudentRecord; error?: string }> {
+  const authorization = await requireServerActionAuthorization({
+    permission: 'students.records.manage',
+    requestedTenantSlug: tenantSlug,
+  });
+
+  const tenantId = authorization.target.tenantId;
+
+  try {
+    const pool = getPgPool();
+    const admissionNumber = payload.admission_number ?? generateAdmissionNumber();
+
+    if (pool) {
+      const res = await pool.query(
+        `INSERT INTO students (
+            tenant_id, first_name, last_name, email, phone, gender, date_of_birth,
+            address, guardian_name, guardian_phone, guardian_email, guardian_relationship,
+            blood_group, medical_notes, avatar_url, admission_number, is_active, admitted_at
+          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+          RETURNING *`,
+        [
+          tenantId,
+          payload.first_name,
+          payload.last_name,
+          payload.email ?? null,
+          payload.phone ?? null,
+          payload.gender ?? null,
+          payload.date_of_birth ?? null,
+          payload.address ?? null,
+          payload.guardian_name ?? null,
+          payload.guardian_phone ?? null,
+          payload.guardian_email ?? null,
+          payload.guardian_relationship ?? null,
+          payload.blood_group ?? null,
+          payload.medical_notes ?? null,
+          payload.avatar_url ?? null,
+          admissionNumber,
+          true,
+          new Date().toISOString(),
+        ]
+      );
+
+      const student = res.rows[0];
+
+      if (sectionId) {
+        const yearRes = await pool.query(
+          `SELECT id FROM academic_years WHERE tenant_id = $1 AND is_current = true LIMIT 1`,
+          [tenantId]
+        );
+        if (yearRes.rows.length > 0) {
+          await pool.query(
+            `INSERT INTO class_enrollments (tenant_id, student_id, section_id, academic_year_id)
+             VALUES ($1, $2, $3, $4)`,
+            [tenantId, student.id, sectionId, yearRes.rows[0].id]
+          );
+        }
+      }
+
+      revalidatePath(`/${tenantSlug}/admin/students`);
+      revalidatePath(`/${tenantSlug}/admin/students/admissions`);
+
+      return { success: true, student };
+    }
+
+    const { data: student, error } = await createAdminClient()
+      .from('students')
+      .insert({
+        tenant_id: tenantId,
+        first_name: payload.first_name,
+        last_name: payload.last_name,
+        email: payload.email ?? null,
+        phone: payload.phone ?? null,
+        gender: payload.gender ?? null,
+        date_of_birth: payload.date_of_birth ?? null,
+        address: payload.address ?? null,
+        guardian_name: payload.guardian_name ?? null,
+        guardian_phone: payload.guardian_phone ?? null,
+        guardian_email: payload.guardian_email ?? null,
+        guardian_relationship: payload.guardian_relationship ?? null,
+        blood_group: payload.blood_group ?? null,
+        medical_notes: payload.medical_notes ?? null,
+        avatar_url: payload.avatar_url ?? null,
+        admission_number: admissionNumber,
+        is_active: true,
+        admitted_at: new Date().toISOString(),
+      })
+      .select('*')
+      .single();
+
+    if (error) throw error;
+
+    if (sectionId) {
+      const { data: yearData } = await createAdminClient()
+        .from('academic_years')
+        .select('id')
+        .eq('tenant_id', tenantId)
+        .eq('is_current', true)
+        .single();
+
+      if (yearData) {
+        await createAdminClient()
+          .from('class_enrollments')
+          .insert({
+            tenant_id: tenantId,
+            student_id: student.id,
+            section_id: sectionId,
+            academic_year_id: yearData.id,
+          });
+      }
+    }
+
+    revalidatePath(`/${tenantSlug}/admin/students`);
+    revalidatePath(`/${tenantSlug}/admin/students/admissions`);
+
+    return { success: true, student: student as any };
+  } catch (err: any) {
+    console.error('addStudent error:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+export async function updateStudent(
+  tenantSlug: string,
+  studentId: string,
+  payload: Partial<StudentPayload>,
+  sectionId?: string | null
+): Promise<{ success: boolean; error?: string }> {
+  const authorization = await requireServerActionAuthorization({
+    permission: 'students.records.manage',
+    requestedTenantSlug: tenantSlug,
+  });
+
+  const tenantId = authorization.target.tenantId;
+
+  try {
+    const pool = getPgPool();
+    if (pool) {
+      const sets: string[] = ['updated_at = NOW()'];
+      const params: unknown[] = [];
+      let pIdx = 1;
+
+      if (payload.first_name !== undefined)        { sets.push(`first_name = $${pIdx++}`);            params.push(payload.first_name); }
+      if (payload.last_name !== undefined)         { sets.push(`last_name = $${pIdx++}`);             params.push(payload.last_name); }
+      if (payload.email !== undefined)             { sets.push(`email = $${pIdx++}`);                 params.push(payload.email ?? null); }
+      if (payload.phone !== undefined)             { sets.push(`phone = $${pIdx++}`);                 params.push(payload.phone ?? null); }
+      if (payload.gender !== undefined)            { sets.push(`gender = $${pIdx++}`);                params.push(payload.gender ?? null); }
+      if (payload.date_of_birth !== undefined)     { sets.push(`date_of_birth = $${pIdx++}`);         params.push(payload.date_of_birth ?? null); }
+      if (payload.address !== undefined)           { sets.push(`address = $${pIdx++}`);               params.push(payload.address ?? null); }
+      if (payload.guardian_name !== undefined)     { sets.push(`guardian_name = $${pIdx++}`);         params.push(payload.guardian_name ?? null); }
+      if (payload.guardian_phone !== undefined)    { sets.push(`guardian_phone = $${pIdx++}`);        params.push(payload.guardian_phone ?? null); }
+      if (payload.guardian_email !== undefined)    { sets.push(`guardian_email = $${pIdx++}`);        params.push(payload.guardian_email ?? null); }
+      if (payload.guardian_relationship !== undefined) { sets.push(`guardian_relationship = $${pIdx++}`); params.push(payload.guardian_relationship ?? null); }
+      if (payload.blood_group !== undefined)       { sets.push(`blood_group = $${pIdx++}`);            params.push(payload.blood_group ?? null); }
+      if (payload.medical_notes !== undefined)     { sets.push(`medical_notes = $${pIdx++}`);           params.push(payload.medical_notes ?? null); }
+      if (payload.avatar_url !== undefined)      { sets.push(`avatar_url = $${pIdx++}`);              params.push(payload.avatar_url ?? null); }
+
+      params.push(studentId, tenantId);
+      await pool.query(
+        `UPDATE students SET ${sets.join(', ')} WHERE id = $${pIdx} AND tenant_id = $${pIdx + 1}`,
+        params
+      );
+    } else {
+      const updates: Record<string, unknown> = {};
+      if (payload.first_name !== undefined) updates.first_name = payload.first_name;
+      if (payload.last_name !== undefined) updates.last_name = payload.last_name;
+      if (payload.email !== undefined) updates.email = payload.email ?? null;
+      if (payload.phone !== undefined) updates.phone = payload.phone ?? null;
+      if (payload.gender !== undefined) updates.gender = payload.gender ?? null;
+      if (payload.date_of_birth !== undefined) updates.date_of_birth = payload.date_of_birth ?? null;
+      if (payload.address !== undefined) updates.address = payload.address ?? null;
+      if (payload.guardian_name !== undefined) updates.guardian_name = payload.guardian_name ?? null;
+      if (payload.guardian_phone !== undefined) updates.guardian_phone = payload.guardian_phone ?? null;
+      if (payload.guardian_email !== undefined) updates.guardian_email = payload.guardian_email ?? null;
+      if (payload.guardian_relationship !== undefined) updates.guardian_relationship = payload.guardian_relationship ?? null;
+      if (payload.blood_group !== undefined) updates.blood_group = payload.blood_group ?? null;
+      if (payload.medical_notes !== undefined) updates.medical_notes = payload.medical_notes ?? null;
+      if (payload.avatar_url !== undefined) updates.avatar_url = payload.avatar_url ?? null;
+
+      const { error } = await createAdminClient()
+        .from('students')
+        .update(updates)
+        .eq('id', studentId)
+        .eq('tenant_id', tenantId);
+
+      if (error) throw error;
+    }
+
+    if (sectionId !== null) {
+      const admin = createAdminClient();
+      const { data: yearData } = await admin
+        .from('academic_years')
+        .select('id')
+        .eq('tenant_id', tenantId)
+        .eq('is_current', true)
+        .single();
+
+      if (yearData) {
+        await admin
+          .from('class_enrollments')
+          .upsert(
+            {
+              tenant_id: tenantId,
+              student_id: studentId,
+              section_id: sectionId,
+              academic_year_id: yearData.id,
+            },
+            { onConflict: 'student_id,academic_year_id' }
+          );
+      }
+    }
+
+    revalidatePath(`/${tenantSlug}/admin/students`);
+    revalidatePath(`/${tenantSlug}/admin/students/${studentId}`);
+    return { success: true };
+  } catch (err: any) {
+    console.error('updateStudent error:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+export async function deleteStudent(
+  tenantSlug: string,
+  studentId: string
+): Promise<{ success: boolean; error?: string }> {
+  const authorization = await requireServerActionAuthorization({
+    permission: 'students.records.manage',
+    requestedTenantSlug: tenantSlug,
+  });
+
+  const tenantId = authorization.target.tenantId;
+
+  try {
+    const admin = createAdminClient();
+
+    await admin
+      .from('class_enrollments')
+      .delete()
+      .eq('student_id', studentId)
+      .eq('tenant_id', tenantId);
+
+    const { error } = await admin
+      .from('students')
+      .delete()
+      .eq('id', studentId)
+      .eq('tenant_id', tenantId);
+
+    if (error) throw error;
+
+    revalidatePath(`/${tenantSlug}/admin/students`);
+    return { success: true };
+  } catch (err: any) {
+    console.error('deleteStudent error:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+export async function toggleStudentActive(
+  tenantSlug: string,
+  studentId: string,
+  isActive: boolean
+): Promise<{ success: boolean; error?: string }> {
+  const authorization = await requireServerActionAuthorization({
+    permission: 'students.records.manage',
+    requestedTenantSlug: tenantSlug,
+  });
+
+  const tenantId = authorization.target.tenantId;
+
+  try {
+    const admin = createAdminClient();
+
+    const { data: existingStudent, error: fetchError } = await admin
+      .from('students')
+      .select('id')
+      .eq('id', studentId)
+      .eq('tenant_id', tenantId)
+      .single();
+
+    if (fetchError || !existingStudent) {
+      return { success: false, error: 'Student not found.' };
+    }
+
+    const { error } = await admin
+      .from('students')
+      .update({ is_active: isActive })
+      .eq('id', studentId)
+      .eq('tenant_id', tenantId);
+
+    if (error) throw error;
+
+    revalidatePath(`/${tenantSlug}/admin/students`);
+    revalidatePath(`/${tenantSlug}/admin/students/${studentId}`);
+    return { success: true };
+  } catch (err: any) {
+    console.error('toggleStudentActive error:', err);
+    return { success: false, error: err.message };
+  }
+}
