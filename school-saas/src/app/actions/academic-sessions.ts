@@ -82,49 +82,18 @@ async function resolveTenantId(slugOrId?: string | null): Promise<string | null>
   const cleanSlug = slugOrId.toLowerCase().trim();
   const pool = getPgPool();
   if (pool) {
-    // 1. Exact slug match
-    let res = await pool.query('SELECT id FROM tenants WHERE slug = $1 LIMIT 1', [cleanSlug]);
-    if (res.rows.length > 0) return res.rows[0].id;
-
-    // 2. Partial / ILIKE slug match
-    res = await pool.query('SELECT id FROM tenants WHERE slug ILIKE $1 LIMIT 1', [`%${cleanSlug}%`]);
-    if (res.rows.length > 0) return res.rows[0].id;
-
-    // 3. Match by name
-    res = await pool.query('SELECT id FROM tenants WHERE name ILIKE $1 LIMIT 1', [`%${slugOrId.replace(/-/g, ' ').trim()}%`]);
+    const res = await pool.query('SELECT id FROM tenants WHERE slug = $1 LIMIT 1', [cleanSlug]);
     if (res.rows.length > 0) return res.rows[0].id;
   }
 
   const supabase = createAdminClient();
-
-  // 1. Exact slug match
-  const { data: bySlug } = await supabase
+  const { data } = await supabase
     .from('tenants')
     .select('id')
     .eq('slug', cleanSlug)
     .maybeSingle();
 
-  if (bySlug) return bySlug.id;
-
-  // 2. Partial / ILIKE slug match
-  const { data: byIlikeSlug } = await supabase
-    .from('tenants')
-    .select('id')
-    .ilike('slug', `%${cleanSlug}%`)
-    .limit(1)
-    .maybeSingle();
-
-  if (byIlikeSlug) return byIlikeSlug.id;
-
-  // 3. Match by name
-  const { data: byName } = await supabase
-    .from('tenants')
-    .select('id')
-    .ilike('name', `%${slugOrId.replace(/-/g, ' ').trim()}%`)
-    .limit(1)
-    .maybeSingle();
-
-  return byName?.id || null;
+  return data?.id || null;
 }
 
 /**
