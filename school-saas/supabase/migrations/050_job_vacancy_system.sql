@@ -202,16 +202,18 @@ CREATE POLICY "Public submit applications"
     EXISTS (
       SELECT 1 FROM public.job_vacancies v
       WHERE v.id = vacancy_id
+        AND (job_applications.tenant_id IS NULL OR v.tenant_id = job_applications.tenant_id)
         AND v.status = 'published'
+        AND (v.show_on_landing = true OR v.show_on_school_page = true)
         AND (v.application_deadline IS NULL OR v.application_deadline >= CURRENT_DATE)
     )
   );
 
--- Applicants can view their own applications (by email match)
+-- Applicants can view their own applications (by verified authenticated email match)
 CREATE POLICY "Applicants view own applications"
-  ON public.job_applications FOR SELECT TO anon, authenticated
+  ON public.job_applications FOR SELECT TO authenticated
   USING (
-    email = COALESCE(auth.jwt()->>'email', '')
+    lower(email) = lower(NULLIF(auth.jwt()->>'email', ''))
     OR auth.uid() = reviewed_by
   );
 
@@ -245,7 +247,7 @@ DECLARE
   v_base_slug TEXT;
 BEGIN
   -- Generate base slug: lowercase, alphanumeric and hyphens only
-  v_base_slug := lower(regexp_replace(p_title, '[^a-z0-9]+', '-', 'g'));
+  v_base_slug := regexp_replace(lower(p_title), '[^a-z0-9]+', '-', 'g');
   v_base_slug := trim(both '-' from v_base_slug);
   v_base_slug := substring(v_base_slug from 1 for 80);
 
@@ -310,6 +312,8 @@ CREATE TRIGGER trigger_set_application_tenant
 CREATE OR REPLACE FUNCTION public.log_vacancy_changes()
 RETURNS TRIGGER
 LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
 AS $$
 BEGIN
   IF TG_OP = 'INSERT' THEN
@@ -322,7 +326,7 @@ BEGIN
     INSERT INTO public.academic_audit_logs (tenant_id, actor_id, action, entity, entity_id, old_values)
     VALUES (OLD.tenant_id, OLD.created_by, 'vacancy.deleted', 'job_vacancy', OLD.id, to_jsonb(OLD));
   END IF;
-  RETURN NEW;
+  RETURN COALESCE(NEW, OLD);
 END;
 $$;
 
@@ -335,6 +339,8 @@ CREATE TRIGGER trigger_log_vacancy_changes
 CREATE OR REPLACE FUNCTION public.log_application_changes()
 RETURNS TRIGGER
 LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
 AS $$
 BEGIN
   IF TG_OP = 'INSERT' THEN
@@ -344,7 +350,7 @@ BEGIN
     INSERT INTO public.academic_audit_logs (tenant_id, actor_id, action, entity, entity_id, old_values, new_values)
     VALUES (NEW.tenant_id, COALESCE(NEW.reviewed_by, auth.uid()), 'application.updated', 'job_application', NEW.id, to_jsonb(OLD), to_jsonb(NEW));
   END IF;
-  RETURN NEW;
+  RETURN COALESCE(NEW, OLD);
 END;
 $$;
 
@@ -352,3 +358,16 @@ DROP TRIGGER IF EXISTS trigger_log_application_changes ON public.job_application
 CREATE TRIGGER trigger_log_application_changes
   AFTER INSERT OR UPDATE ON public.job_applications
   FOR EACH ROW EXECUTE FUNCTION public.log_application_changes();
+
+-- ============================================================
+-- 8. GRANTS & SCHEMA CACHE RELOAD
+-- ============================================================
+
+GRANT SELECT ON public.job_vacancies TO anon, authenticated;
+GRANT INSERT, UPDATE, DELETE ON public.job_vacancies TO authenticated;
+GRANT INSERT ON public.job_applications TO anon, authenticated;
+GRANT SELECT, UPDATE, DELETE ON public.job_applications TO authenticated;
+GRANT ALL ON public.job_vacancies TO service_role;
+GRANT ALL ON public.job_applications TO service_role;
+
+NOTIFY pgrst, 'reload schema';

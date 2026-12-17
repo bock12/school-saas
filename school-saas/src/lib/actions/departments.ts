@@ -248,7 +248,7 @@ export async function createDepartment(
   payload: DepartmentPayload
 ): Promise<{ success: boolean; department?: DepartmentRecord; error?: string }> {
   const authorization = await requireServerActionAuthorization({
-    permission: 'academics.department.create',
+    permission: 'staff.allocations.manage',
     requestedTenantSlug: tenantSlug,
   });
 
@@ -310,7 +310,7 @@ export async function updateDepartment(
   payload: Partial<DepartmentPayload>
 ): Promise<{ success: boolean; error?: string }> {
   const authorization = await requireServerActionAuthorization({
-    permission: 'academics.department.update',
+    permission: 'staff.allocations.manage',
     requestedTenantSlug: tenantSlug,
   });
 
@@ -360,7 +360,7 @@ export async function deleteDepartment(
   departmentId: string
 ): Promise<{ success: boolean; blocked?: boolean; reason?: string; error?: string }> {
   const authorization = await requireServerActionAuthorization({
-    permission: 'academics.department.delete',
+    permission: 'staff.allocations.manage',
     requestedTenantSlug: tenantSlug,
   });
 

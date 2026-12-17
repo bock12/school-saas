@@ -1,7 +1,8 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { Edit2, Save, ArrowLeft, Loader2, AlertTriangle, Filter, Plus } from 'lucide-react';
+import { useParams } from 'next/navigation';
+import { Save, Loader2, AlertTriangle } from 'lucide-react';
 import { getExamSchedules, getExamSessions } from '@/app/actions/examinations';
 
 interface StudentMark {
@@ -20,7 +21,7 @@ interface ExamSchedule {
   id: string;
   subject_name: string;
   class_name: string;
-  exam_date: string;
+  exam_date: string | null;
 }
 
 interface ExamSession {
@@ -29,8 +30,8 @@ interface ExamSession {
 }
 
 export default function MarksEntryPage() {
-  const params = new URLSearchParams(window.location.search);
-  const tenant = params.get('tenant') || '';
+  const params = useParams();
+  const tenant = typeof params?.tenant === 'string' ? params.tenant : '';
 
   const [marks, setMarks] = useState<StudentMark[]>([]);
   const [sessions, setSessions] = useState<ExamSession[]>([]);
@@ -42,6 +43,7 @@ export default function MarksEntryPage() {
   const [selectedSchedule, setSelectedSchedule] = useState<string>('');
 
   const fetchSessions = async () => {
+    if (!tenant) return;
     const result = await getExamSessions(tenant);
     if (result.success) {
       setSessions(result.data);
@@ -52,7 +54,7 @@ export default function MarksEntryPage() {
   };
 
   const fetchSchedules = async () => {
-    if (!selectedSession) return;
+    if (!tenant || !selectedSession) return;
     const result = await getExamSchedules(tenant, selectedSession);
     if (result.success) {
       setSchedules(result.data.map(s => ({
@@ -158,7 +160,7 @@ export default function MarksEntryPage() {
               onChange={(e) => setSelectedSchedule(e.target.value)}
               className="h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
             >
-              {schedules.map(s => <option key={s.id} value={s.id}>{s.subject_name} - {s.class_name} ({s.exam_date})</option>)}
+              {schedules.map(s => <option key={s.id} value={s.id}>{s.subject_name} - {s.class_name} ({s.exam_date || 'TBD'})</option>)}
             </select>
           </div>
         </div>

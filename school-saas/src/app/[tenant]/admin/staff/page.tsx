@@ -20,9 +20,10 @@ import {
 } from '@/lib/actions/staff';
 import { ActiveTabs } from './_components/hcm-modules-client';
 import { ActionCenterClient } from './_components/action-center-client';
+import { requireSchoolAdmin } from '@/lib/auth/guards';
 import type { StaffDashboardStats, DailyAttendanceStats, PendingLeaveRequest, ExpiringContract } from '@/lib/types/staff';
 
-export const revalidate = 300;
+export const dynamic = 'force-dynamic';
 
 export default async function StaffDashboardPage({
   params,
@@ -35,6 +36,8 @@ export default async function StaffDashboardPage({
     return null;
   }
 
+  const { school } = await requireSchoolAdmin(tenant);
+
   // Fetch all data in parallel
   const [
     stats,
@@ -42,10 +45,10 @@ export default async function StaffDashboardPage({
     expiringContracts,
     attendance,
   ] = await Promise.allSettled([
-    getStaffDashboardStats(tenant),
-    getPendingLeaveRequests(tenant, 5),
-    getExpiringContracts(tenant, 30, 5),
-    getDailyAttendanceStats(tenant),
+    getStaffDashboardStats(school.id),
+    getPendingLeaveRequests(school.id, 5),
+    getExpiringContracts(school.id, 30, 5),
+    getDailyAttendanceStats(school.id),
   ]);
 
   // Extract results, using defaults where data fetch failed

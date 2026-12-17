@@ -4,6 +4,7 @@ import { Bell, Search, LogOut, User, ChevronDown, Loader2, Menu } from 'lucide-r
 import { useState, useTransition } from 'react';
 import { APP_NAME } from '@/lib/constants';
 import { signOut } from '@/app/[tenant]/login/actions';
+import { sanitizeRelativePath } from '@/lib/tenant-url';
 import { useSidebar } from './sidebar-provider';
 
 export function Topbar() {
@@ -14,7 +15,8 @@ export function Topbar() {
 
   const handleSignOut = () => {
     startSignOut(async () => {
-      await signOut();
+      const res = await signOut();
+      window.location.replace(sanitizeRelativePath(res?.redirectTo, '/'));
     });
   };
 

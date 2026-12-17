@@ -1,5 +1,6 @@
 import { createClient } from '@/lib/supabase/server';
 import { redirect } from 'next/navigation';
+import { tenantPath } from '@/lib/tenant-url';
 
 export default async function TenantDashboardRedirectPage({
   params,
@@ -12,7 +13,7 @@ export default async function TenantDashboardRedirectPage({
   const { data: { user } } = await supabase.auth.getUser();
 
   if (!user) {
-    redirect('/login');
+    redirect(tenantPath(tenant, '/login'));
   }
 
   // Fetch tenant info
@@ -26,26 +27,31 @@ export default async function TenantDashboardRedirectPage({
     redirect('/login');
   }
 
-  // Fetch profile role
+  // Fetch authoritative profile role from DB (do not fall back to user_metadata).
+  // Omit tenant_id filter here so org_admin (parent org) and super_admin (null) resolve;
+  // destination route guards enforce tenant isolation.
   const { data: profile } = await supabase
     .from('profiles')
     .select('role')
     .eq('id', user.id)
-    .eq('tenant_id', tenantData.id)
     .single();
 
-  const role = profile?.role || user.user_metadata?.role;
+  if (!profile?.role) {
+    redirect(tenantPath(tenant, '/login'));
+  }
+
+  const role = profile.role;
 
   if (role === 'teacher') {
-    redirect(`/${tenant}/teacher`);
+    redirect(tenantPath(tenant, '/teacher'));
   } else if (role === 'student') {
-    redirect(`/${tenant}/student`);
+    redirect(tenantPath(tenant, '/student'));
   } else if (role === 'parent') {
-    redirect(`/${tenant}/parent`);
-  } else if (role === 'super_admin') {
-    redirect(`/${tenant}/super-admin`);
+    redirect(tenantPath(tenant, '/parent'));
+  } else if (role === 'exam_officer') {
+    redirect(tenantPath(tenant, '/exam-office'));
   } else {
-    // Default to tenant admin dashboard
-    redirect(`/${tenant}/admin`);
+    // Default to tenant admin dashboard (super_admin also lands here for a selected tenant)
+    redirect(tenantPath(tenant, '/admin'));
   }
 }

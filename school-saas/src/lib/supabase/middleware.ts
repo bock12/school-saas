@@ -1,5 +1,6 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
+import { getSupabaseCookieOptions, isSecureRequest } from './cookie-options';
 
 export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({
@@ -13,10 +14,13 @@ export async function updateSession(request: NextRequest) {
     return { supabaseResponse, user: null };
   }
 
+  const cookieOptions = getSupabaseCookieOptions(isSecureRequest(request));
+
   const supabase = createServerClient(
     url,
     anonKey,
     {
+      cookieOptions,
       cookies: {
         getAll() {
           return request.cookies.getAll();
@@ -29,7 +33,7 @@ export async function updateSession(request: NextRequest) {
             request,
           });
           cookiesToSet.forEach(({ name, value, options }) =>
-            supabaseResponse.cookies.set(name, value, options)
+            supabaseResponse.cookies.set(name, value, { ...options, ...cookieOptions })
           );
         },
       },

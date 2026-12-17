@@ -5,13 +5,13 @@
 
 import Link from 'next/link';
 import { Users, Calendar, Building } from 'lucide-react';
-import { createClient } from '@/lib/supabase/server';
+import { requireSchoolAdmin } from '@/lib/auth/guards';
 import { getAdminVacancies } from '@/lib/actions/vacancies';
 import { HCMHeader } from '../_components/hcm-header';
 import { VacancyGridClient } from './_components/vacancy-grid-client';
 import type { JobVacancy } from '@/lib/types/vacancy';
 
-export const revalidate = 300;
+export const dynamic = 'force-dynamic';
 
 export default async function RecruitmentPage({
   params
@@ -24,20 +24,11 @@ export default async function RecruitmentPage({
     return null;
   }
 
-  const supabase = await createClient();
-  const { data: tenantRecord } = await supabase
-    .from('tenants')
-    .select('id')
-    .eq('slug', tenant)
-    .maybeSingle();
-
-  if (!tenantRecord) {
-    return null;
-  }
+  const { school } = await requireSchoolAdmin(tenant);
 
   // Fetch vacancies data server-side
   const { vacancies, count: totalVacancies } = await getAdminVacancies({
-    tenantId: tenantRecord.id,
+    tenantId: school.id,
     status: 'published',
     limit: 50
   });

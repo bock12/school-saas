@@ -1,27 +1,21 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { useParams } from 'next/navigation';
 import { FlaskConical, Plus, Search, Calendar, Loader2, AlertCircle, X } from 'lucide-react';
-import { getExamSessions, createExamSession, updateExamSession, deleteExamSession } from '@/app/actions/examinations';
-
-interface ExamSession {
-  id: string;
-  name: string;
-  academic_year: string;
-  term_name: string;
-  start_date: string;
-  end_date: string;
-  status: string;
-  release_date: string | null;
-  created_at: string;
-}
+import {
+  getExamSessions,
+  createExamSession,
+  deleteExamSession,
+  type ExamSessionRecord,
+} from '@/app/actions/examinations';
 
 export default function ExaminationsListPage() {
-  const params = new URLSearchParams(window.location.search);
-  const tenant = params.get('tenant') || '';
+  const params = useParams();
+  const tenant = typeof params?.tenant === 'string' ? params.tenant : '';
 
   const [search, setSearch] = useState('');
-  const [sessions, setSessions] = useState<ExamSession[]>([]);
+  const [sessions, setSessions] = useState<ExamSessionRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -36,6 +30,10 @@ export default function ExaminationsListPage() {
   });
 
   const fetchSessions = async () => {
+    if (!tenant) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     const result = await getExamSessions(tenant);
@@ -58,7 +56,15 @@ export default function ExaminationsListPage() {
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setCreating(true);
-    const result = await createExamSession(tenant, newSession);
+    const result = await createExamSession(tenant, {
+      name: newSession.name,
+      academic_year: newSession.academic_year,
+      term: newSession.term_name,
+      start_date: newSession.start_date || null,
+      end_date: newSession.end_date || null,
+      mark_deadline: newSession.release_date || null,
+      status: newSession.status,
+    });
     if (result.success) {
       setCreating(false);
       setNewSession({ name: '', academic_year: '', term_name: '', start_date: '', end_date: '', release_date: '', status: 'Draft' });
@@ -150,11 +156,11 @@ export default function ExaminationsListPage() {
               <div className="grid grid-cols-2 gap-4 text-xs text-[hsl(var(--text-secondary))]">
                 <div>
                   <span className="text-[10px] text-[hsl(var(--text-tertiary))] block">Session / Term</span>
-                  <p className="font-semibold text-[hsl(var(--text-primary))] mt-1">{ex.academic_year} • {ex.term_name}</p>
+                  <p className="font-semibold text-[hsl(var(--text-primary))] mt-1">{ex.academic_year} • {ex.term}</p>
                 </div>
                 <div>
                   <span className="text-[10px] text-[hsl(var(--text-tertiary))] block">Timeline Window</span>
-                  <p className="font-semibold text-[hsl(var(--text-primary))] mt-1 flex items-center gap-1"><Calendar className="w-3.5 h-3.5 text-[hsl(var(--text-tertiary))]" />{ex.start_date} to {ex.end_date}</p>
+                  <p className="font-semibold text-[hsl(var(--text-primary))] mt-1 flex items-center gap-1"><Calendar className="w-3.5 h-3.5 text-[hsl(var(--text-tertiary))]" />{ex.start_date || 'TBD'} to {ex.end_date || 'TBD'}</p>
                 </div>
               </div>
 

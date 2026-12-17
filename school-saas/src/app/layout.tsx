@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import { ChunkLoadRecovery } from "@/components/chunk-load-recovery";
 
 export const metadata: Metadata = {
   title: "SchoolSaaS — Multi-Tenant School Management Platform",
@@ -16,6 +17,7 @@ export default function RootLayout({
   return (
     <html lang="en" className="h-full antialiased dark" suppressHydrationWarning>
       <body className="min-h-full flex flex-col" suppressHydrationWarning>
+        <ChunkLoadRecovery />
         {children}
       </body>
     </html>

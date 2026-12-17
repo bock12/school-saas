@@ -83,15 +83,16 @@ export function VacancyDetailClient({ vacancy }: VacancyDetailClientProps) {
           <section className="mb-12">
             <h2 className="text-xl font-semibold text-[hsl(var(--text-primary))] mb-4">Job Description</h2>
             <div
-              className="prose prose-sm max-w-none"
+              className="prose prose-sm max-w-none whitespace-pre-wrap"
               style={{ color: 'hsl(var(--text-secondary))' }}
-              dangerouslySetInnerHTML={{ __html: vacancy.description }}
-            />
+            >
+              {vacancy.description}
+            </div>
           </section>
         )}
 
         {/* Application Form */}
-        <section className="bg-[hsl(var(--bg-tertiary))] rounded-lg p-6" style={{ '--border': 'hsl(var(--border))' }}>
+        <section className="bg-[hsl(var(--bg-tertiary))] rounded-lg p-6">
           <h2 className="text-2xl font-bold text-[hsl(var(--text-primary))] mb-6">Apply for this Position</h2>
 
           <VacancyDetailForm

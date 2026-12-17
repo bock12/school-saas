@@ -10,10 +10,15 @@ const ACTIONS = [
   'src/app/[tenant]/admin/parents/actions.ts',
   'src/app/[tenant]/admin/classes/actions.ts',
   'src/app/[tenant]/admin/bursary/actions.ts',
-  'src/app/actions/subjects.ts',
+  'src/lib/actions/subjects.ts',
   'src/app/actions/curriculum.ts',
-  'src/app/actions/offerings.ts',
+  'src/lib/actions/offerings.ts',
   'src/app/actions/academic-calendar.ts',
+];
+
+const ACTION_SHIMS = [
+  { shim: 'src/app/actions/subjects.ts', target: '@/lib/actions/subjects' },
+  { shim: 'src/app/actions/offerings.ts', target: '@/lib/actions/offerings' },
 ];
 
 function read(relativePath: string) {
@@ -28,6 +33,11 @@ test('Phase 3D-2 Server Actions contain the canonical authorization boundary', (
       /requireServerActionAuthorization/,
       `${relativePath} must use the canonical Server Action authorization boundary`,
     );
+  }
+  for (const { shim, target } of ACTION_SHIMS) {
+    const source = read(shim);
+    assert.ok(source.includes(`from '${target}'`), `${shim} must delegate to ${target}`);
+    assert.doesNotMatch(source, /getPgPool\(|createAdminClient\(/, `${shim} must not perform direct privileged DB access`);
   }
 });
 

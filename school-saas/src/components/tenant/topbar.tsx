@@ -3,6 +3,7 @@
 import { Bell, ChevronDown, LogOut, User, Search, Loader2, Menu, Settings } from 'lucide-react';
 import { useState, useTransition } from 'react';
 import { signOut } from '@/app/[tenant]/login/actions';
+import { sanitizeRelativePath } from '@/lib/tenant-url';
 import { useSidebar } from './sidebar-provider';
 import Link from 'next/link';
 
@@ -57,7 +58,8 @@ export function TenantTopbar({
 
   function handleSignOut() {
     startSignOut(async () => {
-      await signOut(tenantSlug);
+      const res = await signOut(tenantSlug);
+      window.location.replace(sanitizeRelativePath(res?.redirectTo, '/'));
     });
   }
 

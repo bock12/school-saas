@@ -6,7 +6,7 @@
 import { SchoolVacancyList } from '@/components/vacancy/school-vacancy-list';
 import { getSchoolVacancies } from '@/lib/actions/vacancies';
 
-export const revalidate = 300;
+export const dynamic = 'force-dynamic';
 
 export default async function SchoolJobsPage({ params }: { params: Promise<{ tenant: string }> }): Promise<React.ReactElement> {
   const { tenant } = await params;

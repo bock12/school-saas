@@ -30,7 +30,8 @@ export function VacancyCarousel({
   const carouselRef = useRef<HTMLDivElement>(null);
   const intervalRef = useRef<NodeJS.Timeout | null>(null);
 
-  const totalSlides = Math.max(0, vacancies.length - maxVisible + 1);
+  const visibleCount = Math.max(1, Math.min(vacancies.length, maxVisible));
+  const totalSlides = Math.max(1, vacancies.length - visibleCount + 1);
 
   // Auto-slide effect
   useEffect(() => {
@@ -96,7 +97,7 @@ export function VacancyCarousel({
 
   if (vacancies.length === 0) {
     return (
-      <div className="glass-card p-8 text-center" style={{ '--border': 'hsl(var(--border))' }}>
+      <div className="glass-card p-8 text-center">
         <svg className="mx-auto h-12 w-12" style={{ color: 'hsl(var(--text-tertiary))' }} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M21 13.255A23.931 23.931 0 0112 15c-3.183 0-6.22-.62-9-1.745M16 6V4a2 2 0 00-2-2h-4a2 2 0 00-2 2v2m4 6h.01M5 20h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
         <p className="mt-4" style={{ color: 'hsl(var(--text-secondary))' }}>No job vacancies available at the moment.</p>
       </div>
@@ -122,15 +123,14 @@ export function VacancyCarousel({
         <div
           className="flex transition-transform duration-500 ease-out"
           style={{
-            transform: `translateX(-${(currentIndex / totalSlides) * 100}%)`,
-            width: `${totalSlides * 100}%`,
+            transform: `translateX(-${(currentIndex / visibleCount) * 100}%)`,
           }}
         >
-          {vacancies.map((vacancy, index) => (
+          {vacancies.map((vacancy) => (
             <div
               key={vacancy.id}
-              className="w-full flex-shrink-0 px-2"
-              style={{ width: `${100 / totalSlides}%` }}
+              className="flex-shrink-0 px-2"
+              style={{ width: `${100 / visibleCount}%` }}
             >
               <VacancyCard vacancy={vacancy} variant="featured" showTenant />
             </div>

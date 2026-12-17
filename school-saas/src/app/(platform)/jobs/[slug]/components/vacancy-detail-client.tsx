@@ -55,7 +55,7 @@ export function VacancyDetailClient({ vacancy }: VacancyDetailClientProps) {
     { id: 'overview', label: 'Overview', icon: 'M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z' },
     { id: 'requirements', label: 'Requirements', icon: 'M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z' },
     { id: 'apply', label: 'Apply Now', icon: 'M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z' },
-  ];
+  ] as const;
 
   return (
     <div className="min-h-screen animate-fade-in" style={{ backgroundColor: 'hsl(var(--bg-secondary))' }}>
@@ -141,7 +141,7 @@ export function VacancyDetailClient({ vacancy }: VacancyDetailClientProps) {
 
             {/* Quick Apply Card */}
             <div className="lg:col-span-1">
-              <div className="glass-card p-6 sticky top-24" style={{ '--border': 'hsl(var(--border))', '--bg-secondary': 'hsl(var(--bg-secondary))' }}>
+              <div className="glass-card p-6 sticky top-24">
                 <h3 className="text-lg font-semibold mb-4" style={{ color: 'hsl(var(--text-primary))' }}>Quick Apply</h3>
                 <p className="text-sm mb-4" style={{ color: 'hsl(var(--text-secondary))' }}>
                   Interested in this position? Submit your application online in minutes.
@@ -168,7 +168,7 @@ export function VacancyDetailClient({ vacancy }: VacancyDetailClientProps) {
       {/* Content Tabs */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
         {/* Tab Navigation */}
-        <div className="glass-card" style={{ '--border': 'hsl(var(--border))' }}>
+        <div className="glass-card">
           <nav className="flex border-b" style={{ borderColor: 'hsl(var(--border))' }} role="tablist" aria-label="Job details">
             {tabs.map((tab) => (
               <button
@@ -246,7 +246,7 @@ export function VacancyDetailClient({ vacancy }: VacancyDetailClientProps) {
             {/* Apply Panel */}
             <div role="tabpanel" id="panel-apply" aria-labelledby="tab-apply" className={activeTab === 'apply' ? 'block' : 'hidden'}>
               <div className="max-w-2xl mx-auto">
-                <div className="glass-card p-6" style={{ '--border': 'hsl(var(--border))' }}>
+                <div className="glass-card p-6">
                   <h3 className="text-xl font-semibold mb-2" style={{ color: 'hsl(var(--text-primary))' }}>Submit Your Application</h3>
                   <p className="mb-6" style={{ color: 'hsl(var(--text-secondary))' }}>
                     Fill out the form below to apply for this position. You'll need your CV/resume ready to upload.
@@ -304,7 +304,7 @@ function SchoolVacanciesTenant({ tenantSlug, currentVacancyId }: { tenantSlug: s
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch(`/api/public/vacancies?tenant=${tenantSlug}&limit=4`)
+    fetch(`/api/public/vacancies?tenant=${encodeURIComponent(tenantSlug)}&limit=4`)
       .then(res => res.json())
       .then(data => {
         const filtered = (data.vacancies || []).filter((v: JobVacancy) => v.id !== currentVacancyId);
@@ -318,7 +318,7 @@ function SchoolVacanciesTenant({ tenantSlug, currentVacancyId }: { tenantSlug: s
     return (
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4" aria-busy="true">
         {Array.from({ length: 3 }).map((_, i) => (
-          <div key={i} className="glass-card p-6 animate-pulse" style={{ '--border': 'hsl(var(--border))' }}>
+          <div key={i} className="glass-card p-6 animate-pulse">
             <div className="h-4 bg-gray-200 rounded w-3/4 mb-4" style={{ backgroundColor: 'hsl(var(--bg-tertiary))' }} />
             <div className="h-4 bg-gray-200 rounded w-1/2" style={{ backgroundColor: 'hsl(var(--bg-tertiary))' }} />
           </div>
@@ -428,7 +428,7 @@ function ApplyModal({ vacancy, onClose }: { vacancy: JobVacancy; onClose: () => 
   if (success) {
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50" onClick={onClose} role="dialog" aria-modal="true" aria-labelledby="modal-title">
-        <div className="glass-card p-8 max-w-md w-full text-center" style={{ '--border': 'hsl(var(--border))' }} onClick={e => e.stopPropagation()}>
+        <div className="glass-card p-8 max-w-md w-full text-center" onClick={e => e.stopPropagation()}>
           <div className="w-16 h-16 mx-auto mb-4 rounded-full flex items-center justify-center" style={{ backgroundColor: 'hsl(var(--emerald-500) / 0.15)' }}>
             <svg className="w-8 h-8" style={{ color: 'hsl(var(--emerald-500))' }} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7"/></svg>
           </div>
@@ -441,7 +441,7 @@ function ApplyModal({ vacancy, onClose }: { vacancy: JobVacancy; onClose: () => 
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50" onClick={onClose} role="dialog" aria-modal="true" aria-labelledby="modal-title">
-      <div className="glass-card max-w-2xl w-full max-h-[90vh] overflow-y-auto" style={{ '--border': 'hsl(var(--border))' }} onClick={e => e.stopPropagation()}>
+      <div className="glass-card max-w-2xl w-full max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
         <div className="p-6 border-b" style={{ borderColor: 'hsl(var(--border))' }}>
           <div className="flex items-center justify-between">
             <h3 id="modal-title" className="text-lg font-semibold" style={{ color: 'hsl(var(--text-primary))' }}>
@@ -574,8 +574,9 @@ function ApplyModal({ vacancy, onClose }: { vacancy: JobVacancy; onClose: () => 
               <div className="flex justify-end pt-4">
                 <button
                   type="button"
-                  onClick={() => setStep(2)}
-                  disabled={!validateStep(1)}
+                  onClick={() => {
+                    if (validateStep(1)) setStep(2);
+                  }}
                   className="px-6 py-2 rounded-lg font-medium transition-colors"
                   style={{
                     backgroundColor: 'hsl(var(--accent))',

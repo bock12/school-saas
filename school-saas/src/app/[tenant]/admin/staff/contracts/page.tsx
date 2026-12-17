@@ -5,12 +5,13 @@
 
 import Link from 'next/link';
 import { Plus, AlertTriangle } from 'lucide-react';
+import { requireSchoolAdmin } from '@/lib/auth/guards';
 import { getExpiringContracts } from '@/lib/actions/staff';
 import { HCMHeader } from '../_components/hcm-header';
 import { ContractsTableClient } from '../_components/contracts-table-client';
 import type { ExpiringContract } from '@/lib/types/staff';
 
-export const revalidate = 300;
+export const dynamic = 'force-dynamic';
 
 export default async function ContractsPage({
   params,
@@ -23,8 +24,10 @@ export default async function ContractsPage({
     return null;
   }
 
+  const { school } = await requireSchoolAdmin(tenant);
+
   // Fetch expiring contracts from server
-  const { contracts } = await getExpiringContracts(tenant, 30, 20);
+  const { contracts } = await getExpiringContracts(school.id, 30, 20);
 
   const expiringCount = contracts.length;
   const today = new Date();

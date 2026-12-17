@@ -1,5 +1,6 @@
 import { createClient } from '@/lib/supabase/server';
 import { redirect } from 'next/navigation';
+import { isValidTenantSlug, supportsSubdomainRouting, tenantPath } from '@/lib/tenant-url';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -19,8 +20,10 @@ export async function requireSuperAdmin() {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
 
+  const adminLoginPath = supportsSubdomainRouting() ? '/login' : '/super-admin/login';
+
   if (!user) {
-    redirect('/login');
+    redirect(adminLoginPath);
   }
 
   const { data: profile } = await supabase
@@ -31,7 +34,7 @@ export async function requireSuperAdmin() {
 
   if (!profile || profile.role !== 'super_admin') {
     await supabase.auth.signOut();
-    redirect('/login');
+    redirect(adminLoginPath);
   }
 
   return { user, profile };
@@ -58,17 +61,19 @@ export async function requireTenantRole(tenantSlug: string, allowedRoles?: Tenan
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
 
-  let profile: any = null;
-  let profileError: any = null;
-  if (user) {
-    const res = await supabase
-      .from('profiles')
-      .select('id, full_name, role, tenant_id, requires_password_change')
-      .eq('id', user.id)
-      .single();
-    profile = res.data;
-    profileError = res.error;
+  const fallbackLoginPath = isValidTenantSlug(tenantSlug)
+    ? tenantPath(tenantSlug, '/login')
+    : '/login';
+
+  if (!user) {
+    redirect(fallbackLoginPath);
   }
+
+  const { data: profile, error: profileError } = await supabase
+    .from('profiles')
+    .select('id, full_name, role, tenant_id, requires_password_change')
+    .eq('id', user.id)
+    .single();
 
   const { data: school } = await supabase
     .from('tenants')
@@ -76,18 +81,14 @@ export async function requireTenantRole(tenantSlug: string, allowedRoles?: Tenan
     .eq('slug', tenantSlug)
     .single();
 
-  if (!user || profileError || !profile) {
-    if (user) {
-      await supabase.auth.signOut();
-    }
-    redirect(`/login`);
+  if (profileError || !profile) {
+    await supabase.auth.signOut();
+    redirect(fallbackLoginPath);
   }
 
-  // Force password reset pipeline
-  // Use root-relative /set-password because the app uses subdomain routing —
-  // the tenant is already in the subdomain, so we must NOT repeat it in the path.
+  // Force password reset pipeline (proxy strips the slug prefix in subdomain mode)
   if (profile.requires_password_change) {
-    redirect(`/set-password`);
+    redirect(school ? tenantPath(tenantSlug, '/set-password') : '/login');
   }
 
   // ── Tenant isolation ─────────────────────────────────────────────────────
@@ -104,14 +105,14 @@ export async function requireTenantRole(tenantSlug: string, allowedRoles?: Tenan
 
   if (!school || (!isSuperAdmin && !isDirectMember && !isOrgAdminOfParent)) {
     await supabase.auth.signOut();
-    redirect(`/login`);
+    redirect(school ? tenantPath(tenantSlug, '/login') : '/login');
   }
 
   // ── Role check ────────────────────────────────────────────────────────────
   // super_admin and org_admin bypass role checks — they can see everything
   const bypassRoleCheck = isSuperAdmin || profile.role === 'org_admin';
   if (allowedRoles && !bypassRoleCheck && !allowedRoles.includes(profile.role as TenantRole)) {
-    redirect(`/`);
+    redirect(tenantPath(tenantSlug));
   }
 
   return { user, profile, school };

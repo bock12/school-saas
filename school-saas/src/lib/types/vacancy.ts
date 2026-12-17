@@ -47,7 +47,7 @@ export interface JobVacancy {
   department?: {
     id: string;
     name: string;
-    code: string;
+    code?: string | null;
   } | null;
   tenant?: {
     id: string;
@@ -112,7 +112,7 @@ export interface VacancyWithRelations extends JobVacancy {
   department: {
     id: string;
     name: string;
-    code: string;
+    code?: string | null;
   } | null;
   tenant: {
     id: string;

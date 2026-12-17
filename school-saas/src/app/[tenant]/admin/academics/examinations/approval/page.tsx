@@ -1,25 +1,14 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { ShieldCheck, Search, CheckCircle2, Loader2, AlertTriangle } from 'lucide-react';
-import { getExamApprovals, approveExamResult, getExamSessions } from '@/app/actions/examinations';
-
-interface ExamApproval {
-  id: string;
-  session_id: string;
-  subject_id: string;
-  subject_name: string;
-  class_name: string;
-  marks_entered_by: string;
-  hod_reviewed: boolean;
-  hod_reviewed_by: string | null;
-  hod_reviewed_at: string | null;
-  vp_approved: boolean;
-  vp_approved_by: string | null;
-  vp_approved_at: string | null;
-  status: string;
-  created_at: string;
-}
+import { useParams } from 'next/navigation';
+import { ShieldCheck, CheckCircle2, Loader2, AlertTriangle } from 'lucide-react';
+import {
+  getExamApprovals,
+  approveExamResult,
+  getExamSessions,
+  type ExamApprovalRecord,
+} from '@/app/actions/examinations';
 
 interface ExamSession {
   id: string;
@@ -27,10 +16,10 @@ interface ExamSession {
 }
 
 export default function ApprovalWorkflowPage() {
-  const params = new URLSearchParams(window.location.search);
-  const tenant = params.get('tenant') || '';
+  const params = useParams();
+  const tenant = typeof params?.tenant === 'string' ? params.tenant : '';
 
-  const [approvals, setApprovals] = useState<ExamApproval[]>([]);
+  const [approvals, setApprovals] = useState<ExamApprovalRecord[]>([]);
   const [sessions, setSessions] = useState<ExamSession[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -38,17 +27,26 @@ export default function ApprovalWorkflowPage() {
   const [approving, setApproving] = useState<string | null>(null);
 
   const fetchSessions = async () => {
+    if (!tenant) {
+      setLoading(false);
+      return;
+    }
     const result = await getExamSessions(tenant);
     if (result.success) {
       setSessions(result.data);
-      if (result.data.length > 0 && !selectedSession) {
-        setSelectedSession(result.data[0].id);
+      if (result.data.length > 0) {
+        setSelectedSession((prev) => prev || result.data[0].id);
+      } else {
+        setLoading(false);
       }
+    } else {
+      setError(result.error || 'Failed to load sessions');
+      setLoading(false);
     }
   };
 
   const fetchApprovals = async () => {
-    if (!selectedSession) return;
+    if (!tenant || !selectedSession) return;
     setLoading(true);
     setError(null);
     const result = await getExamApprovals(tenant, selectedSession);
@@ -68,7 +66,7 @@ export default function ApprovalWorkflowPage() {
     fetchApprovals();
   }, [selectedSession, tenant]);
 
-  const handleApprove = async (id: string, role: 'hod' | 'vp') => {
+  const handleApprove = async (id: string, role: 'hod' | 'principal') => {
     setApproving(id);
     const result = await approveExamResult(tenant, id, role);
     if (result.success) {
@@ -79,9 +77,9 @@ export default function ApprovalWorkflowPage() {
     setApproving(null);
   };
 
-  const getStatus = (approval: ExamApproval) => {
-    if (approval.vp_approved) return { label: 'Approved & Signed', color: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/20', next: 'Published' };
-    if (approval.hod_reviewed) return { label: 'HOD Moderated', color: 'bg-blue-500/15 text-blue-400 border-blue-500/20', next: 'VP Academic sign-off' };
+  const getStatus = (approval: ExamApprovalRecord) => {
+    if (approval.principal_approved) return { label: 'Approved & Signed', color: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/20', next: 'Published' };
+    if (approval.hod_approved) return { label: 'HOD Moderated', color: 'bg-blue-500/15 text-blue-400 border-blue-500/20', next: 'Principal sign-off' };
     return { label: 'Pending HOD Review', color: 'bg-amber-500/15 text-amber-400 border-amber-500/20', next: 'HOD Review' };
   };
 
@@ -144,13 +142,13 @@ export default function ApprovalWorkflowPage() {
                       </span>
                     </td>
                     <td className="px-5 py-3.5 text-right">
-                      {!row.vp_approved && (
+                      {!row.principal_approved && (
                         <button
-                          onClick={() => handleApprove(row.id, row.hod_reviewed ? 'vp' : 'hod')}
+                          onClick={() => handleApprove(row.id, row.hod_approved ? 'principal' : 'hod')}
                           disabled={approving === row.id}
                           className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 hover:bg-emerald-500 hover:text-white transition-all text-xs font-semibold disabled:opacity-50"
                         >
-                          <CheckCircle2 className="w-3.5 h-3.5" /> {row.hod_reviewed ? 'VP Approve' : 'HOD Approve'}
+                          <CheckCircle2 className="w-3.5 h-3.5" /> {row.hod_approved ? 'Principal Approve' : 'HOD Approve'}
                         </button>
                       )}
                     </td>

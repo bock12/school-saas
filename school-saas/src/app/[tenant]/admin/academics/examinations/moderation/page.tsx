@@ -1,26 +1,13 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { ClipboardList, Plus, Search, HelpCircle, CheckCircle2, Loader2, AlertTriangle } from 'lucide-react';
-import { getExamMalpractices, getExamSessions } from '@/app/actions/examinations';
-
-interface ExamMalpractice {
-  id: string;
-  session_id: string;
-  student_id: string;
-  student_name: string;
-  exam_schedule_id: string;
-  subject_name: string;
-  class_name: string;
-  incident_type: string;
-  description: string;
-  reported_by: string;
-  status: string;
-  resolution: string | null;
-  resolved_by: string | null;
-  resolved_at: string | null;
-  created_at: string;
-}
+import { useParams } from 'next/navigation';
+import { ClipboardList, Search, Loader2, AlertTriangle } from 'lucide-react';
+import {
+  getExamMalpractices,
+  getExamSessions,
+  type ExamMalpracticeRecord,
+} from '@/app/actions/examinations';
 
 interface ExamSession {
   id: string;
@@ -28,10 +15,10 @@ interface ExamSession {
 }
 
 export default function ModerationPage() {
-  const params = new URLSearchParams(window.location.search);
-  const tenant = params.get('tenant') || '';
+  const params = useParams();
+  const tenant = typeof params?.tenant === 'string' ? params.tenant : '';
 
-  const [malpractices, setMalpractices] = useState<ExamMalpractice[]>([]);
+  const [malpractices, setMalpractices] = useState<ExamMalpracticeRecord[]>([]);
   const [sessions, setSessions] = useState<ExamSession[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -39,20 +26,27 @@ export default function ModerationPage() {
   const [search, setSearch] = useState('');
 
   const fetchSessions = async () => {
+    if (!tenant) {
+      setLoading(false);
+      return;
+    }
     const result = await getExamSessions(tenant);
     if (result.success) {
       setSessions(result.data);
-      if (result.data.length > 0 && !selectedSession) {
-        setSelectedSession(result.data[0].id);
+      if (result.data.length > 0) {
+        setSelectedSession((prev) => prev || result.data[0].id);
       }
     }
   };
 
   const fetchMalpractices = async () => {
-    if (!selectedSession) return;
+    if (!tenant) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
-    const result = await getExamMalpractices(tenant, selectedSession);
+    const result = await getExamMalpractices(tenant);
     if (result.success) {
       setMalpractices(result.data);
     } else {
@@ -63,17 +57,18 @@ export default function ModerationPage() {
 
   useEffect(() => {
     fetchSessions();
+    fetchMalpractices();
   }, [tenant]);
 
-  useEffect(() => {
-    fetchMalpractices();
-  }, [selectedSession, tenant]);
-
-  const filtered = malpractices.filter(m =>
-    m.student_name.toLowerCase().includes(search.toLowerCase()) ||
-    m.subject_name.toLowerCase().includes(search.toLowerCase()) ||
-    m.incident_type.toLowerCase().includes(search.toLowerCase())
-  );
+  const filtered = malpractices.filter((m) => {
+    if (selectedSession && m.session_id && m.session_id !== selectedSession) return false;
+    const q = search.toLowerCase();
+    return (
+      m.student_name.toLowerCase().includes(q) ||
+      m.subject_name.toLowerCase().includes(q) ||
+      m.offense_type.toLowerCase().includes(q)
+    );
+  });
 
   if (loading) {
     return (
@@ -135,22 +130,24 @@ export default function ModerationPage() {
               <div className="flex items-start justify-between pb-3 border-b border-[hsl(var(--border))]">
                 <div>
                   <h3 className="text-base font-bold text-[hsl(var(--text-primary))]">{row.subject_name}</h3>
-                  <p className="text-xs text-[hsl(var(--text-tertiary))] mt-1">Student: {row.student_name} • Class: {row.class_name}</p>
+                  <p className="text-xs text-[hsl(var(--text-tertiary))] mt-1">
+                    Student: {row.student_name}{row.candidate_no ? ` • Candidate: ${row.candidate_no}` : ''}{row.hall_name ? ` • Hall: ${row.hall_name}` : ''}
+                  </p>
                 </div>
                 <span className={`text-[10px] font-bold px-2 py-0.5 rounded ${
                   row.status === 'Investigating' ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20' :
                   row.status === 'Resolved' ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' :
                   'bg-rose-500/10 text-rose-400 border border-rose-500/20'
                 }`}>
-                  {row.incident_type}: {row.status}
+                  {row.offense_type}: {row.status}
                 </span>
               </div>
 
               <p className="text-xs text-[hsl(var(--text-secondary))] leading-relaxed">
-                <span className="font-medium">Incident:</span> {row.description}
+                <span className="font-medium">Incident:</span> {row.description || 'No description provided'}
               </p>
               <p className="text-xs text-[hsl(var(--text-secondary))] leading-relaxed">
-                <span className="font-medium">Reported by:</span> {row.reported_by} • <span className="font-medium">Resolution:</span> {row.resolution || 'Pending'}
+                <span className="font-medium">Reported:</span> {row.reported_at ? new Date(row.reported_at).toLocaleDateString() : 'Unknown'} • <span className="font-medium">Status:</span> {row.status}
               </p>
 
               <div className="flex gap-2 pt-2">

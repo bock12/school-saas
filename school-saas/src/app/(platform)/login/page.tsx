@@ -2,18 +2,18 @@
 
 import { useState, useEffect } from 'react';
 import { createClient } from '@/lib/supabase/client';
-import { useRouter } from 'next/navigation';
+import { loginToTenant } from '@/app/[tenant]/login/actions';
 import {
   GraduationCap, Mail, Lock, ArrowRight, Loader2, AlertCircle, CheckCircle2,
   Sparkles, Shield, Building2, School, ChevronDown, X, Search
 } from 'lucide-react';
 import Link from 'next/link';
 import { APP_NAME } from '@/lib/constants';
+import { buildTenantUrl, sanitizeRelativePath, tenantPath } from '@/lib/tenant-url';
 
 type Tenant = { id: string; name: string; slug: string; type: string; logo_url: string | null };
 
 export default function PlatformLoginPage() {
-  const router = useRouter();
 
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [tenantSearch, setTenantSearch] = useState('');
@@ -48,9 +48,10 @@ export default function PlatformLoginPage() {
     setSuccess(null);
 
     if (mode === 'magic_link') {
+      const nextPath = encodeURIComponent(tenantPath(selectedTenant.slug, '/dashboard'));
       const { error: otpErr } = await supabase.auth.signInWithOtp({
         email: identifier,
-        options: { emailRedirectTo: `${window.location.origin}/api/auth/callback` }
+        options: { emailRedirectTo: `${window.location.origin}/api/auth/callback?next=${nextPath}` }
       });
       if (otpErr) setError(otpErr.message);
       else setSuccess('Magic link sent! Check your email to complete login.');
@@ -58,37 +59,45 @@ export default function PlatformLoginPage() {
       return;
     }
 
-    // Password login — delegate to tenant login action
-    const { error: signInErr } = await supabase.auth.signInWithPassword({
-      email: identifier,
-      password,
-    });
+    // Password login — delegate to tenant login server action so tenant/role
+    // checks, phone/ID lookup, and HTTPS partitioned session cookies stay unified.
+    const formData = new FormData();
+    formData.append('identifier', identifier);
+    formData.append('password', password);
 
-    if (signInErr) {
-      setError(signInErr.message === 'Invalid login credentials'
-        ? 'Incorrect email or password. Please try again.'
-        : signInErr.message);
+    try {
+      const res = await loginToTenant(selectedTenant.slug, formData);
+      if (res?.error) {
+        setError(res.error);
+        setLoading(false);
+        return;
+      }
+
+      if (res?.redirectTo) {
+        const targetUrl = buildTenantUrl(selectedTenant.slug, '/dashboard');
+        if (targetUrl.startsWith('/')) {
+          window.location.replace(sanitizeRelativePath(res.redirectTo, targetUrl));
+        } else {
+          window.location.assign(targetUrl);
+        }
+        return;
+      }
+
+      setError('Unable to complete sign-in. Please try again.');
       setLoading(false);
-      return;
+    } catch {
+      setError('Unable to reach the sign-in service. Please try again.');
+      setLoading(false);
     }
-
-    // After successful auth, redirect to the tenant's dashboard
-    const tenantBase = typeof window !== 'undefined'
-      ? `${window.location.protocol}//${selectedTenant.slug}.${window.location.hostname.replace(/^(www\.|admin\.)/, '')}${window.location.port ? `:${window.location.port}` : ''}`
-      : `/${selectedTenant.slug}`;
-
-    window.location.href = `${tenantBase}/dashboard`;
   };
 
   const handleGoogleLogin = async () => {
     if (!selectedTenant) { setError('Please select your school or organization first.'); return; }
-    const tenantBase = typeof window !== 'undefined'
-      ? `${window.location.protocol}//${selectedTenant.slug}.${window.location.hostname.replace(/^(www\.|admin\.)/, '')}${window.location.port ? `:${window.location.port}` : ''}`
-      : '';
+    const nextPath = encodeURIComponent(tenantPath(selectedTenant.slug, '/dashboard'));
     const supabase = createClient();
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
-      options: { redirectTo: `${window.location.origin}/api/auth/callback?next=${tenantBase}/dashboard` }
+      options: { redirectTo: `${window.location.origin}/api/auth/callback?next=${nextPath}` }
     });
     if (error) setError(error.message);
   };

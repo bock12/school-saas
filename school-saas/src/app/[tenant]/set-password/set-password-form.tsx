@@ -1,9 +1,9 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import { useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { Lock, Eye, EyeOff, CheckCircle2, Loader2, ShieldCheck } from 'lucide-react';
+import { sanitizeRelativePath, tenantPath } from '@/lib/tenant-url';
 
 interface SetPasswordFormProps {
   tenantSlug: string;
@@ -17,7 +17,6 @@ export function SetPasswordForm({ tenantSlug, tenantName }: SetPasswordFormProps
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
-  const router = useRouter();
   const supabase = createClient();
 
   // Password strength checks
@@ -53,16 +52,17 @@ export function SetPasswordForm({ tenantSlug, tenantName }: SetPasswordFormProps
       return;
     }
 
-    let targetPath = '/admin';
+    let targetPath = tenantPath(tenantSlug, '/admin');
     if (authData.user) {
       const { data: prof } = await supabase.from('profiles').select('role').eq('id', authData.user.id).single();
       await supabase.from('profiles').update({ requires_password_change: false }).eq('id', authData.user.id);
 
       if (prof?.role === 'super_admin') targetPath = '/super-admin';
-      else if (prof?.role === 'teacher') targetPath = '/teacher';
-      else if (prof?.role === 'student') targetPath = '/student';
-      else if (prof?.role === 'parent') targetPath = '/parent';
-      else targetPath = '/admin';
+      else if (prof?.role === 'teacher') targetPath = tenantPath(tenantSlug, '/teacher');
+      else if (prof?.role === 'student') targetPath = tenantPath(tenantSlug, '/student');
+      else if (prof?.role === 'parent') targetPath = tenantPath(tenantSlug, '/parent');
+      else if (prof?.role === 'exam_officer') targetPath = tenantPath(tenantSlug, '/exam-office');
+      else targetPath = tenantPath(tenantSlug, '/admin');
 
       const userIdent = authData.user.email || authData.user.phone || '';
       if (userIdent) {
@@ -73,7 +73,7 @@ export function SetPasswordForm({ tenantSlug, tenantName }: SetPasswordFormProps
 
     setSuccess(true);
     setTimeout(() => {
-      router.replace(targetPath);
+      window.location.replace(sanitizeRelativePath(targetPath, '/'));
     }, 1800);
   };
 

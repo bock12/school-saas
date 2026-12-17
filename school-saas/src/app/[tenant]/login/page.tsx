@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server';
 import { getPgPool } from '@/lib/db/pg-fallback';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { TenantLoginForm } from './login-form';
+import { tenantPath } from '@/lib/tenant-url';
 
 export default async function TenantLoginPage({
   params,
@@ -29,7 +30,7 @@ export default async function TenantLoginPage({
       .single();
 
     if (profile && school && profile.tenant_id === school.id && !profile.requires_password_change) {
-      redirect(`/${tenant}/dashboard`);
+      redirect(tenantPath(tenant, '/dashboard'));
     }
   }
 

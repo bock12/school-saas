@@ -2,6 +2,7 @@
 
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
+import { buildTenantAuthCallbackUrl } from '@/lib/tenant-url';
 
 // Reusing AdminRole type pattern
 export type AppRole = 'super_admin' | 'org_admin' | 'school_admin' | 'teacher' | 'student' | 'parent' | 'exam_officer';
@@ -276,11 +277,8 @@ export async function sendPasswordReset(email: string, tenantSlug: string) {
     return { success: false, error: access.error ?? 'Password reset is not allowed.' };
   }
 
-  const appDomain = process.env.NEXT_PUBLIC_APP_DOMAIN ?? 'localhost:3000';
-  const protocol = appDomain.includes('localhost') ? 'http' : 'https';
-  
   // Redirect to the tenant's password reset page
-  const redirectTo = `${protocol}://${tenantSlug}.${appDomain}/api/auth/callback?next=/set-password`;
+  const redirectTo = buildTenantAuthCallbackUrl(tenantSlug, '/set-password');
 
   const { error } = await supabaseAdmin.auth.resetPasswordForEmail(email, {
     redirectTo

@@ -3,7 +3,7 @@
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getPgPool } from '@/lib/db/pg-fallback';
-import { redirect } from 'next/navigation';
+import { tenantPath } from '@/lib/tenant-url';
 
 /**
  * Generate a secure temporary password (12 chars: uppercase, lowercase, number, special)
@@ -24,7 +24,10 @@ function generateSecureTempPassword(): string {
   return pwd;
 }
 
-export async function loginToTenant(tenantSlug: string, formData: FormData) {
+export async function loginToTenant(
+  tenantSlug: string,
+  formData: FormData
+): Promise<{ error?: string; redirectTo?: string }> {
   const identifier = (formData.get('identifier') || formData.get('email')) as string;
   const password = formData.get('password') as string;
 
@@ -77,7 +80,7 @@ export async function loginToTenant(tenantSlug: string, formData: FormData) {
         .single();
 
       if (saProfile?.role === 'super_admin') {
-        redirect('/super-admin');
+        return { redirectTo: '/super-admin' };
       } else {
         await supabase.auth.signOut();
         return { error: 'Access denied. Account is not a Super Administrator.' };
@@ -262,7 +265,7 @@ export async function loginToTenant(tenantSlug: string, formData: FormData) {
       // Sign in directly - password already verified
       const { error: signInErr } = await supabase.auth.signInWithPassword({ email: studentEmail, password });
       if (!signInErr) {
-        redirect(`/student`);
+        return { redirectTo: tenantPath(tenantSlug, '/student') };
       } else {
         return { error: 'Could not sign in. Please contact your school administrator.' };
       }
@@ -289,7 +292,7 @@ export async function loginToTenant(tenantSlug: string, formData: FormData) {
       // Sign in directly - password already verified
       const { error: signInErr } = await supabase.auth.signInWithPassword({ email: parentEmail, password });
       if (!signInErr) {
-        redirect(`/parent`);
+        return { redirectTo: tenantPath(tenantSlug, '/parent') };
       } else {
         return { error: 'Could not sign in. Please contact your school administrator.' };
       }
@@ -399,7 +402,7 @@ export async function loginToTenant(tenantSlug: string, formData: FormData) {
 
   // Force password change pipeline for first-time logins
   if (profile.requires_password_change) {
-    redirect(`/set-password`);
+    return { redirectTo: tenantPath(tenantSlug, '/set-password') };
   }
 
   if (profile.role !== 'super_admin' && profile.tenant_id !== tenant.id) {
@@ -428,29 +431,27 @@ export async function loginToTenant(tenantSlug: string, formData: FormData) {
     }
 
     if (targetTenantSlug) {
-      let rolePath = `/${targetTenantSlug}/admin`;
-      if (profile.role === 'teacher') rolePath = `/${targetTenantSlug}/teacher`;
-      if (profile.role === 'student') rolePath = `/${targetTenantSlug}/student`;
-      if (profile.role === 'parent') rolePath = `/${targetTenantSlug}/parent`;
-      redirect(rolePath);
+      let rolePath = tenantPath(targetTenantSlug, '/admin');
+      if (profile.role === 'teacher') rolePath = tenantPath(targetTenantSlug, '/teacher');
+      if (profile.role === 'student') rolePath = tenantPath(targetTenantSlug, '/student');
+      if (profile.role === 'parent') rolePath = tenantPath(targetTenantSlug, '/parent');
+      if (profile.role === 'exam_officer') rolePath = tenantPath(targetTenantSlug, '/exam-office');
+      return { redirectTo: rolePath };
     }
   }
 
-  let rolePath = `/admin`;
-  if (profile.role === 'super_admin') rolePath = `/super-admin`;
-  if (profile.role === 'teacher') rolePath = `/teacher`;
-  if (profile.role === 'student') rolePath = `/student`;
-  if (profile.role === 'parent') rolePath = `/parent`;
+  let rolePath = tenantPath(tenantSlug, '/admin');
+  if (profile.role === 'super_admin') rolePath = '/super-admin';
+  if (profile.role === 'teacher') rolePath = tenantPath(tenantSlug, '/teacher');
+  if (profile.role === 'student') rolePath = tenantPath(tenantSlug, '/student');
+  if (profile.role === 'parent') rolePath = tenantPath(tenantSlug, '/parent');
+  if (profile.role === 'exam_officer') rolePath = tenantPath(tenantSlug, '/exam-office');
 
-  redirect(rolePath);
+  return { redirectTo: rolePath };
 }
 
-export async function signOut(tenantSlug?: string) {
+export async function signOut(tenantSlug?: string): Promise<{ redirectTo: string }> {
   const supabase = await createClient();
   await supabase.auth.signOut();
-  if (tenantSlug) {
-    redirect(`/${tenantSlug}/login`);
-  } else {
-    redirect('/');
-  }
+  return { redirectTo: tenantSlug ? tenantPath(tenantSlug, '/login') : '/' };
 }

@@ -50,22 +50,22 @@ export function ActionCenterClient({
 
   const handleRenewContract = async (teacherId: string) => {
     setActionInProgress(teacherId);
-    await reviewContract(teacherId, tenant, 'renew');
-    setProcessedContracts(prev => [...prev, teacherId]);
+    const result = await reviewContract(teacherId, tenant, 'renew');
+    if (result.success) setProcessedContracts(prev => [...prev, teacherId]);
     setActionInProgress(null);
   };
 
   const handleExtendContract = async (teacherId: string) => {
     setActionInProgress(teacherId);
-    await reviewContract(teacherId, tenant, 'extend');
-    setProcessedContracts(prev => [...prev, teacherId]);
+    const result = await reviewContract(teacherId, tenant, 'extend');
+    if (result.success) setProcessedContracts(prev => [...prev, teacherId]);
     setActionInProgress(null);
   };
 
   const handleTerminateContract = async (teacherId: string) => {
     setActionInProgress(teacherId);
-    await reviewContract(teacherId, tenant, 'terminate');
-    setProcessedContracts(prev => [...prev, teacherId]);
+    const result = await reviewContract(teacherId, tenant, 'terminate');
+    if (result.success) setProcessedContracts(prev => [...prev, teacherId]);
     setActionInProgress(null);
   };
 

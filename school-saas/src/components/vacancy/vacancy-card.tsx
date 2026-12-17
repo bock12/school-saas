@@ -56,15 +56,6 @@ export function VacancyCard({
   const cardContent = (
     <div
       className={`glass-card animate-fade-in ${variant === 'featured' ? 'p-6' : 'p-4'} ${variant === 'compact' ? 'p-3' : ''}`}
-      style={{
-        '--border': 'hsl(var(--border))',
-        '--bg-secondary': 'hsl(var(--bg-secondary))',
-        '--bg-tertiary': 'hsl(var(--bg-tertiary))',
-        '--text-primary': 'hsl(var(--text-primary))',
-        '--text-secondary': 'hsl(var(--text-secondary))',
-        '--text-tertiary': 'hsl(var(--text-tertiary))',
-        '--accent': 'hsl(var(--accent))',
-      }}
       onClick={onClick}
       role={onClick ? 'button' : undefined}
       tabIndex={onClick ? 0 : undefined}

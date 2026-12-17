@@ -9,7 +9,7 @@ import {
   Sliders, MessageSquare, Megaphone, Activity, HelpCircle, Copy,
   Check, ArrowRight, Upload, Image as ImageIcon, ExternalLink, RefreshCw,
   FolderPlus, Grid, AlignLeft, Send, BarChart3, School, Users, Zap,
-  CreditCard, X, AlertTriangle, FileText, CheckSquare, Lock, Bookmark
+  CreditCard, X, AlertTriangle, FileText, CheckSquare, Lock, Bookmark, Briefcase
 } from 'lucide-react';
 import {
   getLandingPageSections,
@@ -71,8 +71,8 @@ const BLOCK_TYPE_META: Record<BlockType, { label: string; icon: React.ComponentT
   cta_banner: { label: 'Call-to-Action Banner', icon: Megaphone, description: 'Full-width vibrant banner designed to maximize conversion' },
   rich_text: { label: 'Rich Text / Article', icon: FileText, description: 'Prose article section for institutional announcements or policies' },
   gallery: { label: 'Photo Gallery', icon: ImageIcon, description: 'Grid of campus photos, facilities, and academic activities' },
+  vacancies: { label: 'Job Vacancies', icon: Briefcase, description: 'Featured open teaching and staff positions across registered schools' },
   custom_html: { label: 'Custom HTML / Widget Embed', icon: Code, description: 'Raw embedded HTML, iframes, or custom third-party widgets' },
-  vacancies: { label: 'Job Vacancies', icon: Layers, description: 'Published recruitment opportunities and application listings' },
 };
 
 export default function SuperAdminCmsDashboardPage() {

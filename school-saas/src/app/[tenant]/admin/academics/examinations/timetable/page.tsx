@@ -1,23 +1,16 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { Clock, Search, AlertTriangle, CheckCircle2, Loader2, Plus, Edit2, Trash2, Calendar } from 'lucide-react';
-import { getExamSchedules, createExamSchedule, updateExamSchedule, deleteExamSchedule, getExamSessions } from '@/app/actions/examinations';
-
-interface ExamSchedule {
-  id: string;
-  session_id: string;
-  class_name: string;
-  subject_id: string;
-  subject_name: string;
-  exam_date: string;
-  start_time: string;
-  end_time: string;
-  room_number: string;
-  invigilator_name: string | null;
-  status: string;
-  created_at: string;
-}
+import { useParams } from 'next/navigation';
+import { Clock, AlertTriangle, Loader2, Plus, Edit2, Trash2, Calendar } from 'lucide-react';
+import {
+  getExamSchedules,
+  createExamSchedule,
+  updateExamSchedule,
+  deleteExamSchedule,
+  getExamSessions,
+  type ExamScheduleRecord,
+} from '@/app/actions/examinations';
 
 interface ExamSession {
   id: string;
@@ -25,10 +18,10 @@ interface ExamSession {
 }
 
 export default function TimetablePage() {
-  const params = new URLSearchParams(window.location.search);
-  const tenant = params.get('tenant') || '';
+  const params = useParams();
+  const tenant = typeof params?.tenant === 'string' ? params.tenant : '';
 
-  const [schedules, setSchedules] = useState<ExamSchedule[]>([]);
+  const [schedules, setSchedules] = useState<ExamScheduleRecord[]>([]);
   const [sessions, setSessions] = useState<ExamSession[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -49,17 +42,26 @@ export default function TimetablePage() {
   });
 
   const fetchSessions = async () => {
+    if (!tenant) {
+      setLoading(false);
+      return;
+    }
     const result = await getExamSessions(tenant);
     if (result.success) {
       setSessions(result.data);
-      if (result.data.length > 0 && !selectedSession) {
-        setSelectedSession(result.data[0].id);
+      if (result.data.length > 0) {
+        setSelectedSession((prev) => prev || result.data[0].id);
+      } else {
+        setLoading(false);
       }
+    } else {
+      setError(result.error || 'Failed to load sessions');
+      setLoading(false);
     }
   };
 
   const fetchSchedules = async () => {
-    if (!selectedSession) return;
+    if (!tenant || !selectedSession) return;
     setLoading(true);
     setError(null);
     const result = await getExamSchedules(tenant, selectedSession);
@@ -82,7 +84,11 @@ export default function TimetablePage() {
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setCreating(true);
-    const result = await createExamSchedule(tenant, newSchedule);
+    const result = await createExamSchedule(tenant, {
+      ...newSchedule,
+      session_id: newSchedule.session_id || selectedSession,
+      subject_id: newSchedule.subject_id || null,
+    });
     if (result.success) {
       setCreating(false);
       setNewSchedule({ session_id: selectedSession, class_name: '', subject_id: '', subject_name: '', exam_date: '', start_time: '', end_time: '', room_number: '', invigilator_name: '', status: 'Scheduled' });
@@ -188,7 +194,7 @@ export default function TimetablePage() {
                       <label className="block text-xs text-[hsl(var(--text-tertiary))] mb-1">Date</label>
                       <input
                         type="date"
-                        defaultValue={row.exam_date}
+                        defaultValue={row.exam_date ?? ''}
                         onChange={(e) => handleUpdate(row.id, { exam_date: e.target.value })}
                         className="w-full h-9 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
                       />
@@ -197,7 +203,7 @@ export default function TimetablePage() {
                       <label className="block text-xs text-[hsl(var(--text-tertiary))] mb-1">Room</label>
                       <input
                         type="text"
-                        defaultValue={row.room_number}
+                        defaultValue={row.room_number ?? ''}
                         onChange={(e) => handleUpdate(row.id, { room_number: e.target.value })}
                         className="w-full h-9 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
                       />
@@ -206,7 +212,7 @@ export default function TimetablePage() {
                       <label className="block text-xs text-[hsl(var(--text-tertiary))] mb-1">Start Time</label>
                       <input
                         type="time"
-                        defaultValue={row.start_time}
+                        defaultValue={row.start_time ?? ''}
                         onChange={(e) => handleUpdate(row.id, { start_time: e.target.value })}
                         className="w-full h-9 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
                       />
@@ -215,7 +221,7 @@ export default function TimetablePage() {
                       <label className="block text-xs text-[hsl(var(--text-tertiary))] mb-1">End Time</label>
                       <input
                         type="time"
-                        defaultValue={row.end_time}
+                        defaultValue={row.end_time ?? ''}
                         onChange={(e) => handleUpdate(row.id, { end_time: e.target.value })}
                         className="w-full h-9 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
                       />
@@ -263,7 +269,7 @@ export default function TimetablePage() {
                 )}
               </div>
             );
-          })}
+          })
         )}
       </div>
 

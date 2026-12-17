@@ -30,8 +30,8 @@ export function ApplicantsTableClient({ tenant, applications, totalCount }: Appl
 
   const handleReject = async (id: string) => {
     setActionInProgress(id);
-    await reviewApplication(id, 'rejected', 'Candidate not selected');
-    setRejectedIds((current) => [...current, id]);
+    const result = await reviewApplication(id, 'rejected', 'Candidate not selected');
+    if (result.application) setRejectedIds((current) => [...current, id]);
     setActionInProgress(null);
   };
 

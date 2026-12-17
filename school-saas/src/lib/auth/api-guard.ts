@@ -157,10 +157,55 @@ export function apiError(message: string, code: string, status: number): NextRes
  *  6. Pure Canonical Authorization Decision (via evaluateAuthorization)
  *  7. Request-Scoped Lazy Admin Client Access (accessible strictly after authorization passes)
  */
+const STATE_CHANGING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+function parseNormalizedHost(raw: string | null | undefined): string {
+  if (!raw) return '';
+  const first = raw.split(',')[0]?.trim().toLowerCase() ?? '';
+  if (!first || first === 'null') return '';
+  try {
+    const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(first) ? first : `http://${first}`;
+    const parsed = new URL(withScheme);
+    const port = parsed.port && parsed.port !== '80' && parsed.port !== '443' ? `:${parsed.port}` : '';
+    return `${parsed.hostname.toLowerCase()}${port}`;
+  } catch {
+    return '';
+  }
+}
+
+function isCrossOriginMutation(req: NextRequest): boolean {
+  const method = (req?.method || 'GET').toUpperCase();
+  if (!STATE_CHANGING_METHODS.has(method)) {
+    return false;
+  }
+
+  const originHeader = req.headers.get('origin');
+  const expectedHost = parseNormalizedHost(
+    req.headers.get('x-forwarded-host') || req.headers.get('host')
+  );
+
+  if (originHeader !== null) {
+    const originHost = parseNormalizedHost(originHeader);
+    return !originHost || !expectedHost || originHost !== expectedHost;
+  }
+
+  const hasCookie = Boolean(req.headers.get('cookie'));
+  const hasCustomHeader = Boolean(req.headers.get('x-requested-with'));
+  const secFetchSite = req.headers.get('sec-fetch-site')?.toLowerCase();
+  return hasCookie && !hasCustomHeader && secFetchSite !== 'same-origin';
+}
+
 export async function authorizeApiRequest(
   req: NextRequest,
   options: ApiAuthorizationOptions = {}
 ): Promise<ApiAuthorizationResult> {
+  if (isCrossOriginMutation(req)) {
+    return {
+      ok: false,
+      response: apiError('Forbidden: Cross-origin request blocked', 'CSRF_ORIGIN_MISMATCH', 403),
+    };
+  }
+
   const {
     roles,
     permission,

@@ -5,6 +5,7 @@ import { ShieldAlert, ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 
 import { getPgPool } from '@/lib/db/pg-fallback';
+import { getConfiguredAppOrigin, supportsSubdomainRouting } from '@/lib/tenant-url';
 
 export default async function TenantLayout({
   children,
@@ -59,8 +60,7 @@ export default async function TenantLayout({
 
   // If the school slug doesn't exist at all, redirect to the main platform homepage
   if (!school) {
-    const rootUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
-    redirect(rootUrl);
+    redirect(supportsSubdomainRouting() ? getConfiguredAppOrigin() : '/');
   }
 
   // ── Handle suspended schools ──────────────────────────────────

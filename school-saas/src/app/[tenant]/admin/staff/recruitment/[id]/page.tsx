@@ -5,11 +5,12 @@
 
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { requireSchoolAdmin } from '@/lib/auth/guards';
 import { getVacancyById, getAdminVacancies } from '@/lib/actions/vacancies';
 import { HCMHeader } from '../../_components/hcm-header';
 import type { JobVacancy } from '@/lib/types/vacancy';
 
-export const revalidate = 300;
+export const dynamic = 'force-dynamic';
 
 export default async function VacancyDetailPage({
   params
@@ -22,16 +23,18 @@ export default async function VacancyDetailPage({
     return null;
   }
 
+  const { school } = await requireSchoolAdmin(tenant);
+
   // Fetch vacancy details
   const vacancy = await getVacancyById(id);
 
-  if (!vacancy) {
+  if (!vacancy || vacancy.tenant_id !== school.id) {
     notFound();
   }
 
   // Fetch other vacancies for related jobs section
   const { vacancies: otherVacancies } = await getAdminVacancies({
-    tenantId: tenant,
+    tenantId: school.id,
     status: 'published',
     limit: 3
   });

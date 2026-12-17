@@ -2,9 +2,10 @@
 
 import { Shield, Mail, Lock, ArrowRight, Loader2, AlertCircle, Sparkles, CheckCircle2 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { useState, Suspense } from 'react';
 import { loginToTenant } from './actions';
+import { sanitizeRelativePath, tenantPath } from '@/lib/tenant-url';
 
 function LoginFormContent({
   tenantSlug,
@@ -23,7 +24,6 @@ function LoginFormContent({
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
 
-  const router = useRouter();
   const searchParams = useSearchParams();
   const supabase = createClient();
 
@@ -49,14 +49,26 @@ function LoginFormContent({
       formData.append('identifier', identifier);
       formData.append('password', password);
 
-      const res = await loginToTenant(tenantSlug, formData);
-      if (res?.error) {
-        setError(res.error);
+      try {
+        const res = await loginToTenant(tenantSlug, formData);
+        if (res?.error) {
+          setError(res.error);
+          setLoading(false);
+          return;
+        }
+        if (res?.redirectTo) {
+          window.location.replace(sanitizeRelativePath(res.redirectTo, '/'));
+          return;
+        }
+        setError('Unable to complete sign-in. Please try again.');
+        setLoading(false);
+      } catch {
+        setError('Unable to reach the sign-in service. Please try again.');
         setLoading(false);
       }
     } else {
       // Magic Link Login
-      const nextPath = '/';
+      const nextPath = encodeURIComponent(tenantPath(tenantSlug, '/dashboard'));
       const redirectTo = `${window.location.origin}/api/auth/callback?next=${nextPath}`;
       const { error: authError } = await supabase.auth.signInWithOtp({
         email: identifier,
@@ -78,7 +90,7 @@ function LoginFormContent({
     setGoogleLoading(true);
     setError(null);
     
-    const nextPath = `/${tenantSlug}`;
+    const nextPath = encodeURIComponent(tenantPath(tenantSlug, '/dashboard'));
     const redirectTo = `${window.location.origin}/api/auth/callback?next=${nextPath}`;
     
     const { error: authError } = await supabase.auth.signInWithOAuth({

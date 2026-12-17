@@ -12,6 +12,7 @@ import {
   Server, Cpu, WifiOff, AlertTriangle, ArrowUpRight, Sun, Moon
 } from 'lucide-react';
 import { APP_NAME } from '@/lib/constants';
+import { buildAdminPortalUrl, buildTenantUrl } from '@/lib/tenant-url';
 import {
   DEFAULT_LANDING_SECTIONS,
   DEFAULT_CMS_PLUGINS,
@@ -238,7 +239,7 @@ function SchoolCard({
               )}
 
               <span className="text-[10px] font-mono text-[hsl(var(--text-tertiary))] block truncate">
-                {tenant.slug}.localhost:3000
+                {tenantUrl.replace(/^https?:\/\//, '')}
               </span>
             </div>
           </div>
@@ -350,12 +351,7 @@ export default function HomePage() {
   });
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const hostname = window.location.hostname;
-      const cleanHost = hostname.replace(/^(www\.|admin\.)/, '');
-      const port = window.location.port ? `:${window.location.port}` : '';
-      setAdminUrl(`${window.location.protocol}//admin.${cleanHost}${port}`);
-    }
+    setAdminUrl(buildAdminPortalUrl());
   }, []);
 
   // Fetch featured job vacancies for the landing page
@@ -498,13 +494,7 @@ export default function HomePage() {
     setCardSlideIndex((prev) => Math.min(maxSlideIndex, prev + 1));
   };
 
-  const getTenantUrl = (slug: string) => {
-    if (typeof window === 'undefined') return `/${slug}`;
-    const hostname = window.location.hostname;
-    const cleanHost = hostname.replace(/^(www\.|admin\.)/, '');
-    const port = window.location.port ? `:${window.location.port}` : '';
-    return `${window.location.protocol}//${slug}.${cleanHost}${port}`;
-  };
+  const getTenantUrl = (slug: string) => buildTenantUrl(slug);
 
   const standaloneCount = tenants.filter(t => t.type !== 'organization' && (!t.parent_name || t.parent_is_standalone || t.is_standalone_school)).length;
   const orgCount = tenants.filter(t => t.type === 'organization' && !t.is_standalone_school).length;
@@ -1062,7 +1052,7 @@ export default function HomePage() {
         {/* ── 5. [NEW SECTION] Job Vacancies Carousel ── */}
         {isSectionVisible('vacancies') && featuredVacancies.length > 0 && (
         <section id="vacancies" className="py-20 sm:py-28 bg-[hsl(var(--bg-secondary))] border-y border-[hsl(var(--border))]">
-          <div className="w-full px-4 sm:px-8 lg:px-12 xl:px-16 2xL:px-20">
+          <div className="w-full px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20">
 
             <div className="text-center max-w-3xl mx-auto mb-14 space-y-3">
               <p className="text-xs font-black text-[hsl(var(--accent))] uppercase tracking-widest">

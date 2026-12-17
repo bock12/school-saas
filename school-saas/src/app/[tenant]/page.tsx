@@ -10,6 +10,7 @@ import {
 
 
 import { getPgPool } from '@/lib/db/pg-fallback';
+import { tenantPath } from '@/lib/tenant-url';
 
 export default async function PublicTenantLanding({ params }: { params: Promise<{ tenant: string }> }) {
   const supabase = await createClient();
@@ -108,8 +109,8 @@ export default async function PublicTenantLanding({ params }: { params: Promise<
   }
 
 
-  // Build school URL helper (server-side best guess)
-  const getSchoolUrl = (slug: string) => `/${slug}`;
+  // Build tenant-scoped URLs (proxy strips the slug prefix in subdomain mode)
+  const toTenant = (subPath: string) => tenantPath(tenantSlug, subPath);
 
   return (
     <div className="min-h-screen bg-[hsl(var(--bg-primary))] flex flex-col">
@@ -142,7 +143,7 @@ export default async function PublicTenantLanding({ params }: { params: Promise<
           <div className="flex items-center gap-2 flex-shrink-0">
             {!isOrg && (
               <Link
-                href="/apply/status"
+                href={toTenant('/apply/status')}
                 className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 text-xs text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] font-semibold transition-colors"
               >
                 <Search className="w-3.5 h-3.5" /> Track Application
@@ -150,14 +151,14 @@ export default async function PublicTenantLanding({ params }: { params: Promise<
             )}
             {user ? (
               <Link
-                href="/dashboard"
+                href={toTenant('/dashboard')}
                 className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-primary))] text-xs font-bold hover:bg-[hsl(var(--border))] transition-all"
               >
                 <ArrowRight className="w-3.5 h-3.5" /> Go to Dashboard
               </Link>
             ) : (
               <Link
-                href="/login"
+                href={toTenant('/login')}
                 className="flex items-center gap-1.5 px-5 py-2 rounded-xl text-white text-xs font-black shadow-lg transition-all hover:opacity-90"
                 style={{ background: `linear-gradient(135deg, ${accentColor}, ${accentColor}bb)`, boxShadow: `0 4px 16px ${accentColor}33` }}
               >
@@ -231,7 +232,7 @@ export default async function PublicTenantLanding({ params }: { params: Promise<
               <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
                 {!user ? (
                   <Link
-                    href="/login"
+                    href={toTenant('/login')}
                     className="flex items-center justify-center gap-2 w-full sm:w-auto px-8 py-3.5 rounded-2xl text-white font-black text-sm shadow-xl hover:opacity-90 transition-all"
                     style={{ background: `linear-gradient(135deg, ${accentColor}, ${accentColor}cc)`, boxShadow: `0 8px 32px ${accentColor}40` }}
                   >
@@ -239,7 +240,7 @@ export default async function PublicTenantLanding({ params }: { params: Promise<
                   </Link>
                 ) : (
                   <Link
-                    href="/dashboard"
+                    href={toTenant('/dashboard')}
                     className="flex items-center justify-center gap-2 w-full sm:w-auto px-8 py-3.5 rounded-2xl text-white font-black text-sm shadow-xl hover:opacity-90 transition-all"
                     style={{ background: `linear-gradient(135deg, ${accentColor}, ${accentColor}cc)`, boxShadow: `0 8px 32px ${accentColor}40` }}
                   >
@@ -250,13 +251,13 @@ export default async function PublicTenantLanding({ params }: { params: Promise<
                 {!isOrg && (
                   <>
                     <Link
-                      href="/apply"
+                      href={toTenant('/apply')}
                       className="flex items-center justify-center gap-2 w-full sm:w-auto px-8 py-3.5 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-primary))] font-bold text-sm hover:bg-[hsl(var(--border))] transition-all"
                     >
                       <GraduationCap className="w-4 h-4" /> Apply for Admission
                     </Link>
                     <Link
-                      href="/apply/status"
+                      href={toTenant('/apply/status')}
                       className="hidden sm:flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] font-semibold text-sm hover:bg-[hsl(var(--bg-tertiary))] transition-all"
                     >
                       <Search className="w-4 h-4" /> Track Status
@@ -281,10 +282,10 @@ export default async function PublicTenantLanding({ params }: { params: Promise<
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 max-w-5xl mx-auto">
                 {[
-                  { role: 'Student', icon: BookOpen, desc: 'Access grades, timetables, assignments, and your learning hub.', color: 'border-blue-500/30 bg-blue-500/5 text-blue-400', href: '/login?role=student' },
-                  { role: 'Teacher', icon: Users, desc: 'Manage classes, gradebooks, attendance, and lesson plans.', color: 'border-emerald-500/30 bg-emerald-500/5 text-emerald-400', href: '/login?role=teacher' },
-                  { role: 'Parent', icon: Star, desc: 'Monitor your child\'s academic progress, fees, and wellbeing.', color: 'border-amber-500/30 bg-amber-500/5 text-amber-400', href: '/login?role=parent' },
-                  { role: 'Administrator', icon: Shield, desc: 'Full administrative control over the school management system.', color: 'border-purple-500/30 bg-purple-500/5 text-purple-400', href: '/login?role=admin' },
+                  { role: 'Student', icon: BookOpen, desc: 'Access grades, timetables, assignments, and your learning hub.', color: 'border-blue-500/30 bg-blue-500/5 text-blue-400', href: toTenant('/login?role=student') },
+                  { role: 'Teacher', icon: Users, desc: 'Manage classes, gradebooks, attendance, and lesson plans.', color: 'border-emerald-500/30 bg-emerald-500/5 text-emerald-400', href: toTenant('/login?role=teacher') },
+                  { role: 'Parent', icon: Star, desc: 'Monitor your child\'s academic progress, fees, and wellbeing.', color: 'border-amber-500/30 bg-amber-500/5 text-amber-400', href: toTenant('/login?role=parent') },
+                  { role: 'Administrator', icon: Shield, desc: 'Full administrative control over the school management system.', color: 'border-purple-500/30 bg-purple-500/5 text-purple-400', href: toTenant('/login?role=admin') },
                 ].map(portal => (
                   <Link
                     key={portal.role}
@@ -381,7 +382,7 @@ export default async function PublicTenantLanding({ params }: { params: Promise<
                         </div>
 
                         <Link
-                          href={`/${school.slug}`}
+                          href={tenantPath(school.slug)}
                           className="w-full py-2.5 px-4 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all duration-200 text-white"
                           style={{ background: `linear-gradient(135deg, ${schoolAccent}, ${schoolAccent}cc)` }}
                         >
@@ -453,10 +454,10 @@ export default async function PublicTenantLanding({ params }: { params: Promise<
                 <h3 className="text-base font-black text-[hsl(var(--text-primary))]">Quick Links</h3>
                 <div className="space-y-2">
                   {[
-                    { label: 'Portal Login', href: '/login', icon: LogIn },
+                    { label: 'Portal Login', href: toTenant('/login'), icon: LogIn },
                     ...(!isOrg ? [
-                      { label: 'Apply for Admission', href: '/apply', icon: GraduationCap },
-                      { label: 'Track Application', href: '/apply/status', icon: Search },
+                      { label: 'Apply for Admission', href: toTenant('/apply'), icon: GraduationCap },
+                      { label: 'Track Application', href: toTenant('/apply/status'), icon: Search },
                     ] : []),
                   ].map(link => (
                     <Link
@@ -493,7 +494,7 @@ export default async function PublicTenantLanding({ params }: { params: Promise<
           <p className="text-xs text-[hsl(var(--text-tertiary))] text-center">
             © {new Date().getFullYear()} {tenant.name}. Powered by SchoolSaaS.
           </p>
-          <Link href="/login" className="text-xs font-bold flex items-center gap-1.5 hover:underline" style={{ color: accentColor }}>
+          <Link href={toTenant('/login')} className="text-xs font-bold flex items-center gap-1.5 hover:underline" style={{ color: accentColor }}>
             <LogIn className="w-3.5 h-3.5" /> Portal Login
           </Link>
         </div>

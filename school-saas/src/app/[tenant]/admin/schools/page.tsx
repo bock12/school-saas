@@ -14,6 +14,7 @@ import {
 import Link from 'next/link';
 import { AddSchoolButton } from './_components/add-school-button';
 import { AssignAdminButton } from './_components/assign-admin-button';
+import { buildTenantUrl } from '@/lib/tenant-url';
 
 export default async function OrgSchoolsPage({
   params,
@@ -187,16 +188,27 @@ export default async function OrgSchoolsPage({
 
                   {/* Actions */}
                   <div className="flex items-center gap-2 flex-shrink-0">
-                    {school.slug && (
-                      <a
-                        href={`${process.env.NEXT_PUBLIC_APP_URL?.startsWith('https') ? 'https://' : 'http://'}${school.slug}.${process.env.NEXT_PUBLIC_APP_DOMAIN}`}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[hsl(var(--border))] text-[11px] font-semibold text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] transition-all"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        <Globe className="w-3 h-3" /> Portal
-                      </a>
-                    )}
+                    {school.slug && (() => {
+                      const portalUrl = buildTenantUrl(school.slug);
+                      const isExternal = !portalUrl.startsWith('/');
+                      return isExternal ? (
+                        <a
+                          href={portalUrl}
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[hsl(var(--border))] text-[11px] font-semibold text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] transition-all"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          <Globe className="w-3 h-3" /> Portal
+                        </a>
+                      ) : (
+                        <Link
+                          href={portalUrl}
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[hsl(var(--border))] text-[11px] font-semibold text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] transition-all"
+                        >
+                          <Globe className="w-3 h-3" /> Portal
+                        </Link>
+                      );
+                    })()}
                     <AssignAdminButton
                       school={{ id: school.id, name: school.name, slug: school.slug }}
                       orgStaff={orgStaff ?? []}

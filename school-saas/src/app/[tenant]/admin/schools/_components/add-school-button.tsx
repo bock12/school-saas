@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { addSchoolToOrg } from '@/app/actions/tenant';
 import { SCHOOL_TYPES, SCHOOL_LEVELS, SCHOOL_SHIFTS } from '@/features/tenant-management/constants/provisioning';
 import { cn } from '@/lib/utils';
+import { buildTenantUrl } from '@/lib/tenant-url';
 
 interface AddSchoolButtonProps {
   tenantSlug: string;
@@ -71,14 +72,16 @@ export function AddSchoolButton({ tenantSlug, orgId }: AddSchoolButtonProps) {
         setError(('error' in res && res.error) || 'Failed to create school');
       } else {
         // Redirect to the new school's admin portal
-        const appDomain = process.env.NEXT_PUBLIC_APP_DOMAIN ?? 'localhost:3000';
-        const protocol = appDomain.includes('localhost') ? 'http' : 'https';
         const schoolSlug = ('schoolSlug' in res && res.schoolSlug) || slug;
-        const redirectUrl = `${protocol}://${schoolSlug}.${appDomain}/admin`;
+        const redirectUrl = buildTenantUrl(schoolSlug, '/admin');
 
         setSuccess(true);
         setTimeout(() => {
-          router.push(redirectUrl);
+          if (redirectUrl.startsWith('/')) {
+            router.push(redirectUrl);
+          } else {
+            window.location.assign(redirectUrl);
+          }
         }, 1500);
       }
     });

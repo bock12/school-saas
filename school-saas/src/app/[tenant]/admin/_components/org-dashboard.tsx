@@ -16,6 +16,7 @@ import Link from 'next/link';
 import { StatCard } from '@/components/super-admin/stat-card';
 import { createClient } from '@/lib/supabase/server';
 import { AddSchoolButton } from '../schools/_components/add-school-button';
+import { buildTenantUrl, tenantPath } from '@/lib/tenant-url';
 
 interface OrgDashboardProps {
   tenant: string;
@@ -32,10 +33,8 @@ const recentActivity = [
 
 export async function OrgDashboard({ tenant, orgId, orgName }: OrgDashboardProps) {
   const supabase = await createClient();
-  // Note: on subdomain-based routing (albert-academy.localhost),
-  // the URL path is always relative to "/". The proxy handles the /[tenant] rewrite.
-  // So links must be /schools, NOT /albert-academy/schools.
-  const basePath = '';
+  // Keep links tenant-scoped (proxy strips the slug prefix in subdomain mode).
+  const basePath = tenantPath(tenant, '/admin');
 
   // Fetch child schools
   const { data: schools, count: schoolCount } = await supabase
@@ -166,17 +165,29 @@ export async function OrgDashboard({ tenant, orgId, orgName }: OrgDashboardProps
                   <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full capitalize flex-shrink-0 ${statusColors[school.status] ?? 'bg-zinc-500/15 text-zinc-400'}`}>
                     {school.status}
                   </span>
-                  {school.slug && (
-                    <a
-                      href={`${process.env.NEXT_PUBLIC_APP_URL?.startsWith('https') ? 'https://' : 'http://'}${school.slug}.${process.env.NEXT_PUBLIC_APP_DOMAIN}`}
-                      className="hidden sm:flex items-center gap-1 text-[10px] font-medium text-[hsl(var(--accent))] hover:underline flex-shrink-0"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      <Globe className="w-3 h-3" />
-                      Portal
-                    </a>
-                  )}
+                  {school.slug && (() => {
+                    const portalUrl = buildTenantUrl(school.slug);
+                    const isExternal = !portalUrl.startsWith('/');
+                    return isExternal ? (
+                      <a
+                        href={portalUrl}
+                        className="hidden sm:flex items-center gap-1 text-[10px] font-medium text-[hsl(var(--accent))] hover:underline flex-shrink-0"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <Globe className="w-3 h-3" />
+                        Portal
+                      </a>
+                    ) : (
+                      <Link
+                        href={portalUrl}
+                        className="hidden sm:flex items-center gap-1 text-[10px] font-medium text-[hsl(var(--accent))] hover:underline flex-shrink-0"
+                      >
+                        <Globe className="w-3 h-3" />
+                        Portal
+                      </Link>
+                    );
+                  })()}
                 </div>
               ))
             )}

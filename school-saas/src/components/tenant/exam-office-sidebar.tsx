@@ -14,6 +14,7 @@ import {
   UserCheck, BookMarked, Sparkles, X, GraduationCap
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { tenantPath } from '@/lib/tenant-url';
 import { useSidebar } from './sidebar-provider';
 import { useState, useEffect } from 'react';
 
@@ -121,6 +122,7 @@ const navGroups: NavGroup[] = [
 ];
 
 export function ExamOfficeSidebar({
+  tenantSlug,
   tenantName,
   primaryColor,
 }: {
@@ -223,7 +225,10 @@ export function ExamOfficeSidebar({
               {isGroupOpen && (
                 <div className="space-y-0.5">
                   {group.items.map((item) => {
-                    const targetHref = `${basePath}?tab=${item.id}`;
+                    const isPathMode = pathname.startsWith(`/${tenantSlug}`);
+                    const targetHref = isPathMode
+                      ? tenantPath(tenantSlug, `${basePath}?tab=${item.id}`)
+                      : `${basePath}?tab=${item.id}`;
                     const isActive =
                       pathname.includes('/exam-office') &&
                       (currentTab === item.id ||

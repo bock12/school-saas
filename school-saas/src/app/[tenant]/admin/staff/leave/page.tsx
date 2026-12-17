@@ -5,12 +5,13 @@
 
 import Link from 'next/link';
 import { Plus } from 'lucide-react';
+import { requireSchoolAdmin } from '@/lib/auth/guards';
 import { getPendingLeaveRequests } from '@/lib/actions/staff';
 import { HCMHeader } from '../_components/hcm-header';
 import { LeaveTableClient } from '../_components/leave-table-client';
 import type { PendingLeaveRequest } from '@/lib/types/staff';
 
-export const revalidate = 300;
+export const dynamic = 'force-dynamic';
 
 export default async function LeaveManagementPage({
   params,
@@ -23,8 +24,10 @@ export default async function LeaveManagementPage({
     return null;
   }
 
+  const { school } = await requireSchoolAdmin(tenant);
+
   // Fetch pending leave requests from server
-  const { requests, count: pendingCount } = await getPendingLeaveRequests(tenant, 20);
+  const { requests, count: pendingCount } = await getPendingLeaveRequests(school.id, 20);
 
   return (
     <div className="space-y-6 max-w-[1600px] animate-fade-in pb-10">

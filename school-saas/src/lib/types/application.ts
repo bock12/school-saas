@@ -57,9 +57,10 @@ export interface JobApplication {
   } | null;
   reviewer?: {
     id: string;
-    first_name: string;
-    last_name: string;
-    email: string;
+    full_name?: string | null;
+    first_name?: string | null;
+    last_name?: string | null;
+    email: string | null;
   } | null;
 }
 
@@ -120,8 +121,9 @@ export interface ApplicationWithRelations extends JobApplication {
   } | null;
   reviewer: {
     id: string;
-    first_name: string;
-    last_name: string;
-    email: string;
+    full_name?: string | null;
+    first_name?: string | null;
+    last_name?: string | null;
+    email: string | null;
   } | null;
 }

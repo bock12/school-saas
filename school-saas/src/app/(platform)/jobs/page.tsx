@@ -7,11 +7,10 @@ import { getPublishedVacancies } from '@/lib/actions/vacancies';
 import { VacancyCard } from '@/components/vacancy/vacancy-card';
 import type { JobVacancy } from '@/lib/types/vacancy';
 
-export const revalidate = 300;
+export const dynamic = 'force-dynamic';
 
 export default async function JobsListPage(): Promise<React.ReactElement> {
   const vacancies = await getPublishedVacancies({
-    status: 'published',
     limit: 50,
     order_by: 'published_at',
     order_direction: 'desc',
@@ -35,7 +34,7 @@ export default async function JobsListPage(): Promise<React.ReactElement> {
           <h2 id="jobs-heading" className="sr-only">Available Positions</h2>
 
           {vacancies.length === 0 ? (
-            <div className="glass-card p-12 text-center" style={{ '--border': 'hsl(var(--border))' }}>
+            <div className="glass-card p-12 text-center">
               <svg className="mx-auto h-16 w-16" style={{ color: 'hsl(var(--text-tertiary))' }} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M21 13.255A23.931 23.931 0 0112 15c-3.183 0-6.22-.62-9-1.745M16 6V4a2 2 0 00-2-2h-4a2 2 0 00-2 2v2m4 6h.01M5 20h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/>
               </svg>

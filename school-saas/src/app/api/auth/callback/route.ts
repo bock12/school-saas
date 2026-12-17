@@ -1,37 +1,51 @@
-import { createServerClient } from '@supabase/ssr';
+import { createServerClient, type CookieOptions } from '@supabase/ssr';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { getSupabaseCookieOptions, isSecureRequest } from '@/lib/supabase/cookie-options';
 import { validateAndSyncInvitedProfile } from '@/lib/auth/callback-sync';
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
+import {
+  isValidTenantSlug,
+  resolveSafeRedirectOrigin,
+  sanitizeRelativePath,
+  tenantPath,
+} from '@/lib/tenant-url';
 
 export async function GET(request: Request) {
-  const { searchParams, origin } = new URL(request.url);
+  const { searchParams } = new URL(request.url);
+  const redirectOrigin = resolveSafeRedirectOrigin(request);
   const code = searchParams.get('code');
-  const next = searchParams.get('next') ?? '/';
+  const next = sanitizeRelativePath(searchParams.get('next'), '/');
 
   if (!code) {
-    return NextResponse.redirect(`${origin}/login?error=AuthFailed`);
+    return NextResponse.redirect(`${redirectOrigin}/login?error=AuthFailed`);
   }
 
   const cookieStore = await cookies();
+  const cookieOptions = getSupabaseCookieOptions(isSecureRequest(request));
+  const pendingCookies = new Map<string, { value: string; options: CookieOptions }>();
+
+  const redirectWithCookies = (location: string) => {
+    const response = NextResponse.redirect(location);
+    pendingCookies.forEach(({ value, options }, name) => {
+      response.cookies.set(name, value, options);
+    });
+    return response;
+  };
 
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
+      cookieOptions,
       cookies: {
         getAll() {
           return cookieStore.getAll();
         },
         setAll(cookiesToSet) {
-          try {
-            cookiesToSet.forEach(({ name, value, options }) =>
-              cookieStore.set(name, value, options)
-            );
-          } catch {
-            // Ignore: called from a Server Component with read-only cookies.
-            // The middleware session refresh handles persistence.
-          }
+          cookiesToSet.forEach(({ name, value, options }) => {
+            pendingCookies.set(name, { value, options: { ...options, ...cookieOptions } });
+          });
         },
       },
     }
@@ -41,7 +55,7 @@ export async function GET(request: Request) {
   const { data: sessionData, error: sessionError } = await supabase.auth.exchangeCodeForSession(code);
 
   if (sessionError || !sessionData.user) {
-    return NextResponse.redirect(`${origin}/login?error=AuthFailed`);
+    return redirectWithCookies(`${redirectOrigin}/login?error=AuthFailed`);
   }
 
   const user = sessionData.user;
@@ -54,7 +68,8 @@ export async function GET(request: Request) {
   // 2. Determine if this is a tenant-specific login by parsing the `next` path.
   //    e.g. next="/greenwood" → tenantSlug="greenwood"
   //         next="/"          → tenantSlug=null (admin / root login)
-  const nextPathSegments = next.split('/').filter(Boolean);
+  const nextPathname = next.split(/[?#]/)[0];
+  const nextPathSegments = nextPathname.split('/').filter(Boolean);
   const tenantSlug = nextPathSegments.length > 0 ? nextPathSegments[0] : null;
 
   // 3. If we're targeting a specific tenant, enforce tenant isolation.
@@ -63,6 +78,13 @@ export async function GET(request: Request) {
   const isSpecialRoute = lastSegment === 'set-password';
 
   if (tenantSlug && tenantSlug !== 'super-admin' && !isSpecialRoute) {
+    if (!isValidTenantSlug(tenantSlug)) {
+      await supabase.auth.signOut();
+      return redirectWithCookies(`${redirectOrigin}/login?error=SchoolNotFound`);
+    }
+
+    const tenantLoginPath = tenantPath(tenantSlug, '/login');
+
     // Fetch the user's profile to get their role and tenant_id
     const { data: profile, error: profileError } = await supabase
       .from('profiles')
@@ -73,8 +95,8 @@ export async function GET(request: Request) {
     if (profileError || !profile) {
       // No profile found — sign out and bounce to the tenant login
       await supabase.auth.signOut();
-      return NextResponse.redirect(
-        `${origin}/${tenantSlug}/login?error=ProfileNotFound`
+      return redirectWithCookies(
+        `${redirectOrigin}${tenantLoginPath}?error=ProfileNotFound`
       );
     }
 
@@ -89,8 +111,8 @@ export async function GET(request: Request) {
 
       if (schoolError || !school) {
         await supabase.auth.signOut();
-        return NextResponse.redirect(
-          `${origin}/${tenantSlug}/login?error=SchoolNotFound`
+        return redirectWithCookies(
+          `${redirectOrigin}/login?error=SchoolNotFound`
         );
       }
 
@@ -112,8 +134,8 @@ export async function GET(request: Request) {
 
         if (!isParentAdmin) {
           await supabase.auth.signOut();
-          return NextResponse.redirect(
-            `${origin}/${tenantSlug}/login?error=AccessDenied`
+          return redirectWithCookies(
+            `${redirectOrigin}${tenantLoginPath}?error=AccessDenied`
           );
         }
       }
@@ -121,5 +143,5 @@ export async function GET(request: Request) {
   }
 
   // 4. All checks passed — redirect to the destination
-  return NextResponse.redirect(`${origin}${next}`);
+  return redirectWithCookies(`${redirectOrigin}${next}`);
 }

@@ -9,6 +9,7 @@ import {
   Clock, Landmark, Plus, Trash2, ChevronRight
 } from 'lucide-react';
 import { APP_NAME } from '@/lib/constants';
+import { buildTenantUrl } from '@/lib/tenant-url';
 
 type InstitutionalStructure = 'standalone' | 'compound' | 'diocesan';
 
@@ -192,7 +193,7 @@ export default function RegisterPage() {
         const data = await res.json();
         if (data.available) {
           setSlugStatus('available');
-          setSlugMessage(`http://${orgSlug}.localhost:3000 is available!`);
+          setSlugMessage(`${buildTenantUrl(orgSlug).replace(/^https?:\/\//, '')} is available!`);
         } else {
           setSlugStatus('taken');
           setSlugMessage(data.message || 'This subdomain is not available.');
@@ -319,13 +320,7 @@ export default function RegisterPage() {
     }
   };
 
-  const getPortalLoginUrl = (slug: string) => {
-    if (typeof window === 'undefined') return `/${slug}/login`;
-    const hostname = window.location.hostname;
-    const cleanHost = hostname.replace(/^(www\.|admin\.)/, '');
-    const port = window.location.port ? `:${window.location.port}` : '';
-    return `${window.location.protocol}//${slug}.${cleanHost}${port}/login`;
-  };
+  const getPortalLoginUrl = (slug: string) => buildTenantUrl(slug, '/login');
 
   return (
     <div className="min-h-screen bg-[hsl(var(--bg-primary))] text-[hsl(var(--text-primary))] font-sans antialiased selection:bg-[hsl(var(--accent)/0.25)] selection:text-[hsl(var(--accent))] flex flex-col justify-between">
@@ -462,15 +457,30 @@ export default function RegisterPage() {
               <div className="p-4 sm:p-5 rounded-2xl bg-[hsl(var(--bg-primary))] border border-[hsl(var(--border))] max-w-md mx-auto text-left space-y-3 text-xs">
                 <div>
                   <span className="text-[hsl(var(--text-tertiary))] font-mono uppercase block text-[10px]">Primary Portal URL</span>
-                  <a
-                    href={getPortalLoginUrl(provisionSuccess.slug)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-xs sm:text-sm font-bold text-[hsl(var(--accent))] hover:underline flex items-center gap-1.5 mt-0.5 break-all"
-                  >
-                    <span>{provisionSuccess.slug}.localhost:3000</span>
-                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                  </a>
+                  {(() => {
+                    const loginUrl = getPortalLoginUrl(provisionSuccess.slug);
+                    const isExternal = !loginUrl.startsWith('/');
+                    const displayUrl = buildTenantUrl(provisionSuccess.slug).replace(/^https?:\/\//, '');
+                    return isExternal ? (
+                      <a
+                        href={loginUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs sm:text-sm font-bold text-[hsl(var(--accent))] hover:underline flex items-center gap-1.5 mt-0.5 break-all"
+                      >
+                        <span>{displayUrl}</span>
+                        <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                      </a>
+                    ) : (
+                      <Link
+                        href={loginUrl}
+                        className="text-xs sm:text-sm font-bold text-[hsl(var(--accent))] hover:underline flex items-center gap-1.5 mt-0.5 break-all"
+                      >
+                        <span>{displayUrl}</span>
+                        <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                      </Link>
+                    );
+                  })()}
                 </div>
 
                 <div className="pt-2.5 border-t border-[hsl(var(--border))] grid grid-cols-1 sm:grid-cols-2 gap-2">

@@ -5,13 +5,14 @@
 
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { requireSchoolAdmin } from '@/lib/auth/guards';
 import { getVacancyById } from '@/lib/actions/vacancies';
 import { getApplicationsForVacancy } from '@/lib/actions/applications';
 import { HCMHeader } from '../../../_components/hcm-header';
 import { ApplicantsTableClient, StatusFilter } from '../../../_components/applicants-table-client';
 import type { ApplicationStatus } from '@/lib/types/application';
 
-export const revalidate = 300;
+export const dynamic = 'force-dynamic';
 
 export default async function VacancyApplicationsPage({
   params,
@@ -27,16 +28,18 @@ export default async function VacancyApplicationsPage({
     return null;
   }
 
+  const { school } = await requireSchoolAdmin(tenant);
+
   // Fetch vacancy details
   const vacancy = await getVacancyById(id);
 
-  if (!vacancy) {
+  if (!vacancy || vacancy.tenant_id !== school.id) {
     notFound();
   }
 
   // Fetch applications for this vacancy
   const { applications, count: totalCount } = await getApplicationsForVacancy(id, {
-    tenantId: tenant,
+    tenantId: school.id,
     status: sp.status as ApplicationStatus | undefined,
     search: sp.search,
     limit: 100,

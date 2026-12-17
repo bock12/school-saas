@@ -4,12 +4,13 @@
  */
 
 import Link from 'next/link';
+import { requireSchoolAdmin } from '@/lib/auth/guards';
 import { getAllApplications } from '@/lib/actions/applications';
 import { HCMHeader } from '../_components/hcm-header';
 import { ApplicantsTableClient, StatusFilter } from '../_components/applicants-table-client';
-import type { JobApplication } from '@/lib/types/application';
+import type { ApplicationStatus } from '@/lib/types/application';
 
-export const revalidate = 300;
+export const dynamic = 'force-dynamic';
 
 export default async function ApplicantsPage({
   params,
@@ -25,10 +26,12 @@ export default async function ApplicantsPage({
     return null;
   }
 
+  const { school } = await requireSchoolAdmin(tenant);
+
   // Fetch applications server-side with optional filters
-  const { applications, count: totalCount } = await getAllApplications(tenant, {
+  const { applications, count: totalCount } = await getAllApplications(school.id, {
     vacancyId: sp.vacancy,
-    status: sp.status as any,
+    status: sp.status as ApplicationStatus | undefined,
     search: sp.search,
     limit: 100,
   });
@@ -45,7 +48,7 @@ export default async function ApplicantsPage({
     : null;
 
   // Build base search params string for filter links
-  const baseSearchParams = sp.vacancy ? `vacancy=${sp.vacancy}` : '';
+  const baseSearchParams = sp.vacancy ? `vacancy=${encodeURIComponent(sp.vacancy)}` : '';
 
   return (
     <div className="space-y-6 max-w-[1600px] animate-fade-in pb-10">

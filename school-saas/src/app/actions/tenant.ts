@@ -5,6 +5,7 @@ import { createClient } from '@/lib/supabase/server';
 import { createAuthoritativeInvitation } from '@/lib/auth/invitations';
 import { requireServerActionAuthorization } from '@/lib/auth/server-action-guard';
 import type { CanonicalPermission } from '@/lib/auth/permissions-registry';
+import { buildTenantAuthCallbackUrl, getConfiguredAppOrigin } from '@/lib/tenant-url';
 
 export type AdminRole = 'school_admin' | 'org_admin' | 'super_admin';
 
@@ -121,7 +122,7 @@ export async function inviteTenantAdmin(
       data: {
         full_name: name,
       },
-      redirectTo: redirectTo ?? `${process.env.NEXT_PUBLIC_APP_URL}/api/auth/callback?next=/set-password`,
+      redirectTo: redirectTo ?? `${getConfiguredAppOrigin()}/api/auth/callback?next=/set-password`,
     });
 
     if (error) {
@@ -269,9 +270,7 @@ export async function addSchoolToOrg(
 
     // Optionally create a school admin for the new school
     if (opts.adminEmail) {
-      const appDomain = process.env.NEXT_PUBLIC_APP_DOMAIN ?? 'localhost:3000';
-      const protocol = appDomain.includes('localhost') ? 'http' : 'https';
-      const redirectTo = `${protocol}://${opts.slug}.${appDomain}/api/auth/callback?next=/set-password`;
+      const redirectTo = buildTenantAuthCallbackUrl(opts.slug, '/set-password');
       await inviteTenantAdmin(
         opts.adminEmail,
         opts.adminName ?? 'School Admin',
@@ -320,9 +319,7 @@ export async function assignSchoolAdmin(
         .eq('id', opts.profileId);
       if (error) throw new Error(error.message);
     } else if (opts.email) {
-      const appDomain = process.env.NEXT_PUBLIC_APP_DOMAIN ?? 'localhost:3000';
-      const protocol = appDomain.includes('localhost') ? 'http' : 'https';
-      const redirectTo = `${protocol}://${schoolSlug}.${appDomain}/api/auth/callback?next=/set-password`;
+      const redirectTo = buildTenantAuthCallbackUrl(schoolSlug, '/set-password');
       await inviteTenantAdmin(opts.email, opts.name ?? 'School Admin', schoolId, 'school_admin', opts.tempPassword, redirectTo);
     }
     return { success: true };
@@ -357,9 +354,7 @@ export async function addStaffMember(
 
   if (!opts.email) return { success: false, error: 'Email is required.' };
 
-  const appDomain = process.env.NEXT_PUBLIC_APP_DOMAIN ?? 'localhost:3000';
-  const protocol = appDomain.includes('localhost') ? 'http' : 'https';
-  const redirectTo = `${protocol}://${opts.tenantSlug}.${appDomain}/api/auth/callback?next=/set-password`;
+  const redirectTo = buildTenantAuthCallbackUrl(opts.tenantSlug, '/set-password');
 
   try {
     const result = await inviteTenantAdmin(
