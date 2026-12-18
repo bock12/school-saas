@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import { findTenantBySlug } from '@/lib/db/admissions-db';
+import { tenantPath } from '@/lib/tenant-url';
 import { StatusClient } from './status-client';
 
 export const dynamic = 'force-dynamic';
@@ -43,7 +44,7 @@ export default async function PublicApplicationStatusPage({
           </div>
 
           <Link
-            href="/"
+            href={tenantPath(tenantSlug, '/')}
             className="flex items-center gap-2 text-xs font-semibold text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] transition-colors"
           >
             <ArrowLeft className="w-4 h-4" /> Home Page

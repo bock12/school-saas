@@ -88,11 +88,22 @@ function generateAdmissionNumber(): string {
   return `ADM-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 }
 
-function normalizeGender(gender: string | null | undefined): 'male' | 'female' | 'other' | null {
+function normalizeGender(gender: string | null | undefined): 'Male' | 'Female' | 'Other' | null {
   const normalized = typeof gender === 'string' ? gender.trim().toLowerCase() : '';
-  return normalized === 'male' || normalized === 'female' || normalized === 'other'
-    ? normalized
-    : null;
+  if (normalized === 'male') return 'Male';
+  if (normalized === 'female') return 'Female';
+  if (normalized === 'other') return 'Other';
+  return null;
+}
+
+function normalizeStudentRecord(row: any): StudentRecord {
+  return {
+    ...row,
+    created_at: row.created_at instanceof Date ? row.created_at.toISOString() : (row.created_at ? String(row.created_at) : ''),
+    updated_at: row.updated_at instanceof Date ? row.updated_at.toISOString() : (row.updated_at ? String(row.updated_at) : ''),
+    date_of_birth: row.date_of_birth instanceof Date ? row.date_of_birth.toISOString().split('T')[0] : (row.date_of_birth ? String(row.date_of_birth) : null),
+    admitted_at: row.admitted_at instanceof Date ? row.admitted_at.toISOString() : (row.admitted_at ? String(row.admitted_at) : null),
+  };
 }
 
 export async function getStudents(
@@ -137,11 +148,7 @@ export async function getStudents(
           LIMIT $${pIdx} OFFSET $${pIdx + 1}`,
         [...params, limit, offset]
       );
-      const formatted = dataRes.rows.map((s: any) => ({
-        ...s,
-        created_at: s.created_at instanceof Date ? s.created_at.toISOString() : (s.created_at ? String(s.created_at) : undefined),
-        updated_at: s.updated_at instanceof Date ? s.updated_at.toISOString() : (s.updated_at ? String(s.updated_at) : undefined),
-      }));
+      const formatted = dataRes.rows.map((s: any) => normalizeStudentRecord(s));
 
       return { success: true, data: formatted, total };
     }
@@ -183,11 +190,7 @@ export async function getStudentById(
       const row = res.rows[0];
       return {
         success: true,
-        data: {
-          ...row,
-          created_at: row.created_at instanceof Date ? row.created_at.toISOString() : (row.created_at ? String(row.created_at) : undefined),
-          updated_at: row.updated_at instanceof Date ? row.updated_at.toISOString() : (row.updated_at ? String(row.updated_at) : undefined),
-        },
+        data: normalizeStudentRecord(row),
       };
     }
 
@@ -285,7 +288,7 @@ export async function addStudent(
       revalidatePath(`/${tenantSlug}/admin/students`);
       revalidatePath(`/${tenantSlug}/admin/students/admissions`);
 
-      return { success: true, student };
+      return { success: true, student: normalizeStudentRecord(student) };
     }
 
     const { data: student, error } = await createAdminClient()
@@ -338,7 +341,7 @@ export async function addStudent(
     revalidatePath(`/${tenantSlug}/admin/students`);
     revalidatePath(`/${tenantSlug}/admin/students/admissions`);
 
-    return { success: true, student: student as any };
+    return { success: true, student: normalizeStudentRecord(student) };
   } catch (err: any) {
     console.error('addStudent error:', err);
     return { success: false, error: err.message };

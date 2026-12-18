@@ -59,7 +59,7 @@ export function DirectAdmissionsClient({
 
   const [form, setForm] = useState({
     first_name: '', last_name: '', dob: '', gender: 'Male', blood_group: '',
-    email: '', phone: '', address: '',
+    email: '', phone: '', address: '', city: '', nin: '',
     guardian_name: '', guardian_phone: '', guardian_email: '', guardian_relation: 'Father',
     section_id: '',
   });
@@ -95,6 +95,8 @@ export function DirectAdmissionsClient({
     if (form.email?.trim()) fd.append('email', form.email.trim());
     if (form.phone?.trim()) fd.append('phone', form.phone.trim());
     if (form.address?.trim()) fd.append('address', form.address.trim());
+    if (form.city?.trim()) fd.append('city', form.city.trim());
+    if (form.nin?.trim()) fd.append('nin', form.nin.trim());
     if (form.guardian_name?.trim()) fd.append('guardian_name', form.guardian_name.trim());
     if (form.guardian_phone?.trim()) fd.append('guardian_phone', form.guardian_phone.trim());
     if (form.guardian_email?.trim()) fd.append('guardian_email', form.guardian_email.trim());
@@ -109,7 +111,7 @@ export function DirectAdmissionsClient({
         setStep(1);
         setForm({
           first_name: '', last_name: '', dob: '', gender: 'Male', blood_group: '',
-          email: '', phone: '', address: '',
+          email: '', phone: '', address: '', city: '', nin: '',
           guardian_name: '', guardian_phone: '', guardian_email: '', guardian_relation: 'Father',
           section_id: '',
         });

@@ -7,6 +7,7 @@ import {
   findStudentForApplicant,
   findTenantApplicantsForLookup,
   findTenantBySlug,
+  findTenantById,
   insertAdmissionHistory,
   insertApplicant,
   insertApprovalRequestsBatch,
@@ -17,6 +18,13 @@ import {
   toNumberOrNull,
   updateApplicantScoped,
 } from '@/lib/db/admissions-db';
+import {
+  sendApplicationSubmittedEmail,
+  sendResubmissionReceivedEmail,
+  sendOfferAcceptedEmail,
+  sendPaymentReceivedEmail,
+  buildEmailContext,
+} from '@/lib/admissions/admission-emails';
 
 type BeceSubjectResult = { subject: string; grade: string; points: number };
 type UploadedDocument = { type: string; name: string; url: string };
@@ -258,12 +266,22 @@ export async function submitPublicApplication(formData: FormData) {
     parsedExamMeta = {};
   }
 
-  // Process BECE subjects for SSS stream allocation
+  // Process exam data for stream allocation and aggregates
   let targetStream: string | null = null;
   let streamAutoPlaced = false;
+  let npseAggregateVal: number | null = null;
   let beceAggregateVal: number | null = null;
   let beceSubjectsVal: BeceSubjectResult[] = [];
+  let wassceCreditsVal: number | null = null;
+  let wassceSubjectsVal: { subject: string; grade: string; points: number }[] = [];
 
+  // Process NPSE for JSS
+  if (selectedLevel === 'JSS' && parsedExamMeta.npse && typeof parsedExamMeta.npse === 'object') {
+    const npseData = parsedExamMeta.npse as { aggregateScore?: number | string };
+    npseAggregateVal = toNumberOrNull(npseData.aggregateScore);
+  }
+
+  // Process BECE for SSS stream allocation
   if (selectedLevel === 'SSS' && parsedExamMeta.bece && typeof parsedExamMeta.bece === 'object') {
     const beceData = parsedExamMeta.bece as { subjects?: BeceSubjectResult[]; aggregate?: number | null };
     beceSubjectsVal = Array.isArray(beceData.subjects) ? beceData.subjects : [];
@@ -277,6 +295,15 @@ export async function submitPublicApplication(formData: FormData) {
           streamAutoPlaced = true;
         }
       }
+    } else {
+      targetStream = preferredStream;
+    }
+  } else if (selectedLevel === 'Tertiary' && parsedExamMeta.wassce && typeof parsedExamMeta.wassce === 'object') {
+    const wassceData = parsedExamMeta.wassce as { creditsCount?: number; subjects?: BeceSubjectResult[] };
+    wassceCreditsVal = toNumberOrNull(wassceData.creditsCount);
+    wassceSubjectsVal = Array.isArray(wassceData.subjects) ? wassceData.subjects : [];
+    if (!preferredStream) {
+      targetStream = null;
     } else {
       targetStream = preferredStream;
     }
@@ -312,8 +339,11 @@ export async function submitPublicApplication(formData: FormData) {
     target_stream: targetStream,
     stream_auto_placed: streamAutoPlaced,
     stream_placed_at: streamAutoPlaced ? new Date().toISOString() : null,
+    npse_aggregate: npseAggregateVal,
     bece_aggregate: beceAggregateVal,
     bece_subjects: beceSubjectsVal.length > 0 ? beceSubjectsVal : null,
+    wassce_credits: wassceCreditsVal,
+    wassce_subjects: wassceSubjectsVal.length > 0 ? wassceSubjectsVal : null,
     docs_verified: false,
     account_provisioned: false,
     student_password_changed: false,
@@ -354,6 +384,27 @@ export async function submitPublicApplication(formData: FormData) {
   }
 
   revalidatePortalAndAdmin(tenantSlug);
+
+  // Send application submitted confirmation email
+  try {
+    const emailContext = buildEmailContext(
+      {
+        first_name: applicant.first_name,
+        last_name: applicant.last_name,
+        reference_code: referenceCode,
+        parent_name: applicant.parent_name || 'Parent',
+        parent_email: applicant.parent_email || '',
+      },
+      {
+        name: typeof tenantData.name === 'string' ? tenantData.name : 'School',
+        slug: typeof tenantData.slug === 'string' ? tenantData.slug : tenantSlug,
+      }
+    );
+    await sendApplicationSubmittedEmail(emailContext);
+  } catch (emailError) {
+    console.error('Failed to send application submitted email:', emailError);
+    // Don't fail the application submission if email fails
+  }
 
   return {
     success: true,
@@ -593,6 +644,36 @@ export async function resubmitApplication(
     return { success: false, error: 'Application updated, but tracking history failed to record.' };
   }
 
+  // Send resubmission received email
+  try {
+    const tenantId = typeof applicant.tenant_id === 'string' ? applicant.tenant_id : '';
+    const { data: tenantData } = await findTenantById(tenantId);
+    if (tenantData) {
+      const firstName = typeof applicant.first_name === 'string' ? applicant.first_name : 'N/A';
+      const lastName = typeof applicant.last_name === 'string' ? applicant.last_name : '';
+      const refId = typeof applicant.id === 'string' ? applicant.id : '';
+      const tenantName = typeof tenantData.name === 'string' ? tenantData.name : 'School';
+      const tenantSlugValue = typeof tenantData.slug === 'string' ? tenantData.slug : tenantId.substring(0, 8);
+      const emailContext = buildEmailContext(
+        {
+          first_name: firstName,
+          last_name: lastName,
+          reference_code: `APP-${refId.substring(0, 8).toUpperCase()}`,
+          parent_name: typeof applicant.parent_name === 'string' ? applicant.parent_name : 'Parent',
+          parent_email: typeof applicant.parent_email === 'string' ? applicant.parent_email : '',
+        },
+        {
+          name: tenantName,
+          slug: tenantSlugValue,
+        }
+      );
+      await sendResubmissionReceivedEmail(emailContext);
+    }
+  } catch (emailError) {
+    console.error('Failed to send resubmission email:', emailError);
+    // Don't fail the resubmission if email fails
+  }
+
   return { success: true };
 }
 
@@ -648,6 +729,39 @@ export async function acceptAdmissionOffer(
 
   if (historyRes.error) {
     return { success: false, error: 'Offer accepted, but tracking history failed to record.' };
+  }
+
+  // Send offer accepted email
+  try {
+    const tenantId = typeof applicant.tenant_id === 'string' ? applicant.tenant_id : '';
+    const { data: tenantData } = await findTenantById(tenantId);
+    if (tenantData) {
+      const firstName = typeof applicant.first_name === 'string' ? applicant.first_name : '';
+      const lastName = typeof applicant.last_name === 'string' ? applicant.last_name : '';
+      const refId = typeof applicant.id === 'string' ? applicant.id : '';
+      const parentName = typeof applicant.parent_name === 'string' ? applicant.parent_name : '';
+      const parentEmail = typeof applicant.parent_email === 'string' ? applicant.parent_email : '';
+      const schoolName = typeof tenantData.name === 'string' ? tenantData.name : 'School';
+      const schoolSlug = typeof tenantData.slug === 'string' ? tenantData.slug : tenantId.substring(0, 8);
+
+      const emailContext = buildEmailContext({
+        first_name: firstName,
+        last_name: lastName,
+        reference_code: `APP-${refId.substring(0, 8).toUpperCase()}`,
+        parent_name: parentName,
+        parent_email: parentEmail,
+      }, {
+        name: schoolName,
+        slug: schoolSlug,
+      });
+      await sendOfferAcceptedEmail({
+        ...emailContext,
+        nextSteps: 'The next step is to complete the payment for enrollment fees. Once payment is verified, the enrollment will be finalized and your child will receive their student ID and class assignment.',
+      });
+    }
+  } catch (emailError) {
+    console.error('Failed to send offer accepted email:', emailError);
+    // Don't fail the acceptance if email fails
   }
 
   return { success: true };
@@ -707,6 +821,53 @@ export async function uploadPaymentReceipt(
 
   if (historyRes.error) {
     return { success: false, error: 'Payment proof saved, but tracking history failed to record.' };
+  }
+
+  // Send payment received email
+  try {
+    const tenantId = typeof applicant.tenant_id === 'string' ? applicant.tenant_id : '';
+    const { data: tenantData } = await findTenantById(tenantId);
+    if (tenantData) {
+      const firstName = typeof applicant.first_name === 'string' ? applicant.first_name : '';
+      const lastName = typeof applicant.last_name === 'string' ? applicant.last_name : '';
+      const refId = typeof applicant.id === 'string' ? applicant.id : '';
+      const parentName = typeof applicant.parent_name === 'string' ? applicant.parent_name : '';
+      const parentEmail = typeof applicant.parent_email === 'string' ? applicant.parent_email : '';
+      const schoolName = typeof tenantData.name === 'string' ? tenantData.name : 'School';
+      const schoolSlug = typeof tenantData.slug === 'string' ? tenantData.slug : tenantId.substring(0, 8);
+
+      let feeTotal = '5,800';
+      if (applicant.fee_breakdown && typeof applicant.fee_breakdown === 'object') {
+        const fb = applicant.fee_breakdown as Record<string, unknown>;
+        if (typeof fb.total === 'number') {
+          feeTotal = String(fb.total);
+        } else if (typeof fb.total === 'string') {
+          feeTotal = fb.total;
+        }
+      }
+
+      const paymentRef = cleanTxId || cleanPhone || `PAY-${refId.substring(0, 8).toUpperCase()}`;
+
+      const emailContext = buildEmailContext({
+        first_name: firstName,
+        last_name: lastName,
+        reference_code: `APP-${refId.substring(0, 8).toUpperCase()}`,
+        parent_name: parentName,
+        parent_email: parentEmail,
+      }, {
+        name: schoolName,
+        slug: schoolSlug,
+      });
+      await sendPaymentReceivedEmail({
+        ...emailContext,
+        amount: `SLE ${feeTotal}`,
+        paymentReference: paymentRef,
+        paymentDate: new Date().toLocaleDateString('en-GB'),
+      });
+    }
+  } catch (emailError) {
+    console.error('Failed to send payment received email:', emailError);
+    // Don't fail the payment upload if email fails
   }
 
   return { success: true };

@@ -15,6 +15,7 @@ export default async function PublicApplyPage({ params }: { params: Promise<{ te
   const tenantData = {
     name: String(tenantRow.name || ''),
     logo_url: tenantRow.logo_url ? String(tenantRow.logo_url) : null,
+    school_levels: Array.isArray(tenantRow.school_levels) ? tenantRow.school_levels.map(String) : [],
   };
 
   return (
@@ -33,7 +34,7 @@ export default async function PublicApplyPage({ params }: { params: Promise<{ te
       </header>
       
       <main className="flex-1 max-w-4xl w-full mx-auto p-6 sm:p-8">
-        <ApplyClient tenantSlug={tenantSlug} schoolName={tenantData.name} />
+        <ApplyClient tenantSlug={tenantSlug} schoolName={tenantData.name} schoolLevels={tenantData.school_levels} />
       </main>
     </div>
   );

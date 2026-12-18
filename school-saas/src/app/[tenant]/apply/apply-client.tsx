@@ -126,8 +126,37 @@ const LEVEL_CONFIG = {
 
 type LevelKey = keyof typeof LEVEL_CONFIG;
 
-export function ApplyClient({ tenantSlug, schoolName }: { tenantSlug: string; schoolName: string }) {
-  const [selectedLevel, setSelectedLevel] = useState<LevelKey>('JSS');
+const SCHOOL_LEVEL_TO_FORM_LEVEL: Record<string, LevelKey> = {
+  'pre-primary': 'Pre-Primary',
+  nursery: 'Pre-Primary',
+  kindergarten: 'Pre-Primary',
+  'pre-school': 'Pre-Primary',
+  primary: 'Primary',
+  elementary: 'Primary',
+  junior: 'JSS',
+  jss: 'JSS',
+  secondary: 'SSS',
+  senior: 'SSS',
+  'senior secondary': 'SSS',
+  sss: 'SSS',
+  college: 'Tertiary',
+  university: 'Tertiary',
+  tertiary: 'Tertiary',
+  vocational: 'TVET',
+  technical: 'TVET',
+  tvet: 'TVET',
+};
+
+function getConfiguredLevelKeys(schoolLevels: string[]): LevelKey[] {
+  return schoolLevels
+    .map(level => SCHOOL_LEVEL_TO_FORM_LEVEL[level.trim().toLowerCase()] ?? (level.trim() as LevelKey))
+    .filter((level): level is LevelKey => level in LEVEL_CONFIG)
+    .filter((level, index, levels) => levels.indexOf(level) === index);
+}
+
+export function ApplyClient({ tenantSlug, schoolName, schoolLevels }: { tenantSlug: string; schoolName: string; schoolLevels: string[] }) {
+  const configuredLevelKeys = getConfiguredLevelKeys(schoolLevels);
+  const [selectedLevel, setSelectedLevel] = useState<LevelKey>(configuredLevelKeys[0] ?? 'JSS');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [referenceCode, setReferenceCode] = useState('');
@@ -203,7 +232,7 @@ export function ApplyClient({ tenantSlug, schoolName }: { tenantSlug: string; sc
 
   // Documents
   const [documents, setDocuments] = useState<Array<{ type: string; name: string; url: string }>>(
-    LEVEL_CONFIG['JSS'].defaultDocs
+    LEVEL_CONFIG[configuredLevelKeys[0] ?? 'JSS'].defaultDocs
   );
 
   const handleLevelChange = (level: LevelKey) => {
@@ -393,6 +422,15 @@ export function ApplyClient({ tenantSlug, schoolName }: { tenantSlug: string; sc
     );
   }
 
+  if (configuredLevelKeys.length === 0) {
+    return (
+      <div className="glass-card p-8 text-center">
+        <h2 className="text-xl font-black text-[hsl(var(--text-primary))]">Admissions are not configured</h2>
+        <p className="mt-2 text-sm text-[hsl(var(--text-secondary))]">This school has not configured an entry educational level yet. Please contact the school office.</p>
+      </div>
+    );
+  }
+
   return (
     <div className="glass-card p-6 sm:p-10 animate-in fade-in duration-200 space-y-8">
       {/* Form Header */}
@@ -414,7 +452,7 @@ export function ApplyClient({ tenantSlug, schoolName }: { tenantSlug: string; sc
           Select Entry Educational Level *
         </label>
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5">
-          {(Object.keys(LEVEL_CONFIG) as LevelKey[]).map(lvl => {
+          {configuredLevelKeys.map(lvl => {
             const isSelected = selectedLevel === lvl;
             return (
               <button

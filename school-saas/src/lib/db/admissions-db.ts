@@ -69,6 +69,7 @@ const APPLICANT_COLUMNS = new Set([
   'target_stream',
   'stream_auto_placed',
   'stream_placed_at',
+  'npse_aggregate',
   'bece_aggregate',
   'bece_subjects',
   'wassce_credits',
@@ -125,7 +126,7 @@ const JSONB_COLUMNS = new Set([
 ]);
 
 const PUBLIC_LOOKUP_COLUMNS =
-  'id, first_name, last_name, target_grade, stage, created_at, docs_verified, interview_score, assessment_score, parent_name, parent_email, parent_phone, phone, email, status, rejection_reason, documents, interview_date, interview_location, assessment_date, assessment_location, assessment_details, offer_accepted, accepted_at, parent_signature, offer_expiration_date, fee_breakdown, policy_agreements, payment_cleared, receipt_number, payment_method, payment_receipt_url, payment_phone, transaction_id, class_arm, student_id_number, student_username, parent_username, account_provisioned, student_password_changed, parent_password_changed, school_level, target_stream, stream_auto_placed, stream_placed_at, bece_aggregate, bece_subjects, wassce_credits, wassce_subjects, admission_letter_sent, admission_letter_sent_at';
+  'id, first_name, last_name, target_grade, stage, created_at, docs_verified, interview_score, assessment_score, npse_aggregate, parent_name, parent_email, parent_phone, phone, email, status, rejection_reason, documents, interview_date, interview_location, assessment_date, assessment_location, assessment_details, offer_accepted, accepted_at, parent_signature, offer_expiration_date, fee_breakdown, policy_agreements, payment_cleared, receipt_number, payment_method, payment_receipt_url, payment_phone, transaction_id, class_arm, student_id_number, student_username, parent_username, account_provisioned, student_password_changed, parent_password_changed, school_level, target_stream, stream_auto_placed, stream_placed_at, bece_aggregate, bece_subjects, wassce_credits, wassce_subjects, admission_letter_sent, admission_letter_sent_at';
 
 export function serializeIso(value: unknown): string | null {
   if (value === null || value === undefined || value === '') return null;
@@ -210,7 +211,7 @@ export async function findTenantBySlug(slug: string): Promise<DbResult<DbRow>> {
   if (pool) {
     try {
       const res = await pool.query(
-        'SELECT id, name, slug, logo_url, domain, bursary_settings FROM public.tenants WHERE slug = $1 LIMIT 1',
+        'SELECT id, name, slug, logo_url, domain, bursary_settings, school_levels FROM public.tenants WHERE slug = $1 LIMIT 1',
         [cleanSlug]
       );
       return { data: normalizeRow(res.rows[0]), error: null };
@@ -223,13 +224,43 @@ export async function findTenantBySlug(slug: string): Promise<DbResult<DbRow>> {
     const client = getFallbackClient();
     const { data, error } = await client
       .from('tenants')
-      .select('id, name, slug, logo_url, domain, bursary_settings')
+      .select('id, name, slug, logo_url, domain, bursary_settings, school_levels')
       .eq('slug', cleanSlug)
       .maybeSingle();
     if (error) return { data: null, error: error.message };
     return { data: normalizeRow(data), error: null };
   } catch (err) {
     return { data: null, error: toErrorMessage(err, 'Failed to load school.') };
+  }
+}
+
+export async function findTenantById(tenantId: string): Promise<DbResult<DbRow>> {
+  if (!isValidUuid(tenantId)) return { data: null, error: 'Invalid tenant ID.' };
+
+  const pool = getPgPool();
+  if (pool) {
+    try {
+      const res = await pool.query(
+        'SELECT id, name, slug, logo_url, domain, bursary_settings, school_levels FROM public.tenants WHERE id = $1 LIMIT 1',
+        [tenantId]
+      );
+      return { data: normalizeRow(res.rows[0]), error: null };
+    } catch (err) {
+      return { data: null, error: toErrorMessage(err, 'Failed to load tenant.') };
+    }
+  }
+
+  try {
+    const client = getFallbackClient();
+    const { data, error } = await client
+      .from('tenants')
+      .select('id, name, slug, logo_url, domain, bursary_settings, school_levels')
+      .eq('id', tenantId)
+      .maybeSingle();
+    if (error) return { data: null, error: error.message };
+    return { data: normalizeRow(data), error: null };
+  } catch (err) {
+    return { data: null, error: toErrorMessage(err, 'Failed to load tenant.') };
   }
 }
 
@@ -248,6 +279,23 @@ export async function listOnlineApplicants(
       );
       return { data: normalizeRows(res.rows), error: null };
     } catch (err) {
+      // A stale or briefly interrupted direct connection should not make the
+      // admin page fail when the request already has an authenticated client
+      // available for the Supabase API fallback.
+      if (fallbackClient) {
+        try {
+          const { data, error } = await fallbackClient
+            .from('applicants')
+            .select('*')
+            .eq('tenant_id', tenantId)
+            .eq('source', 'online')
+            .order('created_at', { ascending: false });
+          if (!error) return { data: normalizeRows(data), error: null };
+          return { data: null, error: error.message };
+        } catch (fallbackErr) {
+          return { data: null, error: toErrorMessage(fallbackErr, toErrorMessage(err, 'Failed to load applicants.')) };
+        }
+      }
       return { data: null, error: toErrorMessage(err, 'Failed to load applicants.') };
     }
   }
@@ -428,7 +476,7 @@ export async function findApplicantPublicSummary(applicantId: string): Promise<D
   if (pool) {
     try {
       const res = await pool.query(
-        'SELECT id, tenant_id, stage, status, documents, parent_name FROM public.applicants WHERE id = $1 LIMIT 1',
+        'SELECT id, tenant_id, first_name, last_name, stage, status, documents, parent_name, parent_email FROM public.applicants WHERE id = $1 LIMIT 1',
         [applicantId]
       );
       return { data: normalizeRow(res.rows[0]), error: null };
@@ -441,7 +489,7 @@ export async function findApplicantPublicSummary(applicantId: string): Promise<D
     const client = getFallbackClient();
     const { data, error } = await client
       .from('applicants')
-      .select('id, tenant_id, stage, status, documents, parent_name')
+      .select('id, tenant_id, first_name, last_name, stage, status, documents, parent_name, parent_email')
       .eq('id', applicantId)
       .maybeSingle();
     if (error) return { data: null, error: error.message };
@@ -454,7 +502,7 @@ export async function findApplicantPublicSummary(applicantId: string): Promise<D
 export async function insertApplicant(
   payload: Record<string, unknown>,
   fallbackClient?: SupabaseClient
-): Promise<DbResult<{ id: string; first_name: string; last_name: string }>> {
+): Promise<DbResult<{ id: string; first_name: string; last_name: string; parent_name?: string; parent_email?: string }>> {
   const entries = extractEntries(payload, APPLICANT_COLUMNS);
   if (entries.length === 0) return { data: null, error: 'Empty applicant payload.' };
 
@@ -465,7 +513,7 @@ export async function insertApplicant(
       const placeholders = entries.map((_, i) => `$${i + 1}`).join(', ');
       const values = entries.map(([k, v]) => encodePgParam(k, v));
       const res = await pool.query(
-        `INSERT INTO public.applicants (${cols}) VALUES (${placeholders}) RETURNING id, first_name, last_name`,
+        `INSERT INTO public.applicants (${cols}) VALUES (${placeholders}) RETURNING id, first_name, last_name, parent_name, parent_email`,
         values
       );
       return { data: res.rows[0] ?? null, error: null };
@@ -479,7 +527,7 @@ export async function insertApplicant(
     const { data, error } = await client
       .from('applicants')
       .insert(Object.fromEntries(entries))
-      .select('id, first_name, last_name')
+      .select('id, first_name, last_name, parent_name, parent_email')
       .single();
     if (error) return { data: null, error: error.message };
     return { data, error: null };

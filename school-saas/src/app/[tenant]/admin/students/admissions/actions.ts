@@ -9,6 +9,8 @@ import {
   callEnrollApplicantRpc,
   findApplicantById,
   findStudentForApplicant,
+  findTenantBySlug,
+  findTenantById,
   insertAdmissionHistory,
   insertApplicant,
   insertStudentRecord,
@@ -19,6 +21,20 @@ import {
   updateTenantBursary,
 } from '@/lib/db/admissions-db';
 import type { Applicant, ApplicantHistoryItem, ApplicantStage } from './types';
+import type { DbRow } from '@/lib/db/admissions-db';
+import {
+  sendDocumentVerificationEmail,
+  sendInterviewScheduledEmail,
+  sendInterviewCompletedEmail,
+  sendOfferGeneratedEmail,
+  sendOfferAcceptedEmail,
+  sendPaymentReceivedEmail,
+  sendPaymentClearedEmail,
+  sendApplicationRejectedEmail,
+  sendAssessmentScheduledEmail,
+  buildEmailContext,
+  type EmailContext,
+} from '@/lib/admissions/admission-emails';
 
 const VALID_PIPELINE_STAGES = new Set<ApplicantStage>([
   'Application',
@@ -75,6 +91,61 @@ function revalidateAdmissionsPaths(tenantSlug: string, includeStudents = false) 
   if (includeStudents) {
     revalidatePath(`/${slug}/admin/students`);
   }
+}
+
+async function fetchTenantForApplicant(tenantId: string): Promise<{ ok: true; name: string; slug: string } | { ok: false; error: string }> {
+  const { data: tenantData } = await findTenantBySlugFromId(tenantId);
+  if (!tenantData) {
+    return { ok: false, error: 'Tenant not found.' };
+  }
+  return { ok: true, name: typeof tenantData.name === 'string' ? tenantData.name : 'School', slug: typeof tenantData.slug === 'string' ? tenantData.slug : 'school' };
+}
+
+async function findTenantBySlugFromId(tenantId: string): Promise<{ data: DbRow | null; error: string | null }> {
+  return await findTenantById(tenantId);
+}
+
+type DbRowApplicant = DbRow & {
+  id?: string;
+  first_name?: string;
+  last_name?: string;
+  parent_name?: string;
+  parent_email?: string;
+  class_arm?: string;
+  stage?: string;
+  status?: string;
+};
+
+function generateReferenceCode(id: string | undefined): string {
+  return id ? `APP-${id.substring(0, 8).toUpperCase()}` : 'APP-UNKNOWN';
+}
+
+async function buildAdminEmailContext(applicant: DbRowApplicant, tenantId: string): Promise<EmailContext | null> {
+  const tenant = await fetchTenantForApplicant(tenantId);
+  if (!tenant.ok) return null;
+
+  const firstName = typeof applicant.first_name === 'string' ? applicant.first_name : 'N/A';
+  const lastName = typeof applicant.last_name === 'string' ? applicant.last_name : '';
+  const referenceCode = generateReferenceCode(typeof applicant.id === 'string' ? applicant.id : undefined);
+  const parentName = typeof applicant.parent_name === 'string' ? applicant.parent_name : 'Parent';
+  const parentEmail = typeof applicant.parent_email === 'string' ? applicant.parent_email : '';
+
+  if (!parentEmail) {
+    return null;
+  }
+
+  const applicantName = `${firstName} ${lastName}`.trim();
+
+  return buildEmailContext({
+    first_name: firstName,
+    last_name: lastName,
+    reference_code: referenceCode,
+    parent_name: parentName,
+    parent_email: parentEmail,
+  }, {
+    name: tenant.name,
+    slug: tenant.slug,
+  });
 }
 
 async function authorizeAdmissionsTenant(
@@ -367,6 +438,8 @@ export async function progressApplicantStage(
     };
   }
 
+  await sendStageTransitionEmail(existing, toStage, cleanComment, tenantSlug);
+
   return {
     success: true,
     stage: String(updated.stage) as ApplicantStage,
@@ -381,6 +454,74 @@ export async function progressApplicantStage(
     comment: cleanComment,
     historyEntry: historyResult.entry,
   };
+}
+
+async function sendStageTransitionEmail(
+  existing: DbRowApplicant,
+  toStage: string,
+  comment: string,
+  tenantSlug: string
+) {
+  if (!existing.parent_email) return;
+
+  const tenantResult = await findTenantBySlug(tenantSlug);
+  if (!tenantResult.data) return;
+  const tenant = tenantResult.data;
+  const tenantName = typeof tenant.name === 'string' ? tenant.name : 'School';
+  const tenantSlugValue = typeof tenant.slug === 'string' ? tenant.slug : tenantSlug;
+
+  const referenceCode = generateReferenceCode(existing.id);
+  const emailContext = buildEmailContext({
+    first_name: existing.first_name || 'N/A',
+    last_name: existing.last_name || '',
+    reference_code: referenceCode,
+    parent_name: existing.parent_name || 'Parent',
+    parent_email: existing.parent_email,
+  }, {
+    name: tenantName,
+    slug: tenantSlugValue,
+  });
+
+  try {
+    switch (toStage) {
+      case 'Verification':
+        await sendDocumentVerificationEmail(emailContext);
+        break;
+      case 'Interview':
+        await sendInterviewScheduledEmail({
+          ...emailContext,
+          interviewDate: new Date().toISOString(),
+          interviewTime: new Date().toISOString(),
+          interviewLocation: DEFAULT_INTERVIEW_LOCATION,
+          interviewType: 'physical',
+        });
+        break;
+      case 'Acceptance':
+      case 'Offer':
+        await sendOfferGeneratedEmail({
+          ...emailContext,
+          offerType: 'admission',
+          offerDetails: comment,
+        });
+        break;
+      case 'Allocation':
+        await sendPaymentClearedEmail({
+          ...emailContext,
+          enrollmentDate: new Date().toISOString(),
+          studentId: existing.id || 'UNKNOWN',
+          classArm: existing.class_arm || '',
+        });
+        break;
+      case 'Rejected':
+        await sendApplicationRejectedEmail({
+          ...emailContext,
+          rejectionReason: comment,
+        });
+        break;
+    }
+  } catch (emailError) {
+    console.error(`[Admissions] Email notification failed for stage ${toStage}:`, emailError);
+  }
 }
 
 export async function scheduleApplicantInterview(
@@ -461,13 +602,57 @@ export async function scheduleApplicantInterview(
     };
   }
 
+  const emailSent = await sendInterviewEmail(existing, savedIso, cleanLocation, tenantSlug);
+
   return {
     success: true,
     interviewDate: savedIso,
     interviewLocation: cleanLocation,
     comment,
     historyEntry: historyResult.entry,
+    emailSent,
   };
+}
+
+async function sendInterviewEmail(
+  existing: { first_name?: string; last_name?: string; parent_email?: string; parent_name?: string; id?: string },
+  interviewDate: string,
+  interviewLocation: string,
+  tenantSlug: string
+) {
+  if (!existing.parent_email) return false;
+
+  const tenantResult = await findTenantBySlug(tenantSlug);
+  if (!tenantResult.data) return false;
+  const tenant = tenantResult.data;
+  const tenantName = typeof tenant.name === 'string' ? tenant.name : 'School';
+  const tenantSlugValue = typeof tenant.slug === 'string' ? tenant.slug : tenantSlug;
+
+  const referenceCode = generateReferenceCode(existing.id);
+  const emailContext = buildEmailContext({
+    first_name: existing.first_name || 'N/A',
+    last_name: existing.last_name || '',
+    reference_code: referenceCode,
+    parent_name: existing.parent_name || 'Parent',
+    parent_email: existing.parent_email,
+  }, {
+    name: tenantName,
+    slug: tenantSlugValue,
+  });
+
+  try {
+    await sendInterviewScheduledEmail({
+      ...emailContext,
+      interviewDate,
+      interviewTime: interviewDate,
+      interviewLocation,
+      interviewType: 'physical',
+    });
+    return true;
+  } catch (err) {
+    console.error('[Admissions] Interview scheduled email failed:', err);
+    return false;
+  }
 }
 
 export async function scheduleApplicantAssessment(
@@ -548,13 +733,57 @@ export async function scheduleApplicantAssessment(
     };
   }
 
+  const emailSent = await sendAssessmentEmail(existing, savedIso, cleanLocation, tenantSlug);
+
   return {
     success: true,
     assessmentDate: savedIso,
     assessmentLocation: cleanLocation,
     comment,
     historyEntry: historyResult.entry,
+    emailSent,
   };
+}
+
+async function sendAssessmentEmail(
+  existing: { first_name?: string; last_name?: string; parent_email?: string; parent_name?: string; id?: string },
+  assessmentDate: string,
+  assessmentLocation: string,
+  tenantSlug: string
+) {
+  if (!existing.parent_email) return false;
+
+  const tenantResult = await findTenantBySlug(tenantSlug);
+  if (!tenantResult.data) return false;
+  const tenant = tenantResult.data;
+  const tenantName = typeof tenant.name === 'string' ? tenant.name : 'School';
+  const tenantSlugValue = typeof tenant.slug === 'string' ? tenant.slug : tenantSlug;
+
+  const referenceCode = generateReferenceCode(existing.id);
+  const emailContext = buildEmailContext({
+    first_name: existing.first_name || 'N/A',
+    last_name: existing.last_name || '',
+    reference_code: referenceCode,
+    parent_name: existing.parent_name || 'Parent',
+    parent_email: existing.parent_email,
+  }, {
+    name: tenantName,
+    slug: tenantSlugValue,
+  });
+
+  try {
+    await sendAssessmentScheduledEmail({
+      ...emailContext,
+      assessmentDate: assessmentDate,
+      assessmentTime: assessmentDate,
+      assessmentLocation: assessmentLocation,
+      assessmentType: 'entrance_exam',
+    });
+    return true;
+  } catch (err) {
+    console.error('[Admissions] Assessment scheduled email failed:', err);
+    return false;
+  }
 }
 
 export async function saveApplicantEvaluation(
@@ -1084,7 +1313,7 @@ export async function allocateAndMatriculateApplicant(
   }
 
   // Never return temporary passwords to callers.
-  return {
+  const finalResult = {
     success: true,
     classArm: cleanClassArm || undefined,
     matriculationNo: matNumber,
@@ -1093,4 +1322,6 @@ export async function allocateAndMatriculateApplicant(
     comment,
     historyEntry: historyResult.entry,
   };
+
+  return finalResult;
 }

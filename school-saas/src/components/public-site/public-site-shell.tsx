@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { ArrowRight, Building2, GraduationCap, LogIn, Menu, Phone, Search } from 'lucide-react';
+import { ArrowRight, Building2, GraduationCap, LogIn, Menu, Phone, Search, ClipboardCheck } from 'lucide-react';
 import type { PublicTenant } from '@/lib/public-tenant';
 import { tenantPath } from '@/lib/tenant-url';
 
@@ -17,6 +17,7 @@ export function PublicSiteShell({
     ['About', '/about'],
     ['Academics', '/academics'],
     ['Admissions', '/apply'],
+    ['Check application status', '/apply/status'],
     ['News & Events', '/news'],
     ['Careers', '/jobs'],
     ['Contact', '/contact'],
@@ -41,6 +42,7 @@ export function PublicSiteShell({
             {links.map(([label, href]) => <Link key={href} href={path(href)} className={`rounded-lg px-3 py-2 text-xs font-bold transition-colors ${current === href ? 'text-[hsl(var(--text-primary))]' : 'text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))]'}`} style={current === href ? { color: accent } : undefined}>{label}</Link>)}
           </nav>
           <div className="flex items-center gap-2">
+            <Link href={path('/apply/status')} aria-label="Check application status" className="flex items-center gap-1.5 rounded-xl border border-[hsl(var(--border))] px-2.5 py-2.5 text-xs font-bold hover:bg-[hsl(var(--bg-tertiary))] sm:px-3"><ClipboardCheck className="h-3.5 w-3.5" /><span className="hidden sm:inline">Check status</span></Link>
             <Link href={path('/apply')} className="hidden items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-black text-white sm:flex" style={{ background: accent }}><GraduationCap className="h-3.5 w-3.5" /> Apply now</Link>
             <Link href={path('/login')} className="flex items-center gap-1.5 rounded-xl border border-[hsl(var(--border))] px-3 py-2.5 text-xs font-bold hover:bg-[hsl(var(--bg-tertiary))]"><LogIn className="h-3.5 w-3.5" /><span className="hidden sm:inline">Portal</span></Link>
             <span className="rounded-lg border border-[hsl(var(--border))] p-2 lg:hidden" aria-label="Menu"><Menu className="h-4 w-4" /></span>
