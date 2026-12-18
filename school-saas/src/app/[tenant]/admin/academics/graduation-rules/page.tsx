@@ -288,26 +288,34 @@ export default function GraduationRulesPage() {
 
       {/* New Policy Modal */}
       {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 p-2 sm:p-4">
           <form
             onSubmit={handleSubmit}
-            className="glass-card w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 space-y-4"
+            className="glass-card mx-auto my-2 flex w-full max-w-3xl flex-col overflow-hidden rounded-2xl p-0 sm:my-4 sm:max-h-[calc(100dvh-2rem)]"
           >
-            <div className="flex items-center justify-between pb-3 border-b border-[hsl(var(--border))]">
-              <h2 className="text-base font-bold text-[hsl(var(--text-primary))]">
-                Define Versioned Lifecycle Policy
-              </h2>
+            <div className="flex shrink-0 items-start justify-between gap-4 border-b border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary)/0.92)] px-4 py-4 backdrop-blur sm:px-6">
+              <div className="min-w-0">
+                <h2 className="text-base font-bold text-[hsl(var(--text-primary))] sm:text-lg">
+                  Define Versioned Lifecycle Policy
+                </h2>
+                <p className="mt-1 text-[11px] leading-relaxed text-[hsl(var(--text-tertiary))] sm:text-xs">
+                  Set the academic thresholds and approval controls for this policy version.
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => setShowModal(false)}
-                className="text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-primary))]"
+                aria-label="Close new policy form"
+                className="shrink-0 rounded-lg p-1 text-[hsl(var(--text-tertiary))] hover:bg-[hsl(var(--bg-tertiary))] hover:text-[hsl(var(--text-primary))]"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-              <label className="space-y-1 sm:col-span-2">
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
+            <div className="space-y-5">
+            <div className="grid grid-cols-1 gap-3 text-xs md:grid-cols-2">
+              <label className="min-w-0 space-y-1 md:col-span-2">
                 <span className="text-[hsl(var(--text-secondary))] font-medium">Policy Name</span>
                 <input
                   required
@@ -410,7 +418,7 @@ export default function GraduationRulesPage() {
                 />
               </label>
 
-              <label className="space-y-1 sm:col-span-2">
+              <label className="min-w-0 space-y-1 md:col-span-2">
                 <span className="text-[hsl(var(--text-secondary))] font-medium">
                   Compulsory Subjects (comma-separated)
                 </span>
@@ -422,8 +430,8 @@ export default function GraduationRulesPage() {
               </label>
             </div>
 
-            <div className="space-y-2 pt-2 text-xs text-[hsl(var(--text-secondary))]">
-              <label className="flex items-center gap-2 cursor-pointer">
+            <div className="grid grid-cols-1 gap-2 pt-2 text-xs text-[hsl(var(--text-secondary))] lg:grid-cols-3">
+              <label className="flex min-w-0 cursor-pointer items-start gap-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--bg-tertiary)/0.45)] p-3 leading-relaxed lg:col-span-1">
                 <input
                   type="checkbox"
                   checked={form.requireFeeClearance}
@@ -431,7 +439,7 @@ export default function GraduationRulesPage() {
                 />
                 Require financial clearance separately from academic eligibility
               </label>
-              <label className="flex items-center gap-2 cursor-pointer">
+              <label className="flex min-w-0 cursor-pointer items-start gap-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--bg-tertiary)/0.45)] p-3 leading-relaxed lg:col-span-1">
                 <input
                   type="checkbox"
                   checked={form.blockOnMalpracticeHold}
@@ -439,7 +447,7 @@ export default function GraduationRulesPage() {
                 />
                 Hold eligibility when an open malpractice case exists
               </label>
-              <label className="flex items-center gap-2 cursor-pointer">
+              <label className="flex min-w-0 cursor-pointer items-start gap-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--bg-tertiary)/0.45)] p-3 leading-relaxed lg:col-span-1">
                 <input
                   type="checkbox"
                   checked={form.dualControl}
@@ -448,19 +456,21 @@ export default function GraduationRulesPage() {
                 Enforce dual control (verifier and approver must be different staff)
               </label>
             </div>
+            </div>
+            </div>
 
-            <div className="flex justify-end gap-2 pt-3 border-t border-[hsl(var(--border))]">
+            <div className="flex shrink-0 flex-col-reverse gap-2 border-t border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary)/0.92)] px-4 py-3 backdrop-blur sm:flex-row sm:justify-end sm:px-6">
               <button
                 type="button"
                 onClick={() => setShowModal(false)}
-                className="px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))]"
+                className="w-full rounded-lg border border-[hsl(var(--border))] px-4 py-2.5 text-xs font-semibold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] sm:w-auto"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="px-4 py-2 rounded-lg bg-[hsl(var(--accent))] text-white text-xs font-semibold disabled:opacity-50"
+                className="w-full rounded-lg bg-[hsl(var(--accent))] px-4 py-2.5 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
               >
                 {saving ? 'Saving...' : 'Save Policy Version'}
               </button>

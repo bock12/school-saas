@@ -1,6 +1,6 @@
 'use server';
 
-import { getPgPool } from './db';
+import { getPgPool } from './pg-fallback';
 import { DbRow } from './admissions-db';
 
 export interface GraduationSession {
@@ -47,6 +47,13 @@ export interface GraduationCandidate {
   approvedBy: string | null;
   createdAt: string;
   updatedAt: string;
+  firstName?: string;
+  lastName?: string;
+  studentName?: string;
+  admissionNumber?: string | null;
+  className?: string;
+  sectionName?: string | null;
+  isFinalized?: boolean;
 }
 
 export interface GraduationClearance {
@@ -128,7 +135,15 @@ export interface CompletionRecord {
   nextLevel: string | null;
   nextClassId: string | null;
   isGraduating: boolean;
+  isFinalized?: boolean;
   createdAt: string;
+  firstName?: string;
+  lastName?: string;
+  studentName?: string;
+  admissionNumber?: string | null;
+  className?: string;
+  automatedOutcome?: string | null;
+  finalOutcome?: string | null;
 }
 
 function mapSession(row: DbRow): GraduationSession {
@@ -150,6 +165,11 @@ function mapSession(row: DbRow): GraduationSession {
 }
 
 function mapCandidate(row: DbRow): GraduationCandidate {
+  const firstName = row.first_name ? String(row.first_name) : '';
+  const lastName = row.last_name ? String(row.last_name) : '';
+  const studentName = `${firstName} ${lastName}`.trim() || String(row.student_id);
+  const isFinalized = row.is_finalized ? Boolean(row.is_finalized) : false;
+
   return {
     id: String(row.id),
     tenantId: String(row.tenant_id),
@@ -176,8 +196,15 @@ function mapCandidate(row: DbRow): GraduationCandidate {
     approvalNotes: row.approval_notes ? String(row.approval_notes) : null,
     approvedAt: row.approved_at ? String(row.approved_at) : null,
     approvedBy: row.approved_by ? String(row.approved_by) : null,
+    isFinalized,
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
+    firstName,
+    lastName,
+    studentName,
+    admissionNumber: row.admission_number ? String(row.admission_number) : null,
+    className: row.class_name ? String(row.class_name) : '',
+    sectionName: row.section_name ? String(row.section_name) : null,
   };
 }
 
@@ -253,6 +280,10 @@ function mapCertificate(row: DbRow): Certificate {
 }
 
 function mapCompletionRecord(row: DbRow): CompletionRecord {
+  const firstName = row.first_name ? String(row.first_name) : '';
+  const lastName = row.last_name ? String(row.last_name) : '';
+  const studentName = `${firstName} ${lastName}`.trim() || String(row.student_id);
+
   return {
     id: String(row.id),
     tenantId: String(row.tenant_id),
@@ -267,7 +298,15 @@ function mapCompletionRecord(row: DbRow): CompletionRecord {
     nextLevel: row.next_level ? String(row.next_level) : null,
     nextClassId: row.next_class_id ? String(row.next_class_id) : null,
     isGraduating: Boolean(row.is_graduating),
+    isFinalized: row.is_finalized ? Boolean(row.is_finalized) : false,
     createdAt: String(row.created_at),
+    firstName,
+    lastName,
+    studentName,
+    admissionNumber: row.admission_number ? String(row.admission_number) : null,
+    className: row.class_name ? String(row.class_name) : '',
+    automatedOutcome: typeof row.automated_outcome === 'string' ? row.automated_outcome : null,
+    finalOutcome: typeof row.final_outcome === 'string' ? row.final_outcome : null,
   };
 }
 
@@ -277,6 +316,7 @@ function mapCompletionRecord(row: DbRow): CompletionRecord {
 
 export async function getGraduationSessions(tenantId: string): Promise<GraduationSession[]> {
   const pool = getPgPool();
+  if (!pool) throw new Error('Database connection not configured');
   const result = await pool.query(
     `SELECT * FROM public.graduation_sessions WHERE tenant_id = $1 ORDER BY created_at DESC`,
     [tenantId]
@@ -286,6 +326,7 @@ export async function getGraduationSessions(tenantId: string): Promise<Graduatio
 
 export async function getGraduationSessionById(tenantId: string, sessionId: string): Promise<GraduationSession | null> {
   const pool = getPgPool();
+  if (!pool) throw new Error('Database connection not configured');
   const result = await pool.query(
     `SELECT * FROM public.graduation_sessions WHERE tenant_id = $1 AND id = $2`,
     [tenantId, sessionId]
@@ -307,6 +348,7 @@ export async function createGraduationSession(
   }
 ): Promise<GraduationSession> {
   const pool = getPgPool();
+  if (!pool) throw new Error('Database connection not configured');
   const result = await pool.query(
     `INSERT INTO public.graduation_sessions
       (tenant_id, academic_year_id, name, display_name, starts_at, ends_at, graduation_requirements, certificate_template, created_by)
@@ -341,6 +383,7 @@ export async function updateGraduationSession(
   }>
 ): Promise<GraduationSession | null> {
   const pool = getPgPool();
+  if (!pool) throw new Error('Database connection not configured');
   const fields: string[] = [];
   const values: unknown[] = [tenantId, sessionId];
   let paramIndex = 3;
@@ -369,6 +412,7 @@ export async function updateGraduationSession(
 
 export async function getGraduationCandidates(tenantId: string, sessionId: string): Promise<GraduationCandidate[]> {
   const pool = getPgPool();
+  if (!pool) throw new Error('Database connection not configured');
   const result = await pool.query(
     `SELECT gc.*, s.first_name, s.last_name, s.admission_number, s.student_id,
             c.name as class_name, sec.name as section_name
@@ -385,6 +429,7 @@ export async function getGraduationCandidates(tenantId: string, sessionId: strin
 
 export async function getGraduationCandidateById(tenantId: string, candidateId: string): Promise<GraduationCandidate | null> {
   const pool = getPgPool();
+  if (!pool) throw new Error('Database connection not configured');
   const result = await pool.query(
     `SELECT gc.*, s.first_name, s.last_name, s.admission_number, s.student_id,
             c.name as class_name, sec.name as section_name
@@ -413,6 +458,7 @@ export async function createGraduationCandidate(
   }
 ): Promise<GraduationCandidate> {
   const pool = getPgPool();
+  if (!pool) throw new Error('Database connection not configured');
   const result = await pool.query(
     `INSERT INTO public.graduation_candidates
       (tenant_id, session_id, student_id, class_id, section_id, nominating_term_id,
@@ -460,6 +506,7 @@ export async function updateGraduationCandidate(
   }>
 ): Promise<GraduationCandidate | null> {
   const pool = getPgPool();
+  if (!pool) throw new Error('Database connection not configured');
   const fields: string[] = [];
   const values: unknown[] = [tenantId, candidateId];
   let paramIndex = 3;
@@ -510,6 +557,7 @@ export async function identifyGraduationCandidates(
   targetClassIds: string[]
 ): Promise<{ created: number; skipped: number }> {
   const pool = getPgPool();
+  if (!pool) throw new Error('Database connection not configured');
 
   // Get students in target classes who are active
   const studentsResult = await pool.query(
@@ -587,6 +635,7 @@ export async function identifyGraduationCandidates(
 
 export async function getGraduationClearances(tenantId: string, candidateId: string): Promise<GraduationClearance[]> {
   const pool = getPgPool();
+  if (!pool) throw new Error('Database connection not configured');
   const result = await pool.query(
     `SELECT * FROM public.graduation_clearances WHERE tenant_id = $1 AND candidate_id = $2 ORDER BY clearance_type`,
     [tenantId, candidateId]
@@ -596,6 +645,7 @@ export async function getGraduationClearances(tenantId: string, candidateId: str
 
 export async function createGraduationClearancesForCandidate(tenantId: string, candidateId: string): Promise<GraduationClearance[]> {
   const pool = getPgPool();
+  if (!pool) throw new Error('Database connection not configured');
   const clearanceTypes = ['finance', 'attendance', 'behavior', 'academic'];
   const clearances: GraduationClearance[] = [];
 
@@ -629,6 +679,7 @@ export async function updateGraduationClearance(
   }
 ): Promise<GraduationClearance | null> {
   const pool = getPgPool();
+  if (!pool) throw new Error('Database connection not configured');
   const fields: string[] = [];
   const values: unknown[] = [tenantId, clearanceId];
   let paramIndex = 3;
@@ -665,6 +716,7 @@ export async function updateGraduationClearance(
 
 export async function getGraduationApprovals(tenantId: string, candidateId: string): Promise<GraduationApproval[]> {
   const pool = getPgPool();
+  if (!pool) throw new Error('Database connection not configured');
   const result = await pool.query(
     `SELECT * FROM public.graduation_approvals WHERE tenant_id = $1 AND candidate_id = $2 ORDER BY created_at`,
     [tenantId, candidateId]
@@ -678,6 +730,7 @@ export async function createGraduationApprovalsForCandidate(
   candidateId: string
 ): Promise<GraduationApproval[]> {
   const pool = getPgPool();
+  if (!pool) throw new Error('Database connection not configured');
   const steps = [
     { step: 'principal', type: 'principal' },
     { step: 'academic_office', type: 'head_teacher' },
@@ -714,6 +767,7 @@ export async function updateGraduationApproval(
   }
 ): Promise<GraduationApproval | null> {
   const pool = getPgPool();
+  if (!pool) throw new Error('Database connection not configured');
   const result = await pool.query(
     `UPDATE public.graduation_approvals
      SET status = $3, decision_notes = $4, decided_at = NOW(), approver_id = $5, approver_name = $6
@@ -730,6 +784,7 @@ export async function updateGraduationApproval(
 
 export async function getCertificates(tenantId: string, sessionId?: string): Promise<Certificate[]> {
   const pool = getPgPool();
+  if (!pool) throw new Error('Database connection not configured');
   let query = `SELECT * FROM public.certificates WHERE tenant_id = $1`;
   const params: unknown[] = [tenantId];
 
@@ -769,6 +824,7 @@ export async function createCertificate(
   }
 ): Promise<Certificate> {
   const pool = getPgPool();
+  if (!pool) throw new Error('Database connection not configured');
   const result = await pool.query(
     `INSERT INTO public.certificates
       (tenant_id, candidate_id, session_id, certificate_type, certificate_number, title,
@@ -818,6 +874,7 @@ export async function updateCertificate(
   }>
 ): Promise<Certificate | null> {
   const pool = getPgPool();
+  if (!pool) throw new Error('Database connection not configured');
   const fields: string[] = [];
   const values: unknown[] = [tenantId, certificateId];
   let paramIndex = 3;
@@ -851,6 +908,7 @@ export async function updateCertificate(
 
 export async function getCertificateByVerificationCode(tenantId: string, verificationCode: string): Promise<Certificate | null> {
   const pool = getPgPool();
+  if (!pool) throw new Error('Database connection not configured');
   const result = await pool.query(
     `SELECT * FROM public.certificates WHERE tenant_id = $1 AND verification_code = $2`,
     [tenantId, verificationCode]
@@ -864,16 +922,22 @@ export async function getCertificateByVerificationCode(tenantId: string, verific
 
 export async function getCompletionRecords(tenantId: string, studentId?: string): Promise<CompletionRecord[]> {
   const pool = getPgPool();
-  let query = `SELECT * FROM public.completion_records WHERE tenant_id = $1`;
-  const params: unknown[] = [tenantId];
+  if (!pool) throw new Error('Database connection not configured');
+  const result = await pool.query(
+    `SELECT cr.*, s.first_name, s.last_name, s.admission_number,
+            c.name as class_name
+       FROM public.completion_records cr
+       JOIN public.students s ON s.id = cr.student_id
+       LEFT JOIN public.classes c ON c.id = cr.class_attended
+       WHERE cr.tenant_id = $1`,
+    [tenantId]
+  );
 
   if (studentId) {
-    query += ` AND student_id = $2`;
-    params.push(studentId);
+    const filtered = result.rows.filter((row: DbRow) => row.student_id === studentId);
+    return filtered.map(mapCompletionRecord);
   }
-  query += ` ORDER BY completion_date DESC`;
 
-  const result = await pool.query(query, params);
   return result.rows.map(mapCompletionRecord);
 }
 
@@ -894,6 +958,7 @@ export async function createCompletionRecord(
   }
 ): Promise<CompletionRecord> {
   const pool = getPgPool();
+  if (!pool) throw new Error('Database connection not configured');
   const result = await pool.query(
     `INSERT INTO public.completion_records
       (tenant_id, student_id, session_id, completion_type, level_completed, class_attended,
@@ -928,6 +993,67 @@ export async function createCompletionRecord(
   return mapCompletionRecord(result.rows[0]);
 }
 
+export async function updateCompletionRecord(
+  tenantId: string,
+  completionId: string,
+  data: Partial<{
+    sessionId: string | null;
+    completionType: string;
+    levelCompleted: string;
+    classAttended: string | null;
+    cumulativeGpa: number | null;
+    totalCredits: number | null;
+    completionDate: string;
+    nextLevel: string | null;
+    nextClassId: string | null;
+    isGraduating: boolean;
+    isFinalized: boolean;
+    automatedOutcome: string | null;
+    finalOutcome: string | null;
+  }>
+): Promise<CompletionRecord | null> {
+  const pool = getPgPool();
+  if (!pool) throw new Error('Database connection not configured');
+
+  const result = await pool.query(
+    `UPDATE public.completion_records
+       SET session_id = COALESCE($2, session_id),
+           completion_type = COALESCE($3, completion_type),
+           level_completed = COALESCE($4, level_completed),
+           class_attended = COALESCE($5, class_attended),
+           cumulative_gpa = COALESCE($6, cumulative_gpa),
+           total_credits = COALESCE($7, total_credits),
+           completion_date = COALESCE($8, completion_date),
+           next_level = COALESCE($9, next_level),
+           next_class_id = COALESCE($10, next_class_id),
+           is_graduating = COALESCE($11, is_graduating),
+           is_finalized = COALESCE($12, is_finalized),
+           automated_outcome = COALESCE($13, automated_outcome),
+           final_outcome = COALESCE($14, final_outcome),
+           updated_at = NOW()
+     WHERE tenant_id = $1 AND id = $15
+     RETURNING *`,
+    [
+      tenantId,
+      data.sessionId ?? null,
+      data.completionType ?? null,
+      data.levelCompleted ?? null,
+      data.classAttended ?? null,
+      data.cumulativeGpa ?? null,
+      data.totalCredits ?? null,
+      data.completionDate ?? null,
+      data.nextLevel ?? null,
+      data.nextClassId ?? null,
+      data.isGraduating ?? null,
+      data.isFinalized ?? null,
+      data.automatedOutcome ?? null,
+      data.finalOutcome ?? null,
+      completionId,
+    ]
+  );
+  return result.rows[0] ? mapCompletionRecord(result.rows[0]) : null;
+}
+
 // ============================================================
 // AUDIT LOG
 // ============================================================
@@ -948,6 +1074,7 @@ export async function createGraduationAuditLog(
   }
 ): Promise<void> {
   const pool = getPgPool();
+  if (!pool) throw new Error('Database connection not configured');
   await pool.query(
     `INSERT INTO public.graduation_audit_log
       (tenant_id, session_id, candidate_id, action, action_category, actor_id, actor_name, actor_role, details, ip_address, user_agent)
@@ -981,6 +1108,7 @@ export async function checkCandidateEligibility(tenantId: string, candidateId: s
   gpa: number;
 }> {
   const pool = getPgPool();
+  if (!pool) throw new Error('Database connection not configured');
   const result = await pool.query(
     `SELECT * FROM public.check_graduation_eligibility($1)`,
     [candidateId]
@@ -1023,6 +1151,7 @@ export async function getGraduationSessionStats(tenantId: string, sessionId: str
   certificatesIssued: number;
 }> {
   const pool = getPgPool();
+  if (!pool) throw new Error('Database connection not configured');
 
   const candidatesResult = await pool.query(
     `SELECT

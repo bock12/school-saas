@@ -25,6 +25,7 @@ import {
   getCertificateByVerificationCode,
   getCompletionRecords,
   createCompletionRecord,
+  updateCompletionRecord,
   createGraduationAuditLog,
   checkCandidateEligibility,
   getGraduationSessionStats,
@@ -544,8 +545,8 @@ export async function issueCertificate(data: {
       studentIdNumber: data.studentIdNumber,
       admissionNumber: data.admissionNumber,
       classAttended: data.classAttended,
-      graduationGpa: data.graduationGpa ?? candidate.cumulativeGpa,
-      totalCredits: data.totalCredits ?? candidate.totalCredits,
+      graduationGpa: data.graduationGpa ?? candidate.cumulativeGpa ?? undefined,
+      totalCredits: data.totalCredits ?? candidate.totalCredits ?? undefined,
       subjects: data.subjects,
       issuedBy: user?.id,
       issuedTo: data.issuedTo,
@@ -572,8 +573,8 @@ export async function issueCertificate(data: {
         completionType: 'graduation',
         levelCompleted: candidate.classId, // This would need to be mapped to a level name
         classAttended: data.classAttended,
-        cumulativeGpa: candidate.cumulativeGpa,
-        totalCredits: candidate.totalCredits,
+        cumulativeGpa: candidate.cumulativeGpa ?? undefined,
+        totalCredits: candidate.totalCredits ?? undefined,
         completionDate: data.awardedDate,
         isGraduating: true,
       });
@@ -700,6 +701,40 @@ export async function createCompletionRecordAction(data: {
     return { success: true, data: record };
   } catch (error) {
     return { success: false, error: error instanceof Error ? error.message : 'Failed to create completion record' };
+  }
+}
+
+export async function finalizeCompletionRecord(
+  completionId: string
+): Promise<{ success: boolean; data?: CompletionRecord; error?: string }> {
+  try {
+    const tenantId = await getTenantId();
+    const user = await getCurrentUser();
+
+    const record = await updateCompletionRecord(tenantId, completionId, {
+      isFinalized: true,
+      automatedOutcome: 'completed',
+    });
+
+    if (!record) {
+      return { success: false, error: 'Completion record not found' };
+    }
+
+    await createGraduationAuditLog(tenantId, {
+      sessionId: record.sessionId || undefined,
+      candidateId: undefined,
+      action: 'finalize_completion',
+      actionCategory: 'system',
+      actorId: user?.id,
+      actorName: user?.name,
+      actorRole: user?.role,
+      details: { completionId, levelCompleted: record.levelCompleted },
+    });
+
+    revalidatePath(`/admin/graduation/completion-records`);
+    return { success: true, data: record };
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : 'Failed to finalize completion record' };
   }
 }
 
