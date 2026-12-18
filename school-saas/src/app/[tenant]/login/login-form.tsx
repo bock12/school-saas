@@ -106,6 +106,26 @@ function LoginFormContent({
     }
   };
 
+  const handleForgotPassword = async () => {
+    const email = identifier.trim();
+    if (!email || !email.includes('@')) {
+      setError('Enter the email address associated with your account first.');
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
+    setSuccessMsg(null);
+    const nextPath = encodeURIComponent(tenantPath(tenantSlug, '/set-password'));
+    const { error: resetError } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo: `${window.location.origin}/api/auth/callback?next=${nextPath}`,
+    });
+
+    if (resetError) setError(resetError.message);
+    else setSuccessMsg('If an account exists for that email, a password reset link has been sent.');
+    setLoading(false);
+  };
+
   return (
     <div className="flex items-center justify-center min-h-screen p-6">
       <div className="w-full max-w-sm">
@@ -241,7 +261,7 @@ function LoginFormContent({
 
             {mode === 'password' && (
               <p className="text-center text-xs text-[hsl(var(--text-tertiary))]">
-                <a href="#" className="text-[hsl(var(--accent))] hover:underline">Forgot password?</a>
+                <button type="button" onClick={handleForgotPassword} disabled={loading} className="text-[hsl(var(--accent))] hover:underline disabled:opacity-50">Forgot password?</button>
               </p>
             )}
           </form>

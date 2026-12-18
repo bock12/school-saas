@@ -102,6 +102,31 @@ export default function PlatformLoginPage() {
     if (error) setError(error.message);
   };
 
+  const handleForgotPassword = async () => {
+    if (!selectedTenant) {
+      setError('Please select your school or organization first.');
+      return;
+    }
+    const email = identifier.trim();
+    if (!email || !email.includes('@')) {
+      setError('Enter the email address associated with your account first.');
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
+    setSuccess(null);
+    const supabase = createClient();
+    const nextPath = encodeURIComponent(tenantPath(selectedTenant.slug, '/set-password'));
+    const { error: resetError } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo: `${window.location.origin}/api/auth/callback?next=${nextPath}`,
+    });
+
+    if (resetError) setError(resetError.message);
+    else setSuccess('If an account exists for that email, a password reset link has been sent.');
+    setLoading(false);
+  };
+
   return (
     <div className="min-h-screen bg-[hsl(var(--bg-primary))] flex flex-col">
       {/* Ambient background */}
@@ -294,7 +319,7 @@ export default function PlatformLoginPage() {
                     />
                   </div>
                   <p className="text-right mt-1.5">
-                    <a href="#" className="text-[11px] text-[hsl(var(--accent))] hover:underline">Forgot password?</a>
+                    <button type="button" onClick={handleForgotPassword} disabled={loading} className="text-[11px] text-[hsl(var(--accent))] hover:underline disabled:opacity-50">Forgot password?</button>
                   </p>
                 </div>
               )}

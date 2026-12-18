@@ -240,62 +240,40 @@ export async function loginToTenant(
     const isParentTempPass =
       matchedApplicant.parent_password_temp && matchedApplicant.parent_password_temp === password;
 
-    const isProvisioned = matchedApplicant.account_provisioned || matchedApplicant.stage === 'Allocation';
-
     const intendedRole: 'student' | 'parent' = isStudentMatch ? 'student' : 'parent';
     const supabase = await createClient();
 
     if (intendedRole === 'student') {
-      // For all students, require correct temp password before provisioning
-      if (isProvisioned) {
-        // Provisioned allocation account - password must match temp password
-        if (!isStudentTempPass) {
-          return { error: 'Invalid Student password. Please check your credentials and try again.' };
-        }
-        // Password verified - proceed to sign in
-      } else {
-        // Non-provisioned account (awaiting allocation) - must use temp password
-        if (!isStudentTempPass) {
-          return { error: 'Invalid Student password. Please check your credentials and try again.' };
-        }
-      }
-
       const studentEmail = `${matchedApplicant.student_id_number?.toLowerCase() || matchedApplicant.id.substring(0, 8)}@student.schoolsaas.com`;
 
-      // Sign in directly - password already verified
       const { error: signInErr } = await supabase.auth.signInWithPassword({ email: studentEmail, password });
       if (!signInErr) {
         return { redirectTo: tenantPath(tenantSlug, '/student') };
-      } else {
-        return { error: 'Could not sign in. Please contact your school administrator.' };
-      }
-    } else {
-      // PARENT flow
-      // For all parents, require correct temp password before provisioning
-      if (isProvisioned) {
-        // Provisioned parent account - password must match temp password
-        if (!isParentTempPass) {
-          return { error: 'Invalid Parent password. Please check your credentials and try again.' };
-        }
-      } else {
-        // Non-provisioned parent account - must use temp password
-        if (!isParentTempPass) {
-          return { error: 'Invalid Parent password. Please check your credentials and try again.' };
-        }
       }
 
+      // The temporary credential remains valid only until the account has
+      // been created/used in Supabase Auth. Auth is the source of truth after
+      // the user sets a personal password.
+      if (isStudentTempPass) {
+        return { error: 'Could not sign in. Please contact your school administrator.' };
+      }
+      return { error: 'Invalid Student password. Please check your credentials and try again.' };
+    } else {
+      // PARENT flow
       const pPhone = matchedApplicant.parent_phone
         ? matchedApplicant.parent_phone.replace(/\D/g, '')
         : `parent_${matchedApplicant.id.substring(0, 8)}`;
       const parentEmail = matchedApplicant.parent_email || `${pPhone}@parent.schoolsaas.com`;
 
-      // Sign in directly - password already verified
       const { error: signInErr } = await supabase.auth.signInWithPassword({ email: parentEmail, password });
       if (!signInErr) {
         return { redirectTo: tenantPath(tenantSlug, '/parent') };
-      } else {
+      }
+
+      if (isParentTempPass) {
         return { error: 'Could not sign in. Please contact your school administrator.' };
       }
+      return { error: 'Invalid Parent password. Please check your credentials and try again.' };
     }
   }
 
