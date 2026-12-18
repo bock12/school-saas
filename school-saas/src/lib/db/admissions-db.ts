@@ -476,7 +476,7 @@ export async function findApplicantPublicSummary(applicantId: string): Promise<D
   if (pool) {
     try {
       const res = await pool.query(
-        'SELECT id, tenant_id, first_name, last_name, stage, status, documents, parent_name, parent_email FROM public.applicants WHERE id = $1 LIMIT 1',
+        'SELECT id, tenant_id, first_name, last_name, stage, status, documents, parent_name, parent_email, reference_code FROM public.applicants WHERE id = $1 LIMIT 1',
         [applicantId]
       );
       return { data: normalizeRow(res.rows[0]), error: null };
@@ -489,7 +489,7 @@ export async function findApplicantPublicSummary(applicantId: string): Promise<D
     const client = getFallbackClient();
     const { data, error } = await client
       .from('applicants')
-      .select('id, tenant_id, first_name, last_name, stage, status, documents, parent_name, parent_email')
+      .select('id, tenant_id, first_name, last_name, stage, status, documents, parent_name, parent_email, reference_code')
       .eq('id', applicantId)
       .maybeSingle();
     if (error) return { data: null, error: error.message };

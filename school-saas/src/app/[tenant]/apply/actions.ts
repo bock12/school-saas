@@ -795,7 +795,7 @@ export async function uploadPaymentReceipt(
     return { success: false, error: 'Applicant record not found.' };
   }
 
-  const tenantId = String(applicant.tenant_id);
+  const tenantId = typeof applicant.tenant_id === 'string' ? applicant.tenant_id : '';
   const { data: updated, error: updateErr } = await updateApplicantScoped(tenantId, applicantId, {
     payment_receipt_url: cleanUrl || null,
     payment_method: cleanMethod,
@@ -825,13 +825,12 @@ export async function uploadPaymentReceipt(
 
   // Send payment received email
   try {
-    const tenantId = typeof applicant.tenant_id === 'string' ? applicant.tenant_id : '';
     const { data: tenantData } = await findTenantById(tenantId);
     if (tenantData) {
       const firstName = typeof applicant.first_name === 'string' ? applicant.first_name : '';
       const lastName = typeof applicant.last_name === 'string' ? applicant.last_name : '';
-      const refId = typeof applicant.id === 'string' ? applicant.id : '';
-      const parentName = typeof applicant.parent_name === 'string' ? applicant.parent_name : '';
+      const refId = typeof applicant.reference_code === 'string' ? applicant.reference_code : (typeof applicant.id === 'string' ? applicant.id : '');
+      const parentName = typeof applicant.parent_name === 'string' ? applicant.parent_name : 'Parent/Guardian';
       const parentEmail = typeof applicant.parent_email === 'string' ? applicant.parent_email : '';
       const schoolName = typeof tenantData.name === 'string' ? tenantData.name : 'School';
       const schoolSlug = typeof tenantData.slug === 'string' ? tenantData.slug : tenantId.substring(0, 8);
@@ -851,7 +850,7 @@ export async function uploadPaymentReceipt(
       const emailContext = await buildEmailContext({
         first_name: firstName,
         last_name: lastName,
-        reference_code: `APP-${refId.substring(0, 8).toUpperCase()}`,
+        reference_code: refId,
         parent_name: parentName,
         parent_email: parentEmail,
       }, {

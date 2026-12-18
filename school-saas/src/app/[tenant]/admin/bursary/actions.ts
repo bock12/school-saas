@@ -2,6 +2,14 @@
 
 import { revalidatePath } from 'next/cache';
 import { requireServerActionAuthorization } from '@/lib/auth/server-action-guard';
+import {
+  findApplicantById,
+  findTenantById,
+} from '@/lib/db/admissions-db';
+import {
+  buildEmailContext,
+  sendPaymentClearedEmail,
+} from '@/lib/admissions/admission-emails';
 
 export async function bursaryVerifyAndClearPayment(
   tenantSlug: string,
@@ -46,6 +54,45 @@ export async function bursaryVerifyAndClearPayment(
     comment: `Official Bursary Financial Clearance Approved. Receipt Ref: ${generatedRef} (${paymentMethod || 'Bank Transfer'}). ${notes ? `Note: ${notes}` : ''}`,
     created_by: user?.id || null,
   });
+
+  // 3. Send payment cleared email to parent
+  try {
+    const { data: tenantData } = await findTenantById(tenantId);
+    const { data: applicant } = await findApplicantById(tenantId, applicantId);
+
+    if (tenantData && applicant) {
+      const firstName = typeof applicant.first_name === 'string' ? applicant.first_name : '';
+      const lastName = typeof applicant.last_name === 'string' ? applicant.last_name : '';
+      const refId = typeof applicant.reference_code === 'string' ? applicant.reference_code : (typeof applicant.id === 'string' ? applicant.id.substring(0, 8) : '');
+      const parentName = typeof applicant.parent_name === 'string' ? applicant.parent_name : 'Parent/Guardian';
+      const parentEmail = typeof applicant.parent_email === 'string' ? applicant.parent_email : '';
+      const schoolName = typeof tenantData.name === 'string' ? tenantData.name : 'School';
+      const schoolSlug = typeof tenantData.slug === 'string' ? tenantData.slug : tenantId.substring(0, 8);
+
+      const emailContext = await buildEmailContext({
+        first_name: firstName,
+        last_name: lastName,
+        reference_code: refId,
+        parent_name: parentName,
+        parent_email: parentEmail,
+      }, {
+        name: schoolName,
+        slug: schoolSlug,
+      });
+
+      const classArm = typeof applicant.class_arm === 'string' ? applicant.class_arm : 'Admission Class TBD';
+      const studentId = typeof applicant.student_id_number === 'string' ? applicant.student_id_number : refId;
+
+      await sendPaymentClearedEmail({
+        ...emailContext,
+        studentId,
+        classArm,
+        enrollmentDate: new Date().toLocaleDateString('en-GB'),
+      });
+    }
+  } catch (emailError) {
+    console.error('Failed to send payment cleared email:', emailError);
+  }
 
   revalidatePath(`/${tenantSlug}/admin/bursary`);
   revalidatePath(`/${tenantSlug}/admin/students/admissions`);

@@ -493,25 +493,35 @@ export function ApplicationsPipeline({
         studentIdNumber
       );
       if (res.success) {
+        const successResult = res as {
+          success: true;
+          classArm: string | undefined;
+          matriculationNo: string;
+          studentUsername: string;
+          parentUsername: string;
+          comment: string;
+          historyEntry: ApplicantHistoryItem;
+        };
         applyApplicantUpdate(
           app.id,
           {
             stage: 'Allocation',
             status: 'enrolled',
             docsVerified: true,
-            classArm: res.classArm,
-            studentIdNumber: res.matriculationNo,
+            classArm: successResult.classArm,
+            studentIdNumber: successResult.matriculationNo,
             accountProvisioned: true,
           },
-          res.historyEntry,
-          res.comment
+          successResult.historyEntry,
+          successResult.comment
         );
-        const message = `${app.name} enrolled (${res.matriculationNo}).`;
+        const message = `${app.name} enrolled (${successResult.matriculationNo}).`;
         showToast('success', message);
         return { success: true, message };
       }
-      showToast('error', res.error || 'Allocation failed. Please try again.');
-      return { success: false, error: res.error };
+      const errorResult = res as { success: false; error: string };
+      showToast('error', errorResult.error || 'Allocation failed. Please try again.');
+      return { success: false, error: errorResult.error };
     } catch (err) {
       const error = toUnexpectedError(err, 'Allocation failed. Please try again.');
       showToast('error', error);
