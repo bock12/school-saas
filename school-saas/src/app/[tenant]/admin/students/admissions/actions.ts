@@ -136,7 +136,7 @@ async function buildAdminEmailContext(applicant: DbRowApplicant, tenantId: strin
 
   const applicantName = `${firstName} ${lastName}`.trim();
 
-  return buildEmailContext({
+  return await buildEmailContext({
     first_name: firstName,
     last_name: lastName,
     reference_code: referenceCode,
@@ -471,7 +471,7 @@ async function sendStageTransitionEmail(
   const tenantSlugValue = typeof tenant.slug === 'string' ? tenant.slug : tenantSlug;
 
   const referenceCode = generateReferenceCode(existing.id);
-  const emailContext = buildEmailContext({
+  const emailContext = await buildEmailContext({
     first_name: existing.first_name || 'N/A',
     last_name: existing.last_name || '',
     reference_code: referenceCode,
@@ -629,7 +629,7 @@ async function sendInterviewEmail(
   const tenantSlugValue = typeof tenant.slug === 'string' ? tenant.slug : tenantSlug;
 
   const referenceCode = generateReferenceCode(existing.id);
-  const emailContext = buildEmailContext({
+  const emailContext = await buildEmailContext({
     first_name: existing.first_name || 'N/A',
     last_name: existing.last_name || '',
     reference_code: referenceCode,
@@ -760,7 +760,7 @@ async function sendAssessmentEmail(
   const tenantSlugValue = typeof tenant.slug === 'string' ? tenant.slug : tenantSlug;
 
   const referenceCode = generateReferenceCode(existing.id);
-  const emailContext = buildEmailContext({
+  const emailContext = await buildEmailContext({
     first_name: existing.first_name || 'N/A',
     last_name: existing.last_name || '',
     reference_code: referenceCode,

@@ -759,7 +759,7 @@ export async function sendResubmissionReceivedEmail(context: EmailContext): Prom
 /**
  * Build base email context from applicant data
  */
-export function buildEmailContext(
+export async function buildEmailContext(
   applicant: {
     first_name: string;
     last_name: string;
@@ -772,7 +772,7 @@ export function buildEmailContext(
     name: string;
     slug: string;
   }
-): EmailContext {
+): Promise<EmailContext> {
   const applicantName = `${applicant.first_name} ${applicant.last_name}`;
   const statusUrl = getStatusUrl(tenant.slug, applicant.reference_code);
 

@@ -387,7 +387,7 @@ export async function submitPublicApplication(formData: FormData) {
 
   // Send application submitted confirmation email
   try {
-    const emailContext = buildEmailContext(
+    const emailContext = await buildEmailContext(
       {
         first_name: applicant.first_name,
         last_name: applicant.last_name,
@@ -654,7 +654,7 @@ export async function resubmitApplication(
       const refId = typeof applicant.id === 'string' ? applicant.id : '';
       const tenantName = typeof tenantData.name === 'string' ? tenantData.name : 'School';
       const tenantSlugValue = typeof tenantData.slug === 'string' ? tenantData.slug : tenantId.substring(0, 8);
-      const emailContext = buildEmailContext(
+      const emailContext = await buildEmailContext(
         {
           first_name: firstName,
           last_name: lastName,
@@ -744,7 +744,7 @@ export async function acceptAdmissionOffer(
       const schoolName = typeof tenantData.name === 'string' ? tenantData.name : 'School';
       const schoolSlug = typeof tenantData.slug === 'string' ? tenantData.slug : tenantId.substring(0, 8);
 
-      const emailContext = buildEmailContext({
+      const emailContext = await buildEmailContext({
         first_name: firstName,
         last_name: lastName,
         reference_code: `APP-${refId.substring(0, 8).toUpperCase()}`,
@@ -848,7 +848,7 @@ export async function uploadPaymentReceipt(
 
       const paymentRef = cleanTxId || cleanPhone || `PAY-${refId.substring(0, 8).toUpperCase()}`;
 
-      const emailContext = buildEmailContext({
+      const emailContext = await buildEmailContext({
         first_name: firstName,
         last_name: lastName,
         reference_code: `APP-${refId.substring(0, 8).toUpperCase()}`,
