@@ -25,6 +25,9 @@ import {
   issueCertificate,
   listClearances,
   finalizeCompletionRecord,
+  getSessionStats,
+  initializeClearances,
+  initializeApprovals,
 } from '@/app/[tenant]/admin/graduation/actions';
 import type { Certificate, CompletionRecord, GraduationCandidate, GraduationSession } from '@/lib/db/graduation-db';
 
@@ -66,6 +69,12 @@ export default function GraduationPage() {
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [stats, setStats] = useState<{
+    sessions: number;
+    candidates: number;
+    completions: number;
+    certificates: number;
+  }>({ sessions: 0, candidates: 0, certificates: 0, completions: 0 });
 
   const [sessions, setSessions] = useState<GraduationSession[]>([]);
   const [candidates, setCandidates] = useState<GraduationCandidate[]>([]);
@@ -74,13 +83,14 @@ export default function GraduationPage() {
   const [selectedSessionId, setSelectedSessionId] = useState<string>('');
 
   const loadData = useCallback(async () => {
+    if (!tenantSlug) return;
     setLoading(true);
     setFeedback(null);
     const [sessionsRes, candidatesRes, completionsRes, certsRes] = await Promise.all([
-      listGraduationSessions(),
-      selectedSessionId ? listGraduationCandidates(selectedSessionId) : { success: true, data: [], error: undefined },
-      listCompletionRecords(),
-      listCertificates(),
+      listGraduationSessions(tenantSlug),
+      selectedSessionId ? listGraduationCandidates(tenantSlug, selectedSessionId) : { success: true, data: [], error: undefined },
+      listCompletionRecords(tenantSlug),
+      listCertificates(tenantSlug),
     ]);
 
     if (sessionsRes.success) setSessions(sessionsRes.data || []);
@@ -94,7 +104,7 @@ export default function GraduationPage() {
       setFeedback({ type: 'error', message: firstErr });
     }
     setLoading(false);
-  }, [selectedSessionId]);
+  }, [tenantSlug, selectedSessionId]);
 
   useEffect(() => {
     void loadData();
@@ -102,7 +112,7 @@ export default function GraduationPage() {
 
   const handleVerify = async (candidateId: string) => {
     setBusyId(candidateId);
-    const res = await updateCandidateEligibility(candidateId, { eligibilityStatus: 'eligible' });
+    const res = await updateCandidateEligibility(tenantSlug, candidateId, { eligibilityStatus: 'eligible' });
     setFeedback({
       type: res.success ? 'success' : 'error',
       message: res.success ? 'Candidate eligibility verified.' : res.error || 'Verification failed.',
@@ -113,7 +123,7 @@ export default function GraduationPage() {
 
   const handleClearFinance = async (candidateId: string) => {
     setBusyId(candidateId);
-    const clearancesRes = await listClearances(candidateId);
+    const clearancesRes = await listClearances(tenantSlug, candidateId);
     if (!clearancesRes.success) {
       setFeedback({ type: 'error', message: clearancesRes.error || 'Could not fetch clearances.' });
       setBusyId(null);
@@ -125,7 +135,7 @@ export default function GraduationPage() {
       setBusyId(null);
       return;
     }
-    const res = await updateClearance(financeClearance.id, { status: 'cleared' });
+    const res = await updateClearance(tenantSlug, financeClearance.id, { status: 'cleared' });
     setFeedback({
       type: res.success ? 'success' : 'error',
       message: res.success ? 'Financial clearance recorded.' : res.error || 'Could not update clearance.',
@@ -136,7 +146,7 @@ export default function GraduationPage() {
 
   const handleFinalizeGraduation = async (candidateId: string) => {
     setBusyId(candidateId);
-    const res = await updateCandidateEligibility(candidateId, { eligibilityStatus: 'graduated' });
+    const res = await updateCandidateEligibility(tenantSlug, candidateId, { eligibilityStatus: 'graduated' });
     setFeedback({
       type: res.success ? 'success' : 'error',
       message: res.success
@@ -149,7 +159,7 @@ export default function GraduationPage() {
 
   const handleIssueCertificate = async (candidate: GraduationCandidate) => {
     setBusyId(candidate.id);
-    const res = await issueCertificate({
+    const res = await issueCertificate(tenantSlug, {
       candidateId: candidate.id,
       sessionId: candidate.sessionId,
       certificateType: 'diploma',
@@ -177,7 +187,7 @@ export default function GraduationPage() {
 
   const handleFinalizeCompletion = async (completion: CompletionRecord) => {
     setBusyId(completion.id);
-    const res = await finalizeCompletionRecord(completion.id);
+    const res = await finalizeCompletionRecord(tenantSlug, completion.id);
     setFeedback({
       type: res.success ? 'success' : 'error',
       message: res.success

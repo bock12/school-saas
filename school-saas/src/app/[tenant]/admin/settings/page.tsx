@@ -37,6 +37,7 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import { saveOrgSettings } from '@/app/actions/tenant';
+import { createClient } from '@/lib/supabase/client';
 import { AIConfigModal } from '@/components/shared/AIConfigModal';
 import DigitalSignatureModal from '@/components/shared/DigitalSignatureModal';
 import AcademicStructure from '@/components/admin/settings/AcademicStructure';
@@ -77,20 +78,20 @@ const AVAILABLE_MODULES = [
 
 export default function AdminSettingsPage() {
   const params = useParams();
-  const tenant = (params?.tenant as string) || 'demo';
+  const tenant = typeof params?.tenant === 'string' ? params.tenant : '';
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('organization');
   const [isAdmin] = useState(true);
 
   // ── Organization & School Profile State ──────────────────────────────────
-  const [name, setName] = useState('Greenwood International Academy');
-  const [contactEmail, setContactEmail] = useState('admin@greenwood.edu');
-  const [phone, setPhone] = useState('+234 1 890 1234');
-  const [address, setAddress] = useState('14 Education Boulevard, Victoria Island, Lagos, Nigeria');
-  const [customDomain, setCustomDomain] = useState('portal.greenwood.edu');
+  const [name, setName] = useState('');
+  const [contactEmail, setContactEmail] = useState('');
+  const [phone, setPhone] = useState('');
+  const [address, setAddress] = useState('');
+  const [customDomain, setCustomDomain] = useState('');
   const [customDomainStatus] = useState<'active' | 'pending'>('active');
   const [defaultGradingScaleId, setDefaultGradingScaleId] = useState('scale1');
-  const [schoolLevels, setSchoolLevels] = useState<string[]>(['Primary', 'JSS', 'SSS']);
+  const [schoolLevels, setSchoolLevels] = useState<string[]>([]);
 
   // ── Branding State ───────────────────────────────────────────────────────
   const [primaryColor, setPrimaryColor] = useState('#2563eb');
@@ -101,8 +102,8 @@ export default function AdminSettingsPage() {
   const [extractedColors, setExtractedColors] = useState<string[]>(['#2563eb', '#1e40af', '#3b82f6', '#9333ea', '#6366f1']);
 
   // ── User Profile & Signature State ───────────────────────────────────────
-  const [displayName, setDisplayName] = useState('Dr. Marcus Sterling (Principal)');
-  const [userEmail] = useState('principal@greenwood.edu');
+  const [displayName, setDisplayName] = useState('');
+  const [userEmail, setUserEmail] = useState('');
   const [userPhotoUrl, setUserPhotoUrl] = useState('');
   const [savedSignatureUrl, setSavedSignatureUrl] = useState('');
   const [isSignModalOpen, setIsSignModalOpen] = useState(false);
@@ -155,7 +156,7 @@ export default function AdminSettingsPage() {
   const [calendarSyncExternal, setCalendarSyncExternal] = useState(false);
   const [autoReplyEnabled, setAutoReplyEnabled] = useState(false);
   const [autoReplyMessage, setAutoReplyMessage] = useState('Thank you for contacting the Administration Office. We have received your query and will reply within 1 business day.');
-  const [emailSignature, setEmailSignature] = useState('Best regards,\nDr. Marcus Sterling\nPrincipal & Head of School\nGreenwood International Academy');
+  const [emailSignature, setEmailSignature] = useState('');
   const [defaultLessonTemplate, setDefaultLessonTemplate] = useState('standard');
   const [preferredGradingView, setPreferredGradingView] = useState<'list' | 'grid' | 'cards'>('list');
   const [frequentlyUsedComments, setFrequentlyUsedComments] = useState<string[]>([
@@ -222,9 +223,53 @@ export default function AdminSettingsPage() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [loadingTenantSettings, setLoadingTenantSettings] = useState(true);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const userFileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadTenantSettings = async () => {
+      if (!tenant) {
+        setLoadingTenantSettings(false);
+        return;
+      }
+
+      setLoadingTenantSettings(true);
+      const supabase = createClient();
+      const { data: tenantData } = await supabase
+        .from('tenants')
+        .select('id, name, contact_email, contact_phone, address, primary_color, secondary_color, logo_url, custom_domain, school_levels')
+        .eq('slug', tenant)
+        .maybeSingle();
+      const { data: { user } } = await supabase.auth.getUser();
+
+      if (cancelled) return;
+      if (tenantData) {
+        setName(tenantData.name || '');
+        setContactEmail(tenantData.contact_email || '');
+        setPhone(tenantData.contact_phone || '');
+        setAddress(tenantData.address || '');
+        setPrimaryColor(tenantData.primary_color || '#6366f1');
+        setSecondaryColor(tenantData.secondary_color || '#9333ea');
+        setLogoUrl(tenantData.logo_url || '');
+        setCustomDomain(tenantData.custom_domain || '');
+        setSchoolLevels(Array.isArray(tenantData.school_levels) ? tenantData.school_levels : []);
+        setEmailSignature('Best regards,\n' + (user?.user_metadata?.full_name || 'School Administration') + '\n' + tenantData.name);
+      }
+      if (user) {
+        setUserEmail(user.email || '');
+        setDisplayName(user.user_metadata?.full_name || user.email || '');
+      }
+      setLoadingTenantSettings(false);
+    };
+
+    void loadTenantSettings();
+    return () => {
+      cancelled = true;
+    };
+  }, [tenant]);
 
   const sidebarItems: { id: ActiveTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'organization', label: 'School Profile', icon: Building2 },
@@ -357,9 +402,7 @@ export default function AdminSettingsPage() {
       setTimeout(() => setSaved(false), 3500);
     } catch (err: any) {
       console.error('Error saving settings:', err);
-      // Even if database key is pending, provide graceful local confirmation
-      setSaved(true);
-      setTimeout(() => setSaved(false), 3500);
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to save school settings.');
     } finally {
       setSaving(false);
     }
@@ -376,6 +419,9 @@ export default function AdminSettingsPage() {
           </h2>
           <p className="text-xs sm:text-sm font-medium text-[hsl(var(--text-secondary))]">
             Configure institutional profile, branding, academic frameworks, API keys, and notification triggers.
+          </p>
+          <p className="text-[11px] font-bold uppercase tracking-wider text-[hsl(var(--accent))]">
+            {loadingTenantSettings ? 'Loading school profile…' : (name || tenant)}
           </p>
         </div>
       </div>

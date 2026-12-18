@@ -212,61 +212,59 @@ CREATE INDEX IF NOT EXISTS idx_cycle_completions_tenant_year
     ON public.academic_cycle_completions (tenant_id, academic_year_id, class_id);
 
 -- 3.4 Graduation Sessions (controlled lifecycle)
-CREATE TABLE IF NOT EXISTS public.graduation_sessions (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id UUID NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
-    academic_year_id UUID NOT NULL REFERENCES public.academic_years(id) ON DELETE RESTRICT,
-    policy_id UUID NOT NULL REFERENCES public.lifecycle_policies(id) ON DELETE RESTRICT,
-    name TEXT NOT NULL,
-    graduation_type TEXT NOT NULL DEFAULT 'formal_graduation',
-    stage_code TEXT NOT NULL,
-    eligible_class_ids UUID[] NOT NULL DEFAULT '{}'::uuid[],
-    completion_period TEXT,
-    approval_deadline DATE,
-    graduation_date DATE,
-    venue TEXT,
-    status public.graduation_session_status NOT NULL DEFAULT 'draft',
-    responsible_officer_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
-    cancellation_reason TEXT,
-    created_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
-    finalized_at TIMESTAMPTZ,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
+-- Note: Table already created in migration 054 - add column if missing for 055 schema
+ALTER TABLE public.graduation_sessions
+    ADD COLUMN IF NOT EXISTS policy_id UUID REFERENCES public.lifecycle_policies(id) ON DELETE RESTRICT,
+    ADD COLUMN IF NOT EXISTS stage_code TEXT,
+    ADD COLUMN IF NOT EXISTS eligible_class_ids UUID[] DEFAULT '{}'::uuid[],
+    ADD COLUMN IF NOT EXISTS completion_period TEXT,
+    ADD COLUMN IF NOT EXISTS approval_deadline DATE,
+    ADD COLUMN IF NOT EXISTS graduation_date DATE,
+    ADD COLUMN IF NOT EXISTS venue TEXT,
+    ADD COLUMN IF NOT EXISTS status public.graduation_session_status DEFAULT 'draft',
+    ADD COLUMN IF NOT EXISTS responsible_officer_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS cancellation_reason TEXT,
+    ADD COLUMN IF NOT EXISTS finalized_at TIMESTAMPTZ;
+
+-- Ensure tenant_id foreign key exists (may have been added by 054)
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.table_constraints
+        WHERE table_name = 'graduation_sessions'
+          AND constraint_name = 'fk_graduation_sessions_tenant'
+    ) THEN
+        ALTER TABLE public.graduation_sessions
+            ADD CONSTRAINT fk_graduation_sessions_tenant
+                FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+    END IF;
+END $$;
 
 CREATE INDEX IF NOT EXISTS idx_graduation_sessions_tenant_status
     ON public.graduation_sessions (tenant_id, status);
 
 -- 3.5 Graduation Candidates (distinct academic eligibility, clearance, and approval)
-CREATE TABLE IF NOT EXISTS public.graduation_candidates (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id UUID NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
-    graduation_session_id UUID NOT NULL REFERENCES public.graduation_sessions(id) ON DELETE RESTRICT,
-    student_id UUID NOT NULL REFERENCES public.students(id) ON DELETE RESTRICT,
-    academic_year_id UUID NOT NULL REFERENCES public.academic_years(id) ON DELETE RESTRICT,
-    class_id UUID NOT NULL REFERENCES public.classes(id) ON DELETE RESTRICT,
-    stage_code TEXT NOT NULL,
-    policy_id UUID NOT NULL REFERENCES public.lifecycle_policies(id) ON DELETE RESTRICT,
-    academic_eligibility TEXT NOT NULL DEFAULT 'incomplete'
-        CHECK (academic_eligibility IN ('eligible', 'incomplete', 'ineligible', 'exception_recommended')),
-    clearance_summary TEXT NOT NULL DEFAULT 'pending'
-        CHECK (clearance_summary IN ('pending', 'cleared', 'hold')),
-    approval_status TEXT NOT NULL DEFAULT 'pending'
-        CHECK (approval_status IN ('pending', 'verified', 'approved', 'deferred', 'rejected', 'finalized')),
-    eligibility_reasons JSONB NOT NULL DEFAULT '[]'::jsonb,
-    policy_snapshot JSONB NOT NULL DEFAULT '{}'::jsonb,
-    results_snapshot JSONB NOT NULL DEFAULT '{}'::jsonb,
-    override_reason TEXT,
-    verified_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
-    verified_at TIMESTAMPTZ,
-    approved_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
-    approved_at TIMESTAMPTZ,
-    is_finalized BOOLEAN NOT NULL DEFAULT false,
-    finalized_at TIMESTAMPTZ,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT uniq_graduation_candidate_session UNIQUE (tenant_id, student_id, graduation_session_id)
-);
+-- Note: Table already created in migration 054 - add columns if missing for 055 schema
+ALTER TABLE public.graduation_candidates
+    ADD COLUMN IF NOT EXISTS academic_year_id UUID REFERENCES public.academic_years(id) ON DELETE RESTRICT,
+    ADD COLUMN IF NOT EXISTS stage_code TEXT,
+    ADD COLUMN IF NOT EXISTS policy_id UUID REFERENCES public.lifecycle_policies(id) ON DELETE RESTRICT,
+    ADD COLUMN IF NOT EXISTS clearance_summary TEXT DEFAULT 'pending',
+    ADD COLUMN IF NOT EXISTS eligibility_reasons JSONB DEFAULT '[]'::jsonb,
+    ADD COLUMN IF NOT EXISTS policy_snapshot JSONB DEFAULT '{}'::jsonb,
+    ADD COLUMN IF NOT EXISTS results_snapshot JSONB DEFAULT '{}'::jsonb,
+    ADD COLUMN IF NOT EXISTS override_reason TEXT,
+    ADD COLUMN IF NOT EXISTS verified_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS approved_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS is_finalized BOOLEAN DEFAULT false,
+    ADD COLUMN IF NOT EXISTS finalized_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS graduation_session_id UUID REFERENCES public.graduation_sessions(id) ON DELETE RESTRICT;
+
+-- Add unique constraint on (tenant_id, student_id, graduation_session_id) if not exists
+CREATE UNIQUE INDEX IF NOT EXISTS uniq_graduation_candidate_session
+    ON public.graduation_candidates (tenant_id, student_id, graduation_session_id);
 
 -- Prevent duplicate finalized terminal graduations for the same student & stage
 CREATE UNIQUE INDEX IF NOT EXISTS uniq_finalized_terminal_graduation
@@ -276,24 +274,63 @@ CREATE UNIQUE INDEX IF NOT EXISTS uniq_finalized_terminal_graduation
 CREATE INDEX IF NOT EXISTS idx_graduation_candidates_session
     ON public.graduation_candidates (tenant_id, graduation_session_id);
 
--- 3.6 Graduation Clearances (independently configurable categories)
-CREATE TABLE IF NOT EXISTS public.graduation_clearances (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenant_id UUID NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
-    candidate_id UUID NOT NULL REFERENCES public.graduation_candidates(id) ON DELETE RESTRICT,
-    category TEXT NOT NULL CHECK (category IN ('financial', 'library', 'laboratory', 'administrative', 'custom')),
-    label TEXT NOT NULL,
-    status public.clearance_status NOT NULL DEFAULT 'pending',
-    notes TEXT,
-    cleared_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
-    cleared_at TIMESTAMPTZ,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT uniq_candidate_clearance_category UNIQUE (tenant_id, candidate_id, category, label)
-);
+-- 3.6 Graduation Clearances
+-- Note: Table already created in migration 054 with different schema
+-- Extend the schema with new columns from migration 055 (additive approach to preserve data)
+-- The 054 schema has: clearance_type, department_id, required, waived, waived_reason, waived_by, waived_at, completed_at, completed_by, notes, evidence_url, status
+-- The 055 schema adds: category, label, cleared_by, cleared_at
 
+-- First, add the new columns from 055 schema
+ALTER TABLE public.graduation_clearances
+    ADD COLUMN IF NOT EXISTS category TEXT
+        CHECK (category IN ('financial', 'library', 'laboratory', 'administrative', 'custom')),
+    ADD COLUMN IF NOT EXISTS label TEXT,
+    ADD COLUMN IF NOT EXISTS cleared_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS cleared_at TIMESTAMPTZ;
+
+-- Populate new columns from the legacy 054 schema when it is present.
+-- The canonical 055 schema does not have clearance_type, so reference it
+-- dynamically to keep this migration valid for either existing schema.
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'graduation_clearances'
+          AND column_name = 'clearance_type'
+    ) THEN
+        EXECUTE $sql$
+            UPDATE public.graduation_clearances
+               SET category = CASE
+                    WHEN clearance_type = 'finance' THEN 'financial'
+                    WHEN clearance_type IN ('attendance', 'behavior', 'academic', 'other') THEN 'administrative'
+                    WHEN clearance_type = 'department' THEN 'custom'
+                    ELSE 'custom'
+               END,
+                   label = clearance_type
+             WHERE category IS NULL
+        $sql$;
+    END IF;
+END $$;
+
+-- Create index for new query patterns
 CREATE INDEX IF NOT EXISTS idx_graduation_clearances_candidate
     ON public.graduation_clearances (tenant_id, candidate_id);
+
+-- Add check constraint for category values
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.table_constraints
+        WHERE table_name = 'graduation_clearances'
+          AND constraint_name = 'chk_graduation_clearances_category'
+    ) THEN
+        ALTER TABLE public.graduation_clearances
+            ADD CONSTRAINT chk_graduation_clearances_category
+            CHECK (category IN ('financial', 'library', 'laboratory', 'administrative', 'custom'));
+    END IF;
+END $$;
 
 -- 3.7 Graduation Ceremonies (decoupled from formal graduation status)
 CREATE TABLE IF NOT EXISTS public.graduation_ceremonies (

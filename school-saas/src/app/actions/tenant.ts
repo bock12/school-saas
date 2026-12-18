@@ -516,7 +516,7 @@ export async function saveBrandingSettings(
   }
 ) {
   // Authorization gate: verify caller has permission to modify branding
-  await requireTenantAuthorization(tenantId, 'platform.tenants.manage');
+  await requireTenantAuthorization(tenantId, 'staff.accounts.manage');
 
   if (!tenantId) return { success: false, error: 'Tenant ID required.' };
   const supabaseAdmin = createAdminClient();
@@ -578,6 +578,7 @@ export async function saveOrgSettings(
   if (data.secondary_color !== undefined) tenantFields.secondary_color = data.secondary_color;
   if (data.custom_domain !== undefined) tenantFields.custom_domain = data.custom_domain;
   if (data.logo_url !== undefined) tenantFields.logo_url = data.logo_url;
+  if (Array.isArray(data.school_levels)) tenantFields.school_levels = data.school_levels;
 
   if (Object.keys(tenantFields).length > 0) {
     await supabaseAdmin

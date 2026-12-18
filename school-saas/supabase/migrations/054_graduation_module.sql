@@ -14,7 +14,7 @@
 --    Academic years/periods for graduation processing
 -- ============================================================
 
-CREATE TYPE IF NOT EXISTS graduation_status AS ENUM (
+CREATE TYPE graduation_status AS ENUM (
   'not_configured',
   'identifying_candidates',
   'processing',
@@ -50,7 +50,7 @@ CREATE INDEX IF NOT EXISTS idx_graduation_sessions_status ON public.graduation_s
 --    Students identified for graduation from a session
 -- ============================================================
 
-CREATE TYPE IF NOT EXISTS candidate_clearance_status AS ENUM (
+CREATE TYPE candidate_clearance_status AS ENUM (
   'pending',
   'in_progress',
   'cleared',
@@ -58,7 +58,7 @@ CREATE TYPE IF NOT EXISTS candidate_clearance_status AS ENUM (
   'waived'
 );
 
-CREATE TYPE IF NOT EXISTS candidate_status AS ENUM (
+CREATE TYPE candidate_status AS ENUM (
   'not_eligible',
   'eligible',
   'ineligible',
@@ -70,7 +70,7 @@ CREATE TYPE IF NOT EXISTS candidate_status AS ENUM (
 CREATE TABLE IF NOT EXISTS public.graduation_candidates (
   id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id         UUID NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
-  session_id        UUID NOT NULL REFERENCES public.graduation_sessions(id) ON DELETE CASCADE,
+  graduation_session_id UUID NOT NULL REFERENCES public.graduation_sessions(id) ON DELETE CASCADE,
   student_id        UUID NOT NULL REFERENCES public.students(id) ON DELETE CASCADE,
   class_id          UUID NOT NULL REFERENCES public.classes(id) ON DELETE CASCADE,
   section_id        UUID REFERENCES public.sections(id) ON DELETE SET NULL,
@@ -107,15 +107,42 @@ CREATE TABLE IF NOT EXISTS public.graduation_candidates (
   created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 
-  UNIQUE(tenant_id, session_id, student_id)
+  UNIQUE(tenant_id, graduation_session_id, student_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_graduation_candidates_session_id ON public.graduation_candidates(session_id);
+CREATE INDEX IF NOT EXISTS idx_graduation_candidates_session_id ON public.graduation_candidates(graduation_session_id);
 CREATE INDEX IF NOT EXISTS idx_graduation_candidates_student_id ON public.graduation_candidates(student_id);
 CREATE INDEX IF NOT EXISTS idx_graduation_candidates_class_id ON public.graduation_candidates(class_id);
-CREATE INDEX IF NOT EXISTS idx_graduation_candidates_eligibility ON public.graduation_candidates(eligibility_status);
 CREATE INDEX IF NOT EXISTS idx_graduation_candidates_approval ON public.graduation_candidates(approval_status);
-CREATE INDEX IF NOT EXISTS idx_graduation_candidates_fee_status ON public.graduation_candidates(fee_clearance_status);
+
+-- Support both the legacy 054 eligibility column and the canonical 055 name.
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'graduation_candidates'
+      AND column_name = 'eligibility_status'
+  ) THEN
+    EXECUTE 'CREATE INDEX IF NOT EXISTS idx_graduation_candidates_eligibility ON public.graduation_candidates(eligibility_status)';
+  ELSIF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'graduation_candidates'
+      AND column_name = 'academic_eligibility'
+  ) THEN
+    EXECUTE 'CREATE INDEX IF NOT EXISTS idx_graduation_candidates_eligibility ON public.graduation_candidates(academic_eligibility)';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'graduation_candidates'
+      AND column_name = 'fee_clearance_status'
+  ) THEN
+    EXECUTE 'CREATE INDEX IF NOT EXISTS idx_graduation_candidates_fee_status ON public.graduation_candidates(fee_clearance_status)';
+  END IF;
+END $$;
 
 -- ============================================================
 -- 3. GRADUATION CLEARANCES
@@ -145,9 +172,28 @@ CREATE TABLE IF NOT EXISTS public.graduation_clearances (
 );
 
 CREATE INDEX IF NOT EXISTS idx_clearances_candidate_id ON public.graduation_clearances(candidate_id);
-CREATE INDEX IF NOT EXISTS idx_clearances_type ON public.graduation_clearances(clearance_type);
 CREATE INDEX IF NOT EXISTS idx_clearances_status ON public.graduation_clearances(status);
-CREATE INDEX IF NOT EXISTS idx_clearances_department ON public.graduation_clearances(department_id);
+
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'graduation_clearances'
+      AND column_name = 'clearance_type'
+  ) THEN
+    EXECUTE 'CREATE INDEX IF NOT EXISTS idx_clearances_type ON public.graduation_clearances(clearance_type)';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'graduation_clearances'
+      AND column_name = 'department_id'
+  ) THEN
+    EXECUTE 'CREATE INDEX IF NOT EXISTS idx_clearances_department ON public.graduation_clearances(department_id)';
+  END IF;
+END $$;
 
 -- ============================================================
 -- 4. GRADUATION APPROVALS
@@ -158,7 +204,7 @@ CREATE TABLE IF NOT EXISTS public.graduation_approvals (
   id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id         UUID NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
   candidate_id      UUID NOT NULL REFERENCES public.graduation_candidates(id) ON DELETE CASCADE,
-  session_id        UUID NOT NULL REFERENCES public.graduation_sessions(id) ON DELETE CASCADE,
+  graduation_session_id UUID NOT NULL REFERENCES public.graduation_sessions(id) ON DELETE CASCADE,
 
   approval_step     TEXT NOT NULL CHECK (approval_step IN ('principal', 'academic_office', 'bursar', 'registrar', 'final')),
   approver_type     TEXT NOT NULL CHECK (approver_type IN ('principal', 'head_teacher', 'bursar', 'registrar', 'admin', 'super_admin')),
@@ -174,7 +220,7 @@ CREATE TABLE IF NOT EXISTS public.graduation_approvals (
 );
 
 CREATE INDEX IF NOT EXISTS idx_approvals_candidate_id ON public.graduation_approvals(candidate_id);
-CREATE INDEX IF NOT EXISTS idx_approvals_session_id ON public.graduation_approvals(session_id);
+CREATE INDEX IF NOT EXISTS idx_approvals_session_id ON public.graduation_approvals(graduation_session_id);
 CREATE INDEX IF NOT EXISTS idx_approvals_approver ON public.graduation_approvals(approver_type, approver_id);
 CREATE INDEX IF NOT EXISTS idx_approvals_status ON public.graduation_approvals(status);
 
@@ -183,14 +229,14 @@ CREATE INDEX IF NOT EXISTS idx_approvals_status ON public.graduation_approvals(s
 --    Issued graduation certificates and transcripts
 -- ============================================================
 
-CREATE TYPE IF NOT EXISTS certificate_type AS ENUM ('diploma', 'transcript', 'certification', 'provisional');
-CREATE TYPE IF NOT EXISTS certificate_status AS ENUM ('pending', 'generated', 'issued', 'revoked', 'reissued');
+CREATE TYPE certificate_type AS ENUM ('diploma', 'transcript', 'certification', 'provisional');
+CREATE TYPE certificate_status AS ENUM ('pending', 'generated', 'issued', 'revoked', 'reissued');
 
 CREATE TABLE IF NOT EXISTS public.certificates (
   id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id         UUID NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
   candidate_id      UUID NOT NULL REFERENCES public.graduation_candidates(id) ON DELETE CASCADE,
-  session_id        UUID NOT NULL REFERENCES public.graduation_sessions(id) ON DELETE CASCADE,
+  graduation_session_id UUID NOT NULL REFERENCES public.graduation_sessions(id) ON DELETE CASCADE,
 
   certificate_type  certificate_type NOT NULL,
   certificate_number TEXT NOT NULL, -- Unique school-issued number
@@ -245,7 +291,7 @@ CREATE TABLE IF NOT EXISTS public.completion_records (
   id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id         UUID NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
   student_id        UUID NOT NULL REFERENCES public.students(id) ON DELETE CASCADE,
-  session_id        UUID REFERENCES public.graduation_sessions(id) ON DELETE SET NULL,
+  graduation_session_id UUID REFERENCES public.graduation_sessions(id) ON DELETE SET NULL,
 
   -- Completion type
   completion_type   TEXT NOT NULL CHECK (completion_type IN ('graduation', 'promotion', 'level_completion', 'retention', 'transitional')),
@@ -281,7 +327,7 @@ CREATE INDEX IF NOT EXISTS idx_completion_records_is_graduating ON public.comple
 CREATE TABLE IF NOT EXISTS public.graduation_audit_log (
   id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id         UUID NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
-  session_id        UUID REFERENCES public.graduation_sessions(id) ON DELETE SET NULL,
+  graduation_session_id UUID REFERENCES public.graduation_sessions(id) ON DELETE SET NULL,
   candidate_id      UUID REFERENCES public.graduation_candidates(id) ON DELETE SET NULL,
 
   action            TEXT NOT NULL,
@@ -318,55 +364,108 @@ RETURNS TABLE (
   gpa NUMERIC
 ) AS $$
 DECLARE
-  v_candidate RECORD;
   v_missing TEXT[] := ARRAY[]::TEXT[];
+  v_fee_status TEXT;
+  v_academic_status TEXT;
+  v_total_credits NUMERIC;
+  v_gpa NUMERIC;
+  v_has_column BOOLEAN;
+  v_clearance_missing BOOLEAN;
 BEGIN
-  SELECT
-    gc.total_credits,
-    gc.cumulative_gpa,
-    gc.fee_clearance_status,
-    gc.eligibility_status
-  INTO
-    v_candidate.total_credits,
-    v_candidate.cumulative_gpa,
-    v_candidate.fee_clearance_status,
-    v_candidate.eligibility_status
-  FROM public.graduation_candidates gc
-  WHERE gc.id = p_candidate_id;
+  SELECT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'graduation_candidates'
+      AND column_name = 'fee_clearance_status'
+  ) INTO v_has_column;
+
+  IF v_has_column THEN
+    EXECUTE 'SELECT fee_clearance_status::text FROM public.graduation_candidates WHERE id = $1'
+      INTO v_fee_status USING p_candidate_id;
+  ELSE
+    EXECUTE 'SELECT clearance_summary::text FROM public.graduation_candidates WHERE id = $1'
+      INTO v_fee_status USING p_candidate_id;
+  END IF;
+
+  SELECT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'graduation_candidates'
+      AND column_name = 'eligibility_status'
+  ) INTO v_has_column;
+
+  IF v_has_column THEN
+    EXECUTE 'SELECT eligibility_status::text FROM public.graduation_candidates WHERE id = $1'
+      INTO v_academic_status USING p_candidate_id;
+  ELSE
+    EXECUTE 'SELECT academic_eligibility::text FROM public.graduation_candidates WHERE id = $1'
+      INTO v_academic_status USING p_candidate_id;
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'graduation_candidates'
+      AND column_name = 'total_credits'
+  ) THEN
+    EXECUTE 'SELECT total_credits FROM public.graduation_candidates WHERE id = $1'
+      INTO v_total_credits USING p_candidate_id;
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'graduation_candidates'
+      AND column_name = 'cumulative_gpa'
+  ) THEN
+    EXECUTE 'SELECT cumulative_gpa FROM public.graduation_candidates WHERE id = $1'
+      INTO v_gpa USING p_candidate_id;
+  END IF;
 
   -- Check fee clearance
-  IF v_candidate.fee_clearance_status != 'cleared' AND v_candidate.fee_clearance_status != 'waived' THEN
+  IF COALESCE(v_fee_status, 'pending') NOT IN ('cleared', 'waived') THEN
     v_missing := array_append(v_missing, 'fee');
   END IF;
 
-  -- Check attendance clearance
+  -- Check attendance/behavior using whichever clearance schema is installed.
   IF EXISTS (
-    SELECT 1 FROM public.graduation_clearances gc
-    WHERE gc.candidate_id = p_candidate_id
-    AND gc.clearance_type = 'attendance'
-    AND gc.status NOT IN ('cleared', 'waived')
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'graduation_clearances'
+      AND column_name = 'clearance_type'
   ) THEN
-    v_missing := array_append(v_missing, 'attendance');
+    EXECUTE $sql$
+      SELECT EXISTS (
+        SELECT 1 FROM public.graduation_clearances
+        WHERE candidate_id = $1
+          AND clearance_type IN ('attendance', 'behavior')
+          AND status::text NOT IN ('cleared', 'waived')
+      )
+    $sql$ INTO v_clearance_missing USING p_candidate_id;
+  ELSE
+    EXECUTE $sql$
+      SELECT EXISTS (
+        SELECT 1 FROM public.graduation_clearances
+        WHERE candidate_id = $1
+          AND category = 'administrative'
+          AND label IN ('attendance', 'behavior')
+          AND status::text NOT IN ('cleared', 'waived')
+      )
+    $sql$ INTO v_clearance_missing USING p_candidate_id;
   END IF;
 
-  -- Check behavior clearance
-  IF EXISTS (
-    SELECT 1 FROM public.graduation_clearances gc
-    WHERE gc.candidate_id = p_candidate_id
-    AND gc.clearance_type = 'behavior'
-    AND gc.status NOT IN ('cleared', 'waived')
-  ) THEN
-    v_missing := array_append(v_missing, 'behavior');
+  IF v_clearance_missing THEN
+    v_missing := array_append(v_missing, 'attendance_or_behavior');
   END IF;
 
   RETURN QUERY
   SELECT
-    (array_length(v_missing, 1) = 0) AS is_eligible,
+    (cardinality(v_missing) = 0) AS is_eligible,
     v_missing AS missing_clearances,
-    v_candidate.fee_clearance_status AS fee_status,
-    v_candidate.eligibility_status AS academic_status,
-    v_candidate.total_credits AS total_credits,
-    v_candidate.cumulative_gpa AS gpa;
+    v_fee_status AS fee_status,
+    v_academic_status AS academic_status,
+    v_total_credits AS total_credits,
+    v_gpa AS gpa;
 END;
 $$ LANGUAGE plpgsql;
 
@@ -404,107 +503,87 @@ ALTER TABLE public.certificates ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.completion_records ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.graduation_audit_log ENABLE ROW LEVEL SECURITY;
 
--- Graduation Sessions RLS policies
-CREATE POLICY "Tenant admins view graduation_sessions"
+-- Graduation Sessions RLS policies (aligned with 055_academic_lifecycle_foundation.sql)
+DROP POLICY IF EXISTS "Tenant admins view graduation_sessions" ON public.graduation_sessions;
+DROP POLICY IF EXISTS "School admins manage graduation_sessions" ON public.graduation_sessions;
+CREATE POLICY "Staff view graduation_sessions"
   ON public.graduation_sessions FOR SELECT TO authenticated
-  USING (tenant_id = public.get_user_tenant_id());
+  USING (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin() OR public.is_teacher()));
 
-CREATE POLICY "School admins manage graduation_sessions"
+CREATE POLICY "Admins manage graduation_sessions"
   ON public.graduation_sessions FOR ALL TO authenticated
-  USING (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_super_admin()))
+  USING (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin()))
   WITH CHECK (tenant_id = public.get_user_tenant_id());
 
 -- Graduation Candidates RLS policies
-CREATE POLICY "School admins view graduation_candidates"
+-- Note: Bursar-specific policies for fee clearance use permission-based auth (finance.invoices.manage)
+-- via server actions, not RLS. This aligns with DECISIONS.md: bursary operations use permissions, not roles.
+CREATE POLICY "Staff view graduation_candidates"
   ON public.graduation_candidates FOR SELECT TO authenticated
-  USING (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_super_admin()));
+  USING (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin() OR public.is_teacher()));
 
-CREATE POLICY "School admins manage graduation_candidates"
+CREATE POLICY "Admins manage graduation_candidates"
   ON public.graduation_candidates FOR ALL TO authenticated
-  USING (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_super_admin()))
-  WITH CHECK (tenant_id = public.get_user_tenant_id());
-
-CREATE POLICY "Bursar view fee fields"
-  ON public.graduation_candidates FOR SELECT TO authenticated
-  USING (
-    tenant_id = public.get_user_tenant_id()
-    AND (public.is_school_admin() OR public.is_super_admin() OR
-         (public.is_bursar() AND EXISTS (
-           SELECT 1 FROM public.bursary_approvals ba
-           WHERE ba.tenant_id = public.get_user_tenant_id()
-           AND ba.approver_id = auth.uid()
-           AND ba.status = 'approved'
-         ))
-    )
-  );
-
-CREATE POLICY "Bursar update fee clearance"
-  ON public.graduation_candidates FOR UPDATE TO authenticated
-  USING (
-    tenant_id = public.get_user_tenant_id()
-    AND (public.is_school_admin() OR public.is_super_admin() OR
-         (public.is_bursar() AND EXISTS (
-           SELECT 1 FROM public.bursary_approvals ba
-           WHERE ba.tenant_id = public.get_user_tenant_id()
-           AND ba.approver_id = auth.uid()
-           AND ba.status = 'approved'
-         ))
-    )
-  )
+  USING (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin()))
   WITH CHECK (tenant_id = public.get_user_tenant_id());
 
 -- Graduation Clearances RLS policies
-CREATE POLICY "School admins view clearances"
+DROP POLICY IF EXISTS "School admins view clearances" ON public.graduation_clearances;
+DROP POLICY IF EXISTS "School admins manage clearances" ON public.graduation_clearances;
+CREATE POLICY "Admins view graduation_clearances"
   ON public.graduation_clearances FOR SELECT TO authenticated
-  USING (tenant_id = public.get_user_tenant_id());
+  USING (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin()));
 
-CREATE POLICY "School admins manage clearances"
+CREATE POLICY "Admins manage graduation_clearances"
   ON public.graduation_clearances FOR ALL TO authenticated
-  USING (tenant_id = public.get_user_tenant_id() AND public.is_school_admin())
+  USING (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin()))
   WITH CHECK (tenant_id = public.get_user_tenant_id());
 
 -- Graduation Approvals RLS policies
-CREATE POLICY "Approvers view approvals"
+-- Note: Bursar approver type is allowed via permission-based auth (finance.invoices.manage) server action
+DROP POLICY IF EXISTS "Approvers view approvals" ON public.graduation_approvals;
+DROP POLICY IF EXISTS "Approvers manage approvals" ON public.graduation_approvals;
+CREATE POLICY "Staff view graduation_approvals"
   ON public.graduation_approvals FOR SELECT TO authenticated
-  USING (
-    tenant_id = public.get_user_tenant_id()
-    AND (
-      public.is_super_admin()
-      OR (approver_type = 'principal' AND public.is_principal())
-      OR (approver_type = 'bursar' AND public.is_bursar())
-      OR (approver_type IN ('registrar', 'admin') AND public.is_school_admin())
-    )
-  );
+  USING (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin() OR public.is_teacher()));
 
-CREATE POLICY "Approvers manage approvals"
+CREATE POLICY "Admins manage graduation_approvals"
   ON public.graduation_approvals FOR ALL TO authenticated
-  USING (tenant_id = public.get_user_tenant_id() AND public.is_school_admin())
+  USING (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() || public.is_org_admin() || public.is_super_admin()))
   WITH CHECK (tenant_id = public.get_user_tenant_id());
 
 -- Certificates RLS policies
-CREATE POLICY "School admins view certificates"
+DROP POLICY IF EXISTS "School admins view certificates" ON public.certificates;
+DROP POLICY IF EXISTS "Admins issue certificates" ON public.certificates;
+CREATE POLICY "Admins view graduation_certificates"
   ON public.certificates FOR SELECT TO authenticated
-  USING (tenant_id = public.get_user_tenant_id());
+  USING (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin()));
 
-CREATE POLICY "Admins issue certificates"
+CREATE POLICY "Admins manage graduation_certificates"
   ON public.certificates FOR ALL TO authenticated
-  USING (tenant_id = public.get_user_tenant_id() AND public.is_school_admin())
+  USING (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() || public.is_org_admin() || public.is_super_admin()))
   WITH CHECK (tenant_id = public.get_user_tenant_id());
 
 -- Completion Records RLS policies
-CREATE POLICY "School admins view completion_records"
+DROP POLICY IF EXISTS "School admins view completion_records" ON public.completion_records;
+DROP POLICY IF EXISTS "School admins manage completion_records" ON public.completion_records;
+CREATE POLICY "Admins view student_lifecycle_events"
   ON public.completion_records FOR SELECT TO authenticated
-  USING (tenant_id = public.get_user_tenant_id());
+  USING (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin()));
 
-CREATE POLICY "School admins manage completion_records"
-  ON public.completion_records FOR ALL TO authenticated
-  USING (tenant_id = public.get_user_tenant_id() AND public.is_school_admin())
-  WITH CHECK (tenant_id = public.get_user_tenant_id());
+CREATE POLICY "Admins insert student_lifecycle_events"
+  ON public.completion_records FOR INSERT TO authenticated
+  WITH CHECK (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() || public.is_org_admin() || public.is_super_admin()));
 
 -- Audit Log RLS policy
-CREATE POLICY "Super admins view audit_log"
+DROP POLICY IF EXISTS "Super admins view audit_log" ON public.graduation_audit_log;
+CREATE POLICY "Admins view student_lifecycle_events"
   ON public.graduation_audit_log FOR SELECT TO authenticated
-  USING (public.is_super_admin() AND tenant_id = public.get_user_tenant_id());
+  USING (public.is_school_admin() AND tenant_id = public.get_user_tenant_id());
+
+CREATE POLICY "Admins insert student_lifecycle_events"
+  ON public.graduation_audit_log FOR INSERT TO authenticated
+  WITH CHECK (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() || public.is_org_admin() || public.is_super_admin()));
 
 -- ============================================================
 -- 10. TRIGGERS FOR AUTOMATION
@@ -541,11 +620,29 @@ CREATE TRIGGER graduation_approvals_updated_at
 
 -- Already created above, but ensure all necessary indexes exist
 CREATE INDEX IF NOT EXISTS idx_graduation_sessions_tenant_status ON public.graduation_sessions(tenant_id, status);
-CREATE INDEX IF NOT EXISTS idx_graduation_candidates_session_eligibility ON public.graduation_candidates(session_id, eligibility_status);
-CREATE INDEX IF NOT EXISTS idx_graduation_candidates_session_approval ON public.graduation_candidates(session_id, approval_status);
+CREATE INDEX IF NOT EXISTS idx_graduation_candidates_session_approval ON public.graduation_candidates(graduation_session_id, approval_status);
 CREATE INDEX IF NOT EXISTS idx_clearances_candidate_status ON public.graduation_clearances(candidate_id, status);
-CREATE INDEX IF NOT EXISTS idx_approvals_session_status ON public.graduation_approvals(session_id, status);
-CREATE INDEX IF NOT EXISTS idx_certificates_session_status ON public.certificates(session_id, status);
+CREATE INDEX IF NOT EXISTS idx_approvals_session_status ON public.graduation_approvals(graduation_session_id, status);
+CREATE INDEX IF NOT EXISTS idx_certificates_session_status ON public.certificates(graduation_session_id, status);
+
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'graduation_candidates'
+      AND column_name = 'eligibility_status'
+  ) THEN
+    EXECUTE 'CREATE INDEX IF NOT EXISTS idx_graduation_candidates_session_eligibility ON public.graduation_candidates(graduation_session_id, eligibility_status)';
+  ELSIF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'graduation_candidates'
+      AND column_name = 'academic_eligibility'
+  ) THEN
+    EXECUTE 'CREATE INDEX IF NOT EXISTS idx_graduation_candidates_session_eligibility ON public.graduation_candidates(graduation_session_id, academic_eligibility)';
+  END IF;
+END $$;
 
 -- ============================================================
 -- 12. END OF MIGRATION

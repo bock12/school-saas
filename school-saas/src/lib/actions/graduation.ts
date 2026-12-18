@@ -227,6 +227,100 @@ export async function createLifecyclePolicy(
 }
 
 // ─────────────────────────────────────────────────────────────
+export async function updateLifecyclePolicy(
+  tenantSlug: string,
+  policyId: string,
+  payload: {
+    policy_type: LifecyclePolicyType;
+    name: string;
+    stage_code?: string | null;
+    rule_payload: LifecyclePolicyRules;
+  },
+): Promise<{ success: boolean; policy?: LifecyclePolicyRecord; error?: string }> {
+  const authorization = await requireServerActionAuthorization({
+    permission: 'graduation.policies.manage',
+    requestedTenantSlug: tenantSlug,
+  });
+  if (!UUID_PATTERN.test(policyId)) return { success: false, error: 'Invalid policy identifier.' };
+  const trimmedName = payload.name.trim();
+  if (!trimmedName) return { success: false, error: 'Policy name is required.' };
+
+  try {
+    const pool = getPgPool();
+    if (pool) {
+      const res = await pool.query(
+        'UPDATE public.lifecycle_policies SET policy_type = $1, name = $2, stage_code = $3, rule_payload = $4::jsonb, updated_at = NOW() WHERE id = $5 AND tenant_id = $6 RETURNING *',
+        [payload.policy_type, trimmedName, payload.stage_code || null, JSON.stringify(payload.rule_payload), policyId, authorization.target.tenantId],
+      );
+      if (res.rows.length === 0) return { success: false, error: 'Policy not found for this school.' };
+      revalidatePath('/' + tenantSlug + '/admin/academics/graduation-rules');
+      revalidatePath('/' + tenantSlug + '/admin/academics/promotion-rules');
+      return { success: true, policy: res.rows[0] as LifecyclePolicyRecord };
+    }
+
+    const { data, error } = await createAdminClient()
+      .from('lifecycle_policies')
+      .update({
+        policy_type: payload.policy_type,
+        name: trimmedName,
+        stage_code: payload.stage_code || null,
+        rule_payload: payload.rule_payload,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', policyId)
+      .eq('tenant_id', authorization.target.tenantId)
+      .select('*')
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) return { success: false, error: 'Policy not found for this school.' };
+    revalidatePath('/' + tenantSlug + '/admin/academics/graduation-rules');
+    revalidatePath('/' + tenantSlug + '/admin/academics/promotion-rules');
+    return { success: true, policy: data as LifecyclePolicyRecord };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
+}
+
+export async function deleteLifecyclePolicy(
+  tenantSlug: string,
+  policyId: string,
+): Promise<{ success: boolean; error?: string }> {
+  const authorization = await requireServerActionAuthorization({
+    permission: 'graduation.policies.manage',
+    requestedTenantSlug: tenantSlug,
+  });
+  if (!UUID_PATTERN.test(policyId)) return { success: false, error: 'Invalid policy identifier.' };
+
+  try {
+    const pool = getPgPool();
+    if (pool) {
+      const res = await pool.query(
+        'DELETE FROM public.lifecycle_policies WHERE id = $1 AND tenant_id = $2 RETURNING id',
+        [policyId, authorization.target.tenantId],
+      );
+      if (res.rows.length === 0) return { success: false, error: 'Policy not found for this school.' };
+    } else {
+      const { data, error } = await createAdminClient()
+        .from('lifecycle_policies')
+        .delete()
+        .eq('id', policyId)
+        .eq('tenant_id', authorization.target.tenantId)
+        .select('id');
+      if (error) throw error;
+      if (!data || data.length === 0) return { success: false, error: 'Policy not found for this school.' };
+    }
+    revalidatePath('/' + tenantSlug + '/admin/academics/graduation-rules');
+    revalidatePath('/' + tenantSlug + '/admin/academics/promotion-rules');
+    return { success: true };
+  } catch (err: any) {
+    const message = String(err?.message || '');
+    if (message.includes('foreign key') || message.includes('lifecycle_policies')) {
+      return { success: false, error: 'This policy is already used by graduation records and cannot be deleted.' };
+    }
+    return { success: false, error: message || 'Could not delete policy.' };
+  }
+}
+
 // GRADUATION SESSIONS
 // ─────────────────────────────────────────────────────────────
 

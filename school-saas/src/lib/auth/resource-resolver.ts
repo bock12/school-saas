@@ -244,12 +244,198 @@ export async function resolveTrustedApplicantTarget(
   });
 }
 
+/**
+ * Resolves authoritative graduation session facts from public.graduation_sessions.
+ */
+export async function resolveTrustedGraduationSessionTarget(
+  supabase: SupabaseClient,
+  sessionId: string
+): Promise<TrustedResourceTarget> {
+  if (!sessionId || typeof sessionId !== 'string') {
+    throw new ResourceResolutionError('Graduation session ID must be a non-empty string.');
+  }
+
+  const { data: session, error } = await supabase
+    .from('graduation_sessions')
+    .select('id, tenant_id')
+    .eq('id', sessionId)
+    .maybeSingle();
+
+  if (error) {
+    throw new ResourceResolutionError(`Database error resolving graduation session: ${error.message}`);
+  }
+
+  if (!session) {
+    throw new ResourceNotFoundError('graduation_session', sessionId);
+  }
+
+  return createTrustedTarget({
+    tenantId: session.tenant_id,
+  });
+}
+
+/**
+ * Resolves authoritative graduation candidate facts from public.graduation_candidates.
+ */
+export async function resolveTrustedGraduationCandidateTarget(
+  supabase: SupabaseClient,
+  candidateId: string
+): Promise<TrustedResourceTarget> {
+  if (!candidateId || typeof candidateId !== 'string') {
+    throw new ResourceResolutionError('Graduation candidate ID must be a non-empty string.');
+  }
+
+  const { data: candidate, error } = await supabase
+    .from('graduation_candidates')
+    .select('id, tenant_id')
+    .eq('id', candidateId)
+    .maybeSingle();
+
+  if (error) {
+    throw new ResourceResolutionError(`Database error resolving graduation candidate: ${error.message}`);
+  }
+
+  if (!candidate) {
+    throw new ResourceNotFoundError('graduation_candidate', candidateId);
+  }
+
+  return createTrustedTarget({
+    tenantId: candidate.tenant_id,
+  });
+}
+
+/**
+ * Resolves authoritative graduation clearance facts from graduation_clearances.
+ */
+export async function resolveTrustedGraduationClearanceTarget(
+  supabase: SupabaseClient,
+  clearanceId: string
+): Promise<TrustedResourceTarget> {
+  if (!clearanceId || typeof clearanceId !== 'string') {
+    throw new ResourceResolutionError('Graduation clearance ID must be a non-empty string.');
+  }
+
+  const { data: clearance, error } = await supabase
+    .from('graduation_clearances')
+    .select('id, tenant_id')
+    .eq('id', clearanceId)
+    .maybeSingle();
+
+  if (error) {
+    throw new ResourceResolutionError(`Database error resolving graduation clearance: ${error.message}`);
+  }
+
+  if (!clearance) {
+    throw new ResourceNotFoundError('graduation_clearance', clearanceId);
+  }
+
+  return createTrustedTarget({
+    tenantId: clearance.tenant_id,
+  });
+}
+
+/**
+ * Resolves authoritative graduation approval facts from graduation_approvals.
+ */
+export async function resolveTrustedGraduationApprovalTarget(
+  supabase: SupabaseClient,
+  approvalId: string
+): Promise<TrustedResourceTarget> {
+  if (!approvalId || typeof approvalId !== 'string') {
+    throw new ResourceResolutionError('Graduation approval ID must be a non-empty string.');
+  }
+
+  const { data: approval, error } = await supabase
+    .from('graduation_approvals')
+    .select('id, tenant_id')
+    .eq('id', approvalId)
+    .maybeSingle();
+
+  if (error) {
+    throw new ResourceResolutionError(`Database error resolving graduation approval: ${error.message}`);
+  }
+
+  if (!approval) {
+    throw new ResourceNotFoundError('graduation_approval', approvalId);
+  }
+
+  return createTrustedTarget({
+    tenantId: approval.tenant_id,
+  });
+}
+
+/**
+ * Resolves authoritative certificate facts.
+ */
+export async function resolveTrustedCertificateTarget(
+  supabase: SupabaseClient,
+  certificateId: string
+): Promise<TrustedResourceTarget> {
+  if (!certificateId || typeof certificateId !== 'string') {
+    throw new ResourceResolutionError('Certificate ID must be a non-empty string.');
+  }
+
+  const { data: certificate, error } = await supabase
+    .from('certificates')
+    .select('id, tenant_id')
+    .eq('id', certificateId)
+    .maybeSingle();
+
+  if (error) {
+    throw new ResourceResolutionError(`Database error resolving certificate: ${error.message}`);
+  }
+
+  if (!certificate) {
+    throw new ResourceNotFoundError('certificate', certificateId);
+  }
+
+  return createTrustedTarget({
+    tenantId: certificate.tenant_id,
+  });
+}
+
+/**
+ * Resolves authoritative completion record facts.
+ */
+export async function resolveTrustedCompletionRecordTarget(
+  supabase: SupabaseClient,
+  recordId: string
+): Promise<TrustedResourceTarget> {
+  if (!recordId || typeof recordId !== 'string') {
+    throw new ResourceResolutionError('Completion record ID must be a non-empty string.');
+  }
+
+  const { data: record, error } = await supabase
+    .from('completion_records')
+    .select('id, tenant_id')
+    .eq('id', recordId)
+    .maybeSingle();
+
+  if (error) {
+    throw new ResourceResolutionError(`Database error resolving completion record: ${error.message}`);
+  }
+
+  if (!record) {
+    throw new ResourceNotFoundError('completion_record', recordId);
+  }
+
+  return createTrustedTarget({
+    tenantId: record.tenant_id,
+  });
+}
+
 export type SupportedResourceType =
   | 'tenant'
   | 'exam_session'
   | 'exam_approval'
   | 'subject_offering'
-  | 'applicant';
+  | 'applicant'
+  | 'graduation_session'
+  | 'graduation_candidate'
+  | 'graduation_clearance'
+  | 'graduation_approval'
+  | 'certificate'
+  | 'completion_record';
 
 /**
  * Unified dispatcher to resolve an authoritative TrustedResourceTarget
@@ -270,6 +456,18 @@ export async function resolveTrustedResourceTarget(
       return resolveTrustedSubjectOfferingTarget(supabase, request.id);
     case 'applicant':
       return resolveTrustedApplicantTarget(supabase, request.id);
+    case 'graduation_session':
+      return resolveTrustedGraduationSessionTarget(supabase, request.id);
+    case 'graduation_candidate':
+      return resolveTrustedGraduationCandidateTarget(supabase, request.id);
+    case 'graduation_clearance':
+      return resolveTrustedGraduationClearanceTarget(supabase, request.id);
+    case 'graduation_approval':
+      return resolveTrustedGraduationApprovalTarget(supabase, request.id);
+    case 'certificate':
+      return resolveTrustedCertificateTarget(supabase, request.id);
+    case 'completion_record':
+      return resolveTrustedCompletionRecordTarget(supabase, request.id);
     default:
       throw new ResourceResolutionError(`Unsupported resource type: ${(request as any).type}`);
   }

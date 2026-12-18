@@ -1,8 +1,8 @@
 'use server';
 
-import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { createClient } from '@/lib/supabase/server';
+import { requireServerActionAuthorization } from '@/lib/auth/server-action-guard';
 import {
   getGraduationSessions,
   getGraduationSessionById,
@@ -24,8 +24,8 @@ import {
   updateCertificate,
   getCertificateByVerificationCode,
   getCompletionRecords,
-  createCompletionRecord,
-  updateCompletionRecord,
+  createCompletionRecord as createCompletionRecordDb,
+  updateCompletionRecord as updateCompletionRecordDb,
   createGraduationAuditLog,
   checkCandidateEligibility,
   getGraduationSessionStats,
@@ -40,17 +40,6 @@ import {
 // ============================================================
 // HELPER FUNCTIONS
 // ============================================================
-
-async function getTenantId(): Promise<string> {
-  const cookieStore = await cookies();
-  const tenantSlug = cookieStore.get('tenant_slug')?.value;
-  if (!tenantSlug) throw new Error('No tenant context');
-
-  const supabase = await createClient();
-  const { data } = await supabase.from('tenants').select('id').eq('slug', tenantSlug).single();
-  if (!data) throw new Error('Tenant not found');
-  return data.id;
-}
 
 async function getCurrentUser(): Promise<{ id: string; name: string; role: string } | null> {
   const supabase = await createClient();
@@ -81,9 +70,13 @@ function generateCertificateNumber(tenantId: string, type: string): string {
 // GRADUATION SESSIONS
 // ============================================================
 
-export async function listGraduationSessions(): Promise<{ success: boolean; data?: GraduationSession[]; error?: string }> {
+export async function listGraduationSessions(tenantSlug: string): Promise<{ success: boolean; data?: GraduationSession[]; error?: string }> {
   try {
-    const tenantId = await getTenantId();
+    const authorization = await requireServerActionAuthorization({
+      permission: 'graduation.sessions.manage',
+      requestedTenantSlug: tenantSlug,
+    });
+    const tenantId = authorization.target.tenantId;
     const sessions = await getGraduationSessions(tenantId);
     return { success: true, data: sessions };
   } catch (error) {
@@ -91,9 +84,14 @@ export async function listGraduationSessions(): Promise<{ success: boolean; data
   }
 }
 
-export async function getGraduationSession(sessionId: string): Promise<{ success: boolean; data?: GraduationSession; error?: string }> {
+export async function getGraduationSession(sessionId: string, tenantSlug: string): Promise<{ success: boolean; data?: GraduationSession; error?: string }> {
   try {
-    const tenantId = await getTenantId();
+    const authorization = await requireServerActionAuthorization({
+      permission: 'graduation.sessions.manage',
+      requestedTenantSlug: tenantSlug,
+      resolveResource: { type: 'graduation_session', id: sessionId },
+    });
+    const tenantId = authorization.target.tenantId;
     const session = await getGraduationSessionById(tenantId, sessionId);
     return { success: true, data: session || undefined };
   } catch (error) {
@@ -101,18 +99,26 @@ export async function getGraduationSession(sessionId: string): Promise<{ success
   }
 }
 
-export async function createGraduationSessionAction(data: {
-  academicYearId: string;
-  name: string;
-  displayName: string;
-  startsAt?: string;
-  endsAt?: string;
-  graduationRequirements?: Record<string, unknown>;
-  certificateTemplate?: Record<string, unknown>;
-}): Promise<{ success: boolean; data?: GraduationSession; error?: string }> {
+export async function createGraduationSessionAction(
+  tenantSlug: string,
+  data: {
+    academicYearId: string;
+    name: string;
+    displayName: string;
+    startsAt?: string;
+    endsAt?: string;
+    graduationRequirements?: Record<string, unknown>;
+    certificateTemplate?: Record<string, unknown>;
+  }
+): Promise<{ success: boolean; data?: GraduationSession; error?: string }> {
   try {
-    const tenantId = await getTenantId();
+    const authorization = await requireServerActionAuthorization({
+      permission: 'graduation.sessions.manage',
+      requestedTenantSlug: tenantSlug,
+    });
+    const tenantId = authorization.target.tenantId;
     const user = await getCurrentUser();
+    const supabase = authorization.supabase;
 
     const session = await createGraduationSession(tenantId, {
       ...data,
@@ -129,7 +135,7 @@ export async function createGraduationSessionAction(data: {
       details: { name: session.name, displayName: session.displayName },
     });
 
-    revalidatePath('/admin/graduation');
+    revalidatePath(`/${tenantSlug}/admin/graduation`);
     return { success: true, data: session };
   } catch (error) {
     return { success: false, error: error instanceof Error ? error.message : 'Failed to create graduation session' };
@@ -137,6 +143,7 @@ export async function createGraduationSessionAction(data: {
 }
 
 export async function updateGraduationSessionAction(
+  tenantSlug: string,
   sessionId: string,
   data: Partial<{
     name: string;
@@ -149,7 +156,12 @@ export async function updateGraduationSessionAction(
   }>
 ): Promise<{ success: boolean; data?: GraduationSession; error?: string }> {
   try {
-    const tenantId = await getTenantId();
+    const authorization = await requireServerActionAuthorization({
+      permission: 'graduation.sessions.manage',
+      requestedTenantSlug: tenantSlug,
+      resolveResource: { type: 'graduation_session', id: sessionId },
+    });
+    const tenantId = authorization.target.tenantId;
     const user = await getCurrentUser();
 
     const session = await updateGraduationSession(tenantId, sessionId, data);
@@ -165,8 +177,8 @@ export async function updateGraduationSessionAction(
         details: data,
       });
 
-      revalidatePath('/admin/graduation');
-      revalidatePath(`/admin/graduation/${sessionId}`);
+      revalidatePath(`/${tenantSlug}/admin/graduation`);
+      revalidatePath(`/${tenantSlug}/admin/graduation/${sessionId}`);
     }
 
     return { success: true, data: session || undefined };
@@ -179,9 +191,14 @@ export async function updateGraduationSessionAction(
 // GRADUATION CANDIDATES
 // ============================================================
 
-export async function listGraduationCandidates(sessionId: string): Promise<{ success: boolean; data?: GraduationCandidate[]; error?: string }> {
+export async function listGraduationCandidates(tenantSlug: string, sessionId: string): Promise<{ success: boolean; data?: GraduationCandidate[]; error?: string }> {
   try {
-    const tenantId = await getTenantId();
+    const authorization = await requireServerActionAuthorization({
+      permission: 'graduation.sessions.manage',
+      requestedTenantSlug: tenantSlug,
+      resolveResource: { type: 'graduation_session', id: sessionId },
+    });
+    const tenantId = authorization.target.tenantId;
     const candidates = await getGraduationCandidates(tenantId, sessionId);
     return { success: true, data: candidates };
   } catch (error) {
@@ -189,9 +206,14 @@ export async function listGraduationCandidates(sessionId: string): Promise<{ suc
   }
 }
 
-export async function getGraduationCandidate(candidateId: string): Promise<{ success: boolean; data?: GraduationCandidate; error?: string }> {
+export async function getGraduationCandidate(candidateId: string, tenantSlug: string): Promise<{ success: boolean; data?: GraduationCandidate; error?: string }> {
   try {
-    const tenantId = await getTenantId();
+    const authorization = await requireServerActionAuthorization({
+      permission: 'graduation.sessions.manage',
+      requestedTenantSlug: tenantSlug,
+      resolveResource: { type: 'graduation_candidate', id: candidateId },
+    });
+    const tenantId = authorization.target.tenantId;
     const candidate = await getGraduationCandidateById(tenantId, candidateId);
     return { success: true, data: candidate || undefined };
   } catch (error) {
@@ -199,13 +221,21 @@ export async function getGraduationCandidate(candidateId: string): Promise<{ suc
   }
 }
 
-export async function identifyCandidatesAction(data: {
-  sessionId: string;
-  academicYearId: string;
-  targetClassIds: string[];
-}): Promise<{ success: boolean; data?: { created: number; skipped: number }; error?: string }> {
+export async function identifyCandidatesAction(
+  tenantSlug: string,
+  data: {
+    sessionId: string;
+    academicYearId: string;
+    targetClassIds: string[];
+  }
+): Promise<{ success: boolean; data?: { created: number; skipped: number }; error?: string }> {
   try {
-    const tenantId = await getTenantId();
+    const authorization = await requireServerActionAuthorization({
+      permission: 'graduation.sessions.manage',
+      requestedTenantSlug: tenantSlug,
+      resolveResource: { type: 'graduation_session', id: data.sessionId },
+    });
+    const tenantId = authorization.target.tenantId;
     const user = await getCurrentUser();
 
     const result = await identifyGraduationCandidates(tenantId, data.sessionId, data.academicYearId, data.targetClassIds);
@@ -229,7 +259,7 @@ export async function identifyCandidatesAction(data: {
       details: { created: result.created, skipped: result.skipped, targetClassIds: data.targetClassIds },
     });
 
-    revalidatePath(`/admin/graduation/${data.sessionId}`);
+    revalidatePath(`/${tenantSlug}/admin/graduation/${data.sessionId}`);
     return { success: true, data: result };
   } catch (error) {
     return { success: false, error: error instanceof Error ? error.message : 'Failed to identify candidates' };
@@ -237,6 +267,7 @@ export async function identifyCandidatesAction(data: {
 }
 
 export async function updateCandidateEligibility(
+  tenantSlug: string,
   candidateId: string,
   data: Partial<{
     eligibilityStatus: string;
@@ -246,7 +277,12 @@ export async function updateCandidateEligibility(
   }>
 ): Promise<{ success: boolean; data?: GraduationCandidate; error?: string }> {
   try {
-    const tenantId = await getTenantId();
+    const authorization = await requireServerActionAuthorization({
+      permission: 'graduation.clearance.manage',
+      requestedTenantSlug: tenantSlug,
+      resolveResource: { type: 'graduation_candidate', id: candidateId },
+    });
+    const tenantId = authorization.target.tenantId;
     const user = await getCurrentUser();
 
     const candidate = await updateGraduationCandidate(tenantId, candidateId, {
@@ -265,7 +301,7 @@ export async function updateCandidateEligibility(
         details: data,
       });
 
-      revalidatePath(`/admin/graduation/${candidate.sessionId}`);
+      revalidatePath(`/${tenantSlug}/admin/graduation/${candidate.sessionId}`);
     }
 
     return { success: true, data: candidate || undefined };
@@ -274,9 +310,14 @@ export async function updateCandidateEligibility(
   }
 }
 
-export async function checkEligibility(candidateId: string): Promise<{ success: boolean; data?: Awaited<ReturnType<typeof checkCandidateEligibility>>; error?: string }> {
+export async function checkEligibility(candidateId: string, tenantSlug: string): Promise<{ success: boolean; data?: Awaited<ReturnType<typeof checkCandidateEligibility>>; error?: string }> {
   try {
-    const tenantId = await getTenantId();
+    const authorization = await requireServerActionAuthorization({
+      permission: 'graduation.eligibility.verify',
+      requestedTenantSlug: tenantSlug,
+      resolveResource: { type: 'graduation_candidate', id: candidateId },
+    });
+    const tenantId = authorization.target.tenantId;
     const eligibility = await checkCandidateEligibility(tenantId, candidateId);
     return { success: true, data: eligibility };
   } catch (error) {
@@ -288,9 +329,14 @@ export async function checkEligibility(candidateId: string): Promise<{ success: 
 // GRADUATION CLEARANCES
 // ============================================================
 
-export async function listClearances(candidateId: string): Promise<{ success: boolean; data?: GraduationClearance[]; error?: string }> {
+export async function listClearances(tenantSlug: string, candidateId: string): Promise<{ success: boolean; data?: GraduationClearance[]; error?: string }> {
   try {
-    const tenantId = await getTenantId();
+    const authorization = await requireServerActionAuthorization({
+      permission: 'graduation.clearance.manage',
+      requestedTenantSlug: tenantSlug,
+      resolveResource: { type: 'graduation_candidate', id: candidateId },
+    });
+    const tenantId = authorization.target.tenantId;
     const clearances = await getGraduationClearances(tenantId, candidateId);
     return { success: true, data: clearances };
   } catch (error) {
@@ -298,9 +344,14 @@ export async function listClearances(candidateId: string): Promise<{ success: bo
   }
 }
 
-export async function initializeClearances(candidateId: string): Promise<{ success: boolean; data?: GraduationClearance[]; error?: string }> {
+export async function initializeClearances(tenantSlug: string, candidateId: string): Promise<{ success: boolean; data?: GraduationClearance[]; error?: string }> {
   try {
-    const tenantId = await getTenantId();
+    const authorization = await requireServerActionAuthorization({
+      permission: 'graduation.clearance.manage',
+      requestedTenantSlug: tenantSlug,
+      resolveResource: { type: 'graduation_candidate', id: candidateId },
+    });
+    const tenantId = authorization.target.tenantId;
     const user = await getCurrentUser();
 
     const clearances = await createGraduationClearancesForCandidate(tenantId, candidateId);
@@ -315,7 +366,7 @@ export async function initializeClearances(candidateId: string): Promise<{ succe
       details: { clearanceTypes: clearances.map(c => c.clearanceType) },
     });
 
-    revalidatePath(`/admin/graduation/candidates/${candidateId}`);
+    revalidatePath(`/${tenantSlug}/admin/graduation/candidates/${candidateId}`);
     return { success: true, data: clearances };
   } catch (error) {
     return { success: false, error: error instanceof Error ? error.message : 'Failed to initialize clearances' };
@@ -323,6 +374,7 @@ export async function initializeClearances(candidateId: string): Promise<{ succe
 }
 
 export async function updateClearance(
+  tenantSlug: string,
   clearanceId: string,
   data: {
     status?: string;
@@ -334,7 +386,12 @@ export async function updateClearance(
   }
 ): Promise<{ success: boolean; data?: GraduationClearance; error?: string }> {
   try {
-    const tenantId = await getTenantId();
+    const authorization = await requireServerActionAuthorization({
+      permission: 'graduation.clearance.manage',
+      requestedTenantSlug: tenantSlug,
+      resolveResource: { type: 'graduation_clearance', id: clearanceId },
+    });
+    const tenantId = authorization.target.tenantId;
     const user = await getCurrentUser();
 
     const clearance = await updateGraduationClearance(tenantId, clearanceId, {
@@ -376,7 +433,7 @@ export async function updateClearance(
         }
       }
 
-      revalidatePath(`/admin/graduation/candidates/${clearance.candidateId}`);
+      revalidatePath(`/${tenantSlug}/admin/graduation/candidates/${clearance.candidateId}`);
     }
 
     return { success: true, data: clearance || undefined };
@@ -389,9 +446,14 @@ export async function updateClearance(
 // GRADUATION APPROVALS
 // ============================================================
 
-export async function listApprovals(candidateId: string): Promise<{ success: boolean; data?: GraduationApproval[]; error?: string }> {
+export async function listApprovals(tenantSlug: string, candidateId: string): Promise<{ success: boolean; data?: GraduationApproval[]; error?: string }> {
   try {
-    const tenantId = await getTenantId();
+    const authorization = await requireServerActionAuthorization({
+      permission: 'graduation.decisions.approve',
+      requestedTenantSlug: tenantSlug,
+      resolveResource: { type: 'graduation_candidate', id: candidateId },
+    });
+    const tenantId = authorization.target.tenantId;
     const approvals = await getGraduationApprovals(tenantId, candidateId);
     return { success: true, data: approvals };
   } catch (error) {
@@ -399,9 +461,14 @@ export async function listApprovals(candidateId: string): Promise<{ success: boo
   }
 }
 
-export async function initializeApprovals(candidateId: string, sessionId: string): Promise<{ success: boolean; data?: GraduationApproval[]; error?: string }> {
+export async function initializeApprovals(tenantSlug: string, candidateId: string, sessionId: string): Promise<{ success: boolean; data?: GraduationApproval[]; error?: string }> {
   try {
-    const tenantId = await getTenantId();
+    const authorization = await requireServerActionAuthorization({
+      permission: 'graduation.decisions.approve',
+      requestedTenantSlug: tenantSlug,
+      resolveResource: { type: 'graduation_candidate', id: candidateId },
+    });
+    const tenantId = authorization.target.tenantId;
     const user = await getCurrentUser();
 
     const approvals = await createGraduationApprovalsForCandidate(tenantId, sessionId, candidateId);
@@ -417,7 +484,7 @@ export async function initializeApprovals(candidateId: string, sessionId: string
       details: { approvalSteps: approvals.map(a => a.approvalStep) },
     });
 
-    revalidatePath(`/admin/graduation/candidates/${candidateId}`);
+    revalidatePath(`/${tenantSlug}/admin/graduation/candidates/${candidateId}`);
     return { success: true, data: approvals };
   } catch (error) {
     return { success: false, error: error instanceof Error ? error.message : 'Failed to initialize approvals' };
@@ -425,6 +492,7 @@ export async function initializeApprovals(candidateId: string, sessionId: string
 }
 
 export async function submitApproval(
+  tenantSlug: string,
   approvalId: string,
   data: {
     status: 'approved' | 'rejected' | 'skipped';
@@ -432,7 +500,12 @@ export async function submitApproval(
   }
 ): Promise<{ success: boolean; data?: GraduationApproval; error?: string }> {
   try {
-    const tenantId = await getTenantId();
+    const authorization = await requireServerActionAuthorization({
+      permission: 'graduation.decisions.approve',
+      requestedTenantSlug: tenantSlug,
+      resolveResource: { type: 'graduation_approval', id: approvalId },
+    });
+    const tenantId = authorization.target.tenantId;
     const user = await getCurrentUser();
 
     const approval = await updateGraduationApproval(tenantId, approvalId, {
@@ -474,7 +547,7 @@ export async function submitApproval(
         });
       }
 
-      revalidatePath(`/admin/graduation/candidates/${approval.candidateId}`);
+      revalidatePath(`/${tenantSlug}/admin/graduation/candidates/${approval.candidateId}`);
     }
 
     return { success: true, data: approval || undefined };
@@ -487,9 +560,13 @@ export async function submitApproval(
 // CERTIFICATES
 // ============================================================
 
-export async function listCertificates(sessionId?: string): Promise<{ success: boolean; data?: Certificate[]; error?: string }> {
+export async function listCertificates(tenantSlug: string, sessionId?: string): Promise<{ success: boolean; data?: Certificate[]; error?: string }> {
   try {
-    const tenantId = await getTenantId();
+    const authorization = await requireServerActionAuthorization({
+      permission: 'graduation.records.view',
+      requestedTenantSlug: tenantSlug,
+    });
+    const tenantId = authorization.target.tenantId;
     const certificates = await getCertificates(tenantId, sessionId);
     return { success: true, data: certificates };
   } catch (error) {
@@ -497,26 +574,34 @@ export async function listCertificates(sessionId?: string): Promise<{ success: b
   }
 }
 
-export async function issueCertificate(data: {
-  candidateId: string;
-  sessionId: string;
-  certificateType: 'diploma' | 'transcript' | 'certification' | 'provisional';
-  title: string;
-  awardedDate: string;
-  validFrom: string;
-  validTo?: string;
-  studentName: string;
-  studentIdNumber?: string;
-  admissionNumber?: string;
-  classAttended?: string;
-  graduationGpa?: number;
-  totalCredits?: number;
-  subjects?: Record<string, unknown>;
-  issuedTo?: string;
-  deliveryMethod?: 'email' | 'print' | 'download' | 'postal';
-}): Promise<{ success: boolean; data?: Certificate; error?: string }> {
+export async function issueCertificate(
+  tenantSlug: string,
+  data: {
+    candidateId: string;
+    sessionId: string;
+    certificateType: 'diploma' | 'transcript' | 'certification' | 'provisional';
+    title: string;
+    awardedDate: string;
+    validFrom: string;
+    validTo?: string;
+    studentName: string;
+    studentIdNumber?: string;
+    admissionNumber?: string;
+    classAttended?: string;
+    graduationGpa?: number;
+    totalCredits?: number;
+    subjects?: Record<string, unknown>;
+    issuedTo?: string;
+    deliveryMethod?: 'email' | 'print' | 'download' | 'postal';
+  }
+): Promise<{ success: boolean; data?: Certificate; error?: string }> {
   try {
-    const tenantId = await getTenantId();
+    const authorization = await requireServerActionAuthorization({
+      permission: 'graduation.certificates.issue',
+      requestedTenantSlug: tenantSlug,
+      resolveResource: { type: 'graduation_candidate', id: data.candidateId },
+    });
+    const tenantId = authorization.target.tenantId;
     const user = await getCurrentUser();
 
     const candidate = await getGraduationCandidateById(tenantId, data.candidateId);
@@ -567,11 +652,11 @@ export async function issueCertificate(data: {
       });
 
       // Create completion record
-      await createCompletionRecord(tenantId, {
+      await createCompletionRecordDb(tenantId, {
         studentId: candidate.studentId,
         sessionId: data.sessionId,
         completionType: 'graduation',
-        levelCompleted: candidate.classId, // This would need to be mapped to a level name
+        levelCompleted: candidate.classId,
         classAttended: data.classAttended,
         cumulativeGpa: candidate.cumulativeGpa ?? undefined,
         totalCredits: candidate.totalCredits ?? undefined,
@@ -595,8 +680,8 @@ export async function issueCertificate(data: {
       },
     });
 
-    revalidatePath(`/admin/graduation/${data.sessionId}`);
-    revalidatePath(`/admin/graduation/candidates/${data.candidateId}`);
+    revalidatePath(`/${tenantSlug}/admin/graduation/${data.sessionId}`);
+    revalidatePath(`/${tenantSlug}/admin/graduation/candidates/${data.candidateId}`);
 
     return { success: true, data: certificate };
   } catch (error) {
@@ -605,6 +690,7 @@ export async function issueCertificate(data: {
 }
 
 export async function updateCertificateStatus(
+  tenantSlug: string,
   certificateId: string,
   data: Partial<{
     status: string;
@@ -614,7 +700,12 @@ export async function updateCertificateStatus(
   }>
 ): Promise<{ success: boolean; data?: Certificate; error?: string }> {
   try {
-    const tenantId = await getTenantId();
+    const authorization = await requireServerActionAuthorization({
+      permission: 'graduation.certificates.issue',
+      requestedTenantSlug: tenantSlug,
+      resolveResource: { type: 'certificate', id: certificateId },
+    });
+    const tenantId = authorization.target.tenantId;
     const user = await getCurrentUser();
 
     const certificate = await updateCertificate(tenantId, certificateId, {
@@ -634,7 +725,7 @@ export async function updateCertificateStatus(
         details: data,
       });
 
-      revalidatePath(`/admin/graduation/certificates`);
+      revalidatePath(`/${tenantSlug}/admin/graduation/certificates`);
     }
 
     return { success: true, data: certificate || undefined };
@@ -643,9 +734,13 @@ export async function updateCertificateStatus(
   }
 }
 
-export async function verifyCertificate(verificationCode: string): Promise<{ success: boolean; data?: Certificate; error?: string }> {
+export async function verifyCertificate(verificationCode: string, tenantSlug: string): Promise<{ success: boolean; data?: Certificate; error?: string }> {
   try {
-    const tenantId = await getTenantId();
+    const authorization = await requireServerActionAuthorization({
+      permission: 'graduation.records.view',
+      requestedTenantSlug: tenantSlug,
+    });
+    const tenantId = authorization.target.tenantId;
     const certificate = await getCertificateByVerificationCode(tenantId, verificationCode);
     return { success: true, data: certificate || undefined };
   } catch (error) {
@@ -657,9 +752,16 @@ export async function verifyCertificate(verificationCode: string): Promise<{ suc
 // COMPLETION RECORDS
 // ============================================================
 
-export async function listCompletionRecords(studentId?: string): Promise<{ success: boolean; data?: CompletionRecord[]; error?: string }> {
+export async function listCompletionRecords(
+  tenantSlug: string,
+  studentId?: string,
+): Promise<{ success: boolean; data?: CompletionRecord[]; error?: string }> {
   try {
-    const tenantId = await getTenantId();
+    const authorization = await requireServerActionAuthorization({
+      permission: 'graduation.records.view',
+      requestedTenantSlug: tenantSlug,
+    });
+    const tenantId = authorization.target.tenantId;
     const records = await getCompletionRecords(tenantId, studentId);
     return { success: true, data: records };
   } catch (error) {
@@ -667,24 +769,31 @@ export async function listCompletionRecords(studentId?: string): Promise<{ succe
   }
 }
 
-export async function createCompletionRecordAction(data: {
-  studentId: string;
-  sessionId?: string;
-  completionType: 'graduation' | 'promotion' | 'level_completion' | 'retention' | 'transitional';
-  levelCompleted: string;
-  classAttended?: string;
-  cumulativeGpa?: number;
-  totalCredits?: number;
-  completionDate: string;
-  nextLevel?: string;
-  nextClassId?: string;
-  isGraduating?: boolean;
-}): Promise<{ success: boolean; data?: CompletionRecord; error?: string }> {
+export async function createCompletionRecordAction(
+  tenantSlug: string,
+  data: {
+    studentId: string;
+    sessionId?: string;
+    completionType: 'graduation' | 'promotion' | 'level_completion' | 'retention' | 'transitional';
+    levelCompleted: string;
+    classAttended?: string;
+    cumulativeGpa?: number;
+    totalCredits?: number;
+    completionDate: string;
+    nextLevel?: string;
+    nextClassId?: string;
+    isGraduating?: boolean;
+  }
+): Promise<{ success: boolean; data?: CompletionRecord; error?: string }> {
   try {
-    const tenantId = await getTenantId();
+    const authorization = await requireServerActionAuthorization({
+      permission: 'graduation.records.view',
+      requestedTenantSlug: tenantSlug,
+    });
+    const tenantId = authorization.target.tenantId;
     const user = await getCurrentUser();
 
-    const record = await createCompletionRecord(tenantId, data);
+    const record = await createCompletionRecordDb(tenantId, data);
 
     await createGraduationAuditLog(tenantId, {
       sessionId: data.sessionId,
@@ -697,7 +806,7 @@ export async function createCompletionRecordAction(data: {
       details: { ...data, studentId: data.studentId },
     });
 
-    revalidatePath(`/admin/graduation/completion-records`);
+    revalidatePath(`/${tenantSlug}/admin/graduation/completion-records`);
     return { success: true, data: record };
   } catch (error) {
     return { success: false, error: error instanceof Error ? error.message : 'Failed to create completion record' };
@@ -705,13 +814,19 @@ export async function createCompletionRecordAction(data: {
 }
 
 export async function finalizeCompletionRecord(
+  tenantSlug: string,
   completionId: string
 ): Promise<{ success: boolean; data?: CompletionRecord; error?: string }> {
   try {
-    const tenantId = await getTenantId();
+    const authorization = await requireServerActionAuthorization({
+      permission: 'graduation.records.view',
+      requestedTenantSlug: tenantSlug,
+      resolveResource: { type: 'completion_record', id: completionId },
+    });
+    const tenantId = authorization.target.tenantId;
     const user = await getCurrentUser();
 
-    const record = await updateCompletionRecord(tenantId, completionId, {
+    const record = await updateCompletionRecordDb(tenantId, completionId, {
       isFinalized: true,
       automatedOutcome: 'completed',
     });
@@ -731,7 +846,7 @@ export async function finalizeCompletionRecord(
       details: { completionId, levelCompleted: record.levelCompleted },
     });
 
-    revalidatePath(`/admin/graduation/completion-records`);
+    revalidatePath(`/${tenantSlug}/admin/graduation/completion-records`);
     return { success: true, data: record };
   } catch (error) {
     return { success: false, error: error instanceof Error ? error.message : 'Failed to finalize completion record' };
@@ -742,13 +857,18 @@ export async function finalizeCompletionRecord(
 // DASHBOARD / STATISTICS
 // ============================================================
 
-export async function getSessionStats(sessionId: string): Promise<{
+export async function getSessionStats(tenantSlug: string, sessionId: string): Promise<{
   success: boolean;
   data?: Awaited<ReturnType<typeof getGraduationSessionStats>>;
   error?: string;
 }> {
   try {
-    const tenantId = await getTenantId();
+    const authorization = await requireServerActionAuthorization({
+      permission: 'graduation.sessions.manage',
+      requestedTenantSlug: tenantSlug,
+      resolveResource: { type: 'graduation_session', id: sessionId },
+    });
+    const tenantId = authorization.target.tenantId;
     const stats = await getGraduationSessionStats(tenantId, sessionId);
     return { success: true, data: stats };
   } catch (error) {
@@ -761,11 +881,16 @@ export async function getSessionStats(sessionId: string): Promise<{
 // ============================================================
 
 export async function bulkUpdateCandidateStatus(
+  tenantSlug: string,
   candidateIds: string[],
   status: 'eligible' | 'not_eligible' | 'on_hold' | 'graduated'
 ): Promise<{ success: boolean; updated: number; error?: string }> {
   try {
-    const tenantId = await getTenantId();
+    const authorization = await requireServerActionAuthorization({
+      permission: 'graduation.clearance.manage',
+      requestedTenantSlug: tenantSlug,
+    });
+    const tenantId = authorization.target.tenantId;
     const user = await getCurrentUser();
 
     let updated = 0;
@@ -786,7 +911,7 @@ export async function bulkUpdateCandidateStatus(
       details: { candidateIds, status, updated },
     });
 
-    revalidatePath('/admin/graduation');
+    revalidatePath(`/${tenantSlug}/admin/graduation`);
     return { success: true, updated };
   } catch (error) {
     return { success: false, updated: 0, error: error instanceof Error ? error.message : 'Failed to bulk update candidates' };
@@ -794,11 +919,16 @@ export async function bulkUpdateCandidateStatus(
 }
 
 export async function bulkApproveCandidates(
+  tenantSlug: string,
   candidateIds: string[],
   approverRole: string
 ): Promise<{ success: boolean; approved: number; error?: string }> {
   try {
-    const tenantId = await getTenantId();
+    const authorization = await requireServerActionAuthorization({
+      permission: 'graduation.decisions.approve',
+      requestedTenantSlug: tenantSlug,
+    });
+    const tenantId = authorization.target.tenantId;
     const user = await getCurrentUser();
 
     let approved = 0;
@@ -828,7 +958,7 @@ export async function bulkApproveCandidates(
       details: { candidateIds, approverRole, approved },
     });
 
-    revalidatePath('/admin/graduation');
+    revalidatePath(`/${tenantSlug}/admin/graduation`);
     return { success: true, approved };
   } catch (error) {
     return { success: false, approved: 0, error: error instanceof Error ? error.message : 'Failed to bulk approve candidates' };
