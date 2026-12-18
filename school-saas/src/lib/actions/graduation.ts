@@ -220,6 +220,7 @@ export async function createLifecyclePolicy(
 
     revalidatePath(`/${tenantSlug}/admin/academics/graduation-rules`);
     revalidatePath(`/${tenantSlug}/admin/academics/promotion-rules`);
+    revalidatePath(`/${tenantSlug}/admin/graduation/rules`);
     return { success: true, policy: res.rows[0] as LifecyclePolicyRecord };
   } catch (err: any) {
     return { success: false, error: err.message };
@@ -255,6 +256,7 @@ export async function updateLifecyclePolicy(
       if (res.rows.length === 0) return { success: false, error: 'Policy not found for this school.' };
       revalidatePath('/' + tenantSlug + '/admin/academics/graduation-rules');
       revalidatePath('/' + tenantSlug + '/admin/academics/promotion-rules');
+      revalidatePath('/' + tenantSlug + '/admin/graduation/rules');
       return { success: true, policy: res.rows[0] as LifecyclePolicyRecord };
     }
 
@@ -275,6 +277,7 @@ export async function updateLifecyclePolicy(
     if (!data) return { success: false, error: 'Policy not found for this school.' };
     revalidatePath('/' + tenantSlug + '/admin/academics/graduation-rules');
     revalidatePath('/' + tenantSlug + '/admin/academics/promotion-rules');
+    revalidatePath('/' + tenantSlug + '/admin/graduation/rules');
     return { success: true, policy: data as LifecyclePolicyRecord };
   } catch (err: any) {
     return { success: false, error: err.message };
@@ -311,6 +314,7 @@ export async function deleteLifecyclePolicy(
     }
     revalidatePath('/' + tenantSlug + '/admin/academics/graduation-rules');
     revalidatePath('/' + tenantSlug + '/admin/academics/promotion-rules');
+    revalidatePath('/' + tenantSlug + '/admin/graduation/rules');
     return { success: true };
   } catch (err: any) {
     const message = String(err?.message || '');
