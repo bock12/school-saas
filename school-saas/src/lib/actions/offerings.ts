@@ -464,35 +464,34 @@ export async function updateSubjectOffering(
     // Re-validate workload if changing teacher or changing periods
     if (payload.teacher_id !== undefined && payload.teacher_id !== null) {
       const workload = await getTeacherWorkload(tenantSlug, payload.teacher_id, current.rows[0].academic_year_id);
-        if (workload.success && workload.data) {
-          const periodsForThisOffering = payload.periods_per_week ?? current.rows[0].periods_per_week;
-          // If the teacher was already assigned to this offering, subtract current periods to get net added
-          const alreadyAssigned = current.rows[0].teacher_id === payload.teacher_id;
-          const netTotal = alreadyAssigned
-            ? (workload.data.total_periods - current.rows[0].periods_per_week + periodsForThisOffering)
-            : (workload.data.total_periods + periodsForThisOffering);
+      if (workload.success && workload.data) {
+        const periodsForThisOffering = payload.periods_per_week ?? current.rows[0].periods_per_week;
+        const alreadyAssigned = current.rows[0].teacher_id === payload.teacher_id;
+        const netTotal = alreadyAssigned
+          ? (workload.data.total_periods - current.rows[0].periods_per_week + periodsForThisOffering)
+          : (workload.data.total_periods + periodsForThisOffering);
 
-          const maxPeriods = 30;
-          if (netTotal > maxPeriods) {
-            isOverloaded = true;
-            if (!payload.override_overload) {
-              const tRes = await pool.query(
-                'SELECT first_name, last_name FROM teachers WHERE id = $1 AND tenant_id = $2',
-                [payload.teacher_id, tenantId]
-              );
-              const teacherName = tRes.rows[0] ? `${tRes.rows[0].first_name} ${tRes.rows[0].last_name}` : 'Teacher';
-              return {
-                success: false,
-                overload_warning: true,
-                current_periods: workload.data.total_periods,
-                projected_periods: netTotal,
-                max_periods: maxPeriods,
-                teacher_name: teacherName,
-                error: `Assigning this offering will give ${teacherName} ${netTotal} periods/week, exceeding the standard threshold of ${maxPeriods} periods/week.`
-              };
-            }
+        const maxPeriods = 30;
+        if (netTotal > maxPeriods) {
+          isOverloaded = true;
+          if (!payload.override_overload) {
+            const tRes = await pool.query(
+              'SELECT first_name, last_name FROM teachers WHERE id = $1 AND tenant_id = $2',
+              [payload.teacher_id, tenantId]
+            );
+            const teacherName = tRes.rows[0] ? `${tRes.rows[0].first_name} ${tRes.rows[0].last_name}` : 'Teacher';
+            return {
+              success: false,
+              overload_warning: true,
+              current_periods: workload.data.total_periods,
+              projected_periods: netTotal,
+              max_periods: maxPeriods,
+              teacher_name: teacherName,
+              error: `Assigning this offering will give ${teacherName} ${netTotal} periods/week, exceeding the standard threshold of ${maxPeriods} periods/week.`,
+            };
           }
         }
+      }
     }
 
     const sets: string[] = ['updated_at = NOW()'];
@@ -1068,35 +1067,35 @@ export async function updateTermOffering(
     // Check term teacher workload if updating teacher
     if (payload.term_teacher_id) {
       const termId = current.rows[0].term_id;
-        const wkRes = await pool.query(
-          `SELECT total_periods, would_exceed_max AS is_overloaded
-           FROM get_teacher_term_workload($1, $2, $3)`,
-          [payload.term_teacher_id, termId, termOfferingId]
-        );
-        const currentLoad = parseInt(wkRes.rows[0]?.total_periods || '0');
-        const added = payload.periods_per_week ?? current.rows[0].periods_per_week;
-        const projected = currentLoad + added;
-        const maxPeriods = 30;
+      const wkRes = await pool.query(
+        `SELECT total_periods, would_exceed_max AS is_overloaded
+         FROM get_teacher_term_workload($1, $2, $3)`,
+        [payload.term_teacher_id, termId, termOfferingId]
+      );
+      const currentLoad = parseInt(wkRes.rows[0]?.total_periods || '0');
+      const added = payload.periods_per_week ?? current.rows[0].periods_per_week;
+      const projected = currentLoad + added;
+      const maxPeriods = 30;
 
-        if (projected > maxPeriods) {
-          isOverloaded = true;
-          if (!payload.override_overload) {
-            const tRes = await pool.query(
-              'SELECT first_name, last_name FROM teachers WHERE id = $1 AND tenant_id = $2',
-              [payload.term_teacher_id, tenantId]
-            );
-            const teacherName = tRes.rows[0] ? `${tRes.rows[0].first_name} ${tRes.rows[0].last_name}` : 'Teacher';
-            return {
-              success: false,
-              overload_warning: true,
-              current_periods: currentLoad,
-              projected_periods: projected,
-              max_periods: maxPeriods,
-              teacher_name: teacherName,
-              error: `Term allocation will give ${teacherName} ${projected} periods/week, exceeding standard limit of ${maxPeriods}.`
-            };
-          }
+      if (projected > maxPeriods) {
+        isOverloaded = true;
+        if (!payload.override_overload) {
+          const tRes = await pool.query(
+            'SELECT first_name, last_name FROM teachers WHERE id = $1 AND tenant_id = $2',
+            [payload.term_teacher_id, tenantId]
+          );
+          const teacherName = tRes.rows[0] ? `${tRes.rows[0].first_name} ${tRes.rows[0].last_name}` : 'Teacher';
+          return {
+            success: false,
+            overload_warning: true,
+            current_periods: currentLoad,
+            projected_periods: projected,
+            max_periods: maxPeriods,
+            teacher_name: teacherName,
+            error: `Term allocation will give ${teacherName} ${projected} periods/week, exceeding standard limit of ${maxPeriods} periods/week.`,
+          };
         }
+      }
     }
 
     const sets: string[] = ['updated_at = NOW()'];
