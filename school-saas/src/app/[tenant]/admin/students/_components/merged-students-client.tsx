@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { useEffect, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -102,6 +102,25 @@ export function MergedStudentsClient({
   };
 
   const availableSections = classOptions.find(c => c.id === selectedClassId)?.sections || [];
+
+  useEffect(() => {
+    if (!activeMenu) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest('[data-student-menu-container]')) {
+        setActiveMenu(null);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setActiveMenu(null);
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [activeMenu]);
 
   // Tab-filtered students
   const tabFiltered = students.filter(s => {
@@ -244,18 +263,18 @@ export function MergedStudentsClient({
     });
   };
 
-  const TABS: { id: Tab; label: string; icon: any; count: number; color: string }[] = [
-    { id: 'active', label: 'Active Students', icon: Users, count: counts.active, color: 'text-emerald-400' },
-    { id: 'enrolled', label: 'Enrolled (Current Year)', icon: GraduationCap, count: counts.enrolled, color: 'text-blue-400' },
-    { id: 'inactive', label: 'Inactive / Alumni', icon: UserX, count: counts.inactive, color: 'text-gray-400' },
+  const TABS: { id: Tab; label: string; shortLabel: string; icon: any; count: number; color: string }[] = [
+    { id: 'active', label: 'Active Students', shortLabel: 'Active', icon: Users, count: counts.active, color: 'text-emerald-400' },
+    { id: 'enrolled', label: 'Enrolled (Current Year)', shortLabel: 'Enrolled', icon: GraduationCap, count: counts.enrolled, color: 'text-blue-400' },
+    { id: 'inactive', label: 'Inactive / Alumni', shortLabel: 'Inactive', icon: UserX, count: counts.inactive, color: 'text-gray-400' },
   ];
 
   return (
     <>
-      <div className="space-y-6 max-w-[1600px] animate-fade-in">
+      <div className="space-y-4 sm:space-y-6 max-w-[1600px] animate-fade-in">
         {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+          <div className="min-w-0">
             <h1 className="text-2xl font-bold text-[hsl(var(--text-primary))]">Students</h1>
             <p className="text-sm text-[hsl(var(--text-secondary))] mt-1">
               All students across active, enrolled, and inactive states.
@@ -263,34 +282,38 @@ export function MergedStudentsClient({
           </div>
           <button
             onClick={() => setShowAddModal(true)}
-            className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-sm font-bold hover:opacity-90 transition-opacity shadow-lg shadow-[hsl(var(--accent)/0.2)]"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 min-h-[44px] sm:min-h-[40px] px-5 py-2.5 rounded-xl bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-sm font-bold whitespace-nowrap shrink-0 hover:opacity-90 transition-opacity shadow-lg shadow-[hsl(var(--accent)/0.2)]"
           >
-            <Plus className="w-4 h-4" /> Admit Student
+            <Plus className="w-4 h-4 shrink-0" /> Admit Student
           </button>
         </div>
 
         {/* Success Banner */}
         {successMsg && (
           <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-sm font-semibold flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4" /> {successMsg}
+            <CheckCircle2 className="w-4 h-4 shrink-0" /> {successMsg}
           </div>
         )}
 
         {/* Stats row */}
-        <div className="grid grid-cols-3 gap-4">
+        <div className="grid grid-cols-3 gap-2 sm:gap-4">
           {TABS.map(tab => {
             const Icon = tab.icon;
+            const isSelected = activeTab === tab.id;
             return (
               <button
                 key={tab.id}
                 onClick={() => { setActiveTab(tab.id); setPage(1); }}
-                className={`glass-card p-4 text-left transition-all hover:scale-[1.01] ${activeTab === tab.id ? 'ring-2 ring-[hsl(var(--accent)/0.5)] bg-[hsl(var(--accent)/0.05)]' : ''}`}
+                className={`glass-card min-w-0 p-2.5 sm:p-4 text-left flex flex-col justify-between gap-1 transition-all ${isSelected ? 'ring-2 ring-[hsl(var(--accent)/0.5)] bg-[hsl(var(--accent)/0.05)]' : 'hover:border-[hsl(var(--accent)/0.3)]'}`}
               >
-                <div className="flex items-center gap-2 mb-1">
-                  <Icon className={`w-4 h-4 ${tab.color}`} />
-                  <span className="text-xs text-[hsl(var(--text-secondary))] font-medium">{tab.label}</span>
+                <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                  <Icon className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ${tab.color}`} />
+                  <span className="text-[11px] sm:text-xs text-[hsl(var(--text-secondary))] font-medium truncate">
+                    <span className="sm:hidden">{tab.shortLabel}</span>
+                    <span className="hidden sm:inline">{tab.label}</span>
+                  </span>
                 </div>
-                <p className={`text-2xl font-black ${activeTab === tab.id ? 'text-[hsl(var(--accent))]' : 'text-[hsl(var(--text-primary))]'}`}>
+                <p className={`text-lg sm:text-2xl font-black tabular-nums leading-tight ${isSelected ? 'text-[hsl(var(--accent))]' : 'text-[hsl(var(--text-primary))]'}`}>
                   {tab.count}
                 </p>
               </button>
@@ -299,23 +322,23 @@ export function MergedStudentsClient({
         </div>
 
         {/* Tab bar + Filters */}
-        <div className="glass-card p-4 flex flex-col sm:flex-row gap-3 items-start sm:items-center justify-between">
-          <div className="flex bg-[hsl(var(--bg-tertiary))] p-1 rounded-lg border border-[hsl(var(--border))] gap-1">
+        <div className="glass-card p-3 sm:p-4 flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
+          <div className="flex w-full lg:w-auto overflow-x-auto bg-[hsl(var(--bg-tertiary))] p-1 rounded-lg border border-[hsl(var(--border))] gap-1">
             {TABS.map(tab => (
               <button
                 key={tab.id}
                 onClick={() => { setActiveTab(tab.id); setPage(1); }}
-                className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center gap-1.5 ${activeTab === tab.id ? 'bg-[hsl(var(--bg-primary))] text-[hsl(var(--text-primary))] shadow-sm' : 'text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-secondary))]'}`}
+                className={`flex-1 lg:flex-initial min-h-[40px] lg:min-h-0 px-3 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap shrink-0 transition-all flex items-center justify-center gap-1.5 ${activeTab === tab.id ? 'bg-[hsl(var(--bg-primary))] text-[hsl(var(--text-primary))] shadow-sm' : 'text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-secondary))]'}`}
               >
                 {tab.label}
-                <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${activeTab === tab.id ? 'bg-[hsl(var(--accent)/0.15)] text-[hsl(var(--accent))]' : 'bg-[hsl(var(--bg-tertiary))]'}`}>
+                <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums ${activeTab === tab.id ? 'bg-[hsl(var(--accent)/0.15)] text-[hsl(var(--accent))]' : 'bg-[hsl(var(--bg-tertiary))]'}`}>
                   {tab.count}
                 </span>
               </button>
             ))}
           </div>
-          <div className="flex gap-2 w-full sm:w-auto">
-            <div className="relative flex-1 sm:w-64">
+          <div className="flex flex-col sm:flex-row gap-2 w-full lg:w-auto">
+            <div className="relative flex-1 lg:w-64 min-w-0">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[hsl(var(--text-tertiary))]" />
               <input
                 type="text" placeholder="Search name, ID, email..."
@@ -325,7 +348,7 @@ export function MergedStudentsClient({
             </div>
             <select
               value={classFilter} onChange={e => { setClassFilter(e.target.value); setPage(1); }}
-              className="h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-secondary))] focus:outline-none focus:border-[hsl(var(--accent))]"
+              className="w-full sm:w-auto sm:min-w-[160px] h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-secondary))] focus:outline-none focus:border-[hsl(var(--accent))]"
             >
               <option value="all">All Classes</option>
               {classOptions.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
@@ -333,9 +356,175 @@ export function MergedStudentsClient({
           </div>
         </div>
 
-        {/* Students Table */}
-        <div className="glass-card overflow-hidden">
-          <div className="overflow-x-auto">
+        {/* Students Grid (mobile & tablet) + Table (desktop) */}
+        <div className="glass-card">
+          {/* Mobile & Tablet Card Grid */}
+          <div className="lg:hidden grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 p-3 sm:p-4">
+            {paginated.length === 0 ? (
+              <div className="col-span-full py-10 px-4 text-center space-y-3">
+                <Users className="w-8 h-8 text-[hsl(var(--text-tertiary))] mx-auto opacity-60" />
+                <p className="text-sm text-[hsl(var(--text-tertiary))]">
+                  {search || classFilter !== 'all'
+                    ? 'No students match your current filters.'
+                    : `No ${activeTab} students found.`}
+                </p>
+                {!search && classFilter === 'all' && activeTab === 'active' && (
+                  <button
+                    onClick={() => setShowAddModal(true)}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 rounded-lg bg-[hsl(var(--accent))] text-white text-xs font-semibold hover:opacity-90 transition-opacity"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Admit Student
+                  </button>
+                )}
+              </div>
+            ) : (
+              paginated.map((student, idx) => {
+                const openUpward = paginated.length > 2 && idx >= paginated.length - 2;
+                return (
+                  <article
+                    key={student.id}
+                    className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary)/0.5)] p-4 flex flex-col gap-3 min-w-0 transition-colors hover:border-[hsl(var(--accent)/0.35)]"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        {student.avatar_url ? (
+                          <img
+                            src={student.avatar_url}
+                            alt={`${student.first_name} ${student.last_name}`}
+                            className="w-10 h-10 rounded-full object-cover border border-[hsl(var(--border))] flex-shrink-0"
+                          />
+                        ) : (
+                          <div className="w-10 h-10 rounded-full bg-[hsl(var(--accent)/0.12)] flex items-center justify-center text-[hsl(var(--accent))] text-xs font-bold flex-shrink-0">
+                            {student.first_name[0]}{student.last_name[0]}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-[hsl(var(--text-primary))] truncate">
+                            {student.first_name} {student.last_name}
+                          </p>
+                          {student.email && (
+                            <p className="text-xs text-[hsl(var(--text-tertiary))] flex items-center gap-1 min-w-0 mt-0.5">
+                              <Mail className="w-3 h-3 shrink-0" />
+                              <span className="truncate">{student.email}</span>
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex flex-col items-end gap-0.5 shrink-0 text-[11px] leading-tight">
+                        <span className={`inline-flex items-center gap-1.5 font-semibold whitespace-nowrap ${student.is_active ? 'text-emerald-400' : 'text-gray-400'}`}>
+                          <span className={`w-1.5 h-1.5 rounded-full ${student.is_active ? 'bg-emerald-400' : 'bg-gray-400'}`} />
+                          {student.is_active ? 'Active' : 'Inactive'}
+                        </span>
+                        {student.isEnrolled && (
+                          <span className="font-medium text-blue-400 whitespace-nowrap">
+                            Enrolled
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-x-4 gap-y-2.5 pt-2.5 border-t border-[hsl(var(--border)/0.6)] text-xs">
+                      <div className="min-w-0">
+                        <p className="text-[11px] text-[hsl(var(--text-tertiary))] mb-0.5">Admission #</p>
+                        <code className="font-mono tabular-nums text-[hsl(var(--accent))] block truncate">
+                          {student.admission_number}
+                        </code>
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-[11px] text-[hsl(var(--text-tertiary))] mb-0.5">Class / Section</p>
+                        {student.className ? (
+                          <p className="text-[hsl(var(--text-secondary))] font-medium flex items-center gap-1 min-w-0">
+                            <BookOpen className="w-3 h-3 shrink-0 text-[hsl(var(--text-tertiary))]" />
+                            <span className="truncate">
+                              {student.className}{student.sectionName ? ` — ${student.sectionName}` : ''}
+                            </span>
+                          </p>
+                        ) : (
+                          <p className="text-[hsl(var(--text-tertiary))] italic">Unassigned</p>
+                        )}
+                      </div>
+                      {(student.guardian_name || student.guardian_phone) && (
+                        <div className="col-span-2 min-w-0 pt-0.5">
+                          <p className="text-[11px] text-[hsl(var(--text-tertiary))] mb-0.5">Guardian</p>
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[hsl(var(--text-secondary))]">
+                            {student.guardian_name && (
+                              <span className="font-medium truncate max-w-full">{student.guardian_name}</span>
+                            )}
+                            {student.guardian_phone && (
+                              <span className="text-[hsl(var(--text-tertiary))] flex items-center gap-1 tabular-nums whitespace-nowrap">
+                                <Phone className="w-3 h-3 shrink-0" />
+                                {student.guardian_phone}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="mt-auto pt-3 border-t border-[hsl(var(--border)/0.6)] flex items-center gap-2">
+                      <Link
+                        href={`/${tenant}/admin/students/${student.id}`}
+                        className="flex-1 min-h-[40px] px-3 rounded-lg bg-[hsl(var(--accent)/0.1)] hover:bg-[hsl(var(--accent)/0.18)] text-[hsl(var(--accent))] text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                      >
+                        <Eye className="w-3.5 h-3.5 shrink-0" /> View Profile
+                      </Link>
+                      <button
+                        onClick={() => setIdCardStudent(student)}
+                        className="min-h-[40px] px-3 rounded-lg border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] hover:text-amber-400 hover:bg-amber-500/10 hover:border-amber-500/30 text-xs font-medium flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                        title="Print ID Card"
+                      >
+                        <CreditCard className="w-3.5 h-3.5 shrink-0" /> ID Card
+                      </button>
+                      <div className="relative shrink-0" data-student-menu-container>
+                        <button
+                          onClick={() => setActiveMenu(activeMenu === student.id ? null : student.id)}
+                          aria-label={`More actions for ${student.first_name} ${student.last_name}`}
+                          aria-expanded={activeMenu === student.id}
+                          className="min-h-[40px] min-w-[40px] rounded-lg border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] flex items-center justify-center transition-colors"
+                        >
+                          <MoreHorizontal className="w-4 h-4" />
+                        </button>
+                        {activeMenu === student.id && (
+                          <div className={`absolute right-0 z-30 w-44 glass-card p-1 shadow-xl animate-fade-in ${openUpward ? 'bottom-full mb-1.5' : 'top-full mt-1.5'}`}>
+                            <Link
+                              href={`/${tenant}/admin/students/${student.id}`}
+                              onClick={() => setActiveMenu(null)}
+                              className="flex items-center gap-2 px-3 py-2.5 rounded-lg text-xs text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] hover:text-[hsl(var(--text-primary))] transition-colors"
+                            >
+                              <Eye className="w-3.5 h-3.5" /> View Profile
+                            </Link>
+                            <button
+                              onClick={() => { openEditModal(student); setActiveMenu(null); }}
+                              className="w-full flex items-center gap-2 px-3 py-2.5 rounded-lg text-xs text-blue-400 hover:bg-blue-500/10 transition-colors"
+                            >
+                              <Edit className="w-3.5 h-3.5" /> Edit Student
+                            </button>
+                            {student.is_active && (
+                              <button
+                                onClick={() => { handleToggleActive(student); setActiveMenu(null); }}
+                                className="w-full flex items-center gap-2 px-3 py-2.5 rounded-lg text-xs text-amber-400 hover:bg-amber-500/10 transition-colors"
+                              >
+                                <Shield className="w-3.5 h-3.5" /> Deactivate
+                              </button>
+                            )}
+                            <button
+                              onClick={() => { openDeleteConfirm(student); setActiveMenu(null); }}
+                              className="w-full flex items-center gap-2 px-3 py-2.5 rounded-lg text-xs text-rose-400 hover:bg-rose-500/10 transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" /> Delete Student
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })
+            )}
+          </div>
+
+          {/* Desktop Table */}
+          <div className="hidden lg:block overflow-x-auto rounded-t-[inherit]">
             <table className="w-full">
               <thead>
                 <tr className="border-b border-[hsl(var(--border))]">
@@ -348,110 +537,116 @@ export function MergedStudentsClient({
                 {paginated.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="px-5 py-12 text-center text-sm text-[hsl(var(--text-tertiary))]">
-                      {search ? 'No students match your search.' : `No ${activeTab} students found.`}
+                      {search || classFilter !== 'all' ? 'No students match your current filters.' : `No ${activeTab} students found.`}
                     </td>
                   </tr>
                 ) : (
-                  paginated.map(student => (
-                    <tr key={student.id} className="border-b border-[hsl(var(--border)/0.5)] table-row-hover transition-colors">
-                      <td className="px-5 py-3.5">
-                        <div className="flex items-center gap-3">
-                          {student.avatar_url ? (
-                            <img src={student.avatar_url} alt={student.first_name} className="w-9 h-9 rounded-full object-cover border border-[hsl(var(--border))]" />
-                          ) : (
-                            <div className="w-9 h-9 rounded-full bg-[hsl(var(--accent)/0.12)] flex items-center justify-center text-[hsl(var(--accent))] text-xs font-bold flex-shrink-0">
-                              {student.first_name[0]}{student.last_name[0]}
-                            </div>
-                          )}
-                          <div>
-                            <p className="text-sm font-semibold text-[hsl(var(--text-primary))] whitespace-nowrap">{student.first_name} {student.last_name}</p>
-                            {student.email && <p className="text-xs text-[hsl(var(--text-tertiary))] flex items-center gap-1 whitespace-nowrap"><Mail className="w-3 h-3" />{student.email}</p>}
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-5 py-3.5">
-                        <code className="text-xs font-mono text-[hsl(var(--accent))] bg-[hsl(var(--accent)/0.08)] px-1.5 py-0.5 rounded">
-                          {student.admission_number}
-                        </code>
-                      </td>
-                      <td className="px-5 py-3.5">
-                        {student.className ? (
-                          <div className="flex items-center gap-1.5 text-sm text-[hsl(var(--text-secondary))]">
-                            <BookOpen className="w-3.5 h-3.5 text-[hsl(var(--text-tertiary))]" />
-                            {student.className}{student.sectionName ? ` — ${student.sectionName}` : ''}
-                          </div>
-                        ) : (
-                          <span className="text-xs text-[hsl(var(--text-tertiary))] italic">Unassigned</span>
-                        )}
-                      </td>
-                      <td className="px-5 py-3.5">
-                        {student.guardian_name && <p className="text-sm text-[hsl(var(--text-secondary))]">{student.guardian_name}</p>}
-                        {student.guardian_phone && <p className="text-xs text-[hsl(var(--text-tertiary))] flex items-center gap-1"><Phone className="w-3 h-3" />{student.guardian_phone}</p>}
-                      </td>
-                      <td className="px-5 py-3.5">
-                        <div className="flex flex-col gap-1">
-                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${student.is_active ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/20' : 'bg-gray-500/15 text-gray-400 border border-gray-500/20'}`}>
-                            {student.is_active ? 'Active' : 'Inactive'}
-                          </span>
-                          {student.isEnrolled && (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/15 text-blue-400 border border-blue-500/20">
-                              Enrolled
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-5 py-3.5">
-                        <div className="flex items-center justify-end gap-1">
-                          <Link
-                            href={`/${tenant}/admin/students/${student.id}`}
-                            className="p-1.5 rounded-lg text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--accent))] hover:bg-[hsl(var(--accent)/0.1)] transition-all"
-                            title="View Profile"
-                          >
-                            <Eye className="w-4 h-4" />
-                          </Link>
-                          <button
-                            onClick={() => setIdCardStudent(student)}
-                            className="p-1.5 rounded-lg text-[hsl(var(--text-tertiary))] hover:text-amber-400 hover:bg-amber-500/10 transition-all"
-                            title="Print ID Card"
-                          >
-                            <CreditCard className="w-4 h-4" />
-                          </button>
-                          <div className="relative">
-                            <button
-                              onClick={() => setActiveMenu(activeMenu === student.id ? null : student.id)}
-                              className="p-1.5 rounded-lg text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] transition-all"
-                            >
-                              <MoreHorizontal className="w-4 h-4" />
-                            </button>
-                            {activeMenu === student.id && (
-                              <div className="absolute right-0 top-full mt-1 z-20 w-44 glass-card p-1 shadow-xl animate-fade-in" onMouseLeave={() => setActiveMenu(null)}>
-                                <Link href={`/${tenant}/admin/students/${student.id}`} className="flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] hover:text-[hsl(var(--text-primary))] transition-colors">
-                                  <Eye className="w-3.5 h-3.5" /> View Profile
-                                </Link>
-                                <button onClick={() => { openEditModal(student); setActiveMenu(null); }} className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-blue-400 hover:bg-blue-500/10 transition-colors">
-                                  <Edit className="w-3.5 h-3.5" /> Edit Student
-                                </button>
-                                {student.is_active && (
-                                  <button
-                                    onClick={() => { handleToggleActive(student); setActiveMenu(null); }}
-                                    className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-amber-400 hover:bg-amber-500/10 transition-colors"
-                                  >
-                                    <Shield className="w-3.5 h-3.5" /> Deactivate
-                                  </button>
-                                )}
-                                <button
-                                  onClick={() => { openDeleteConfirm(student); setActiveMenu(null); }}
-                                  className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-rose-400 hover:bg-rose-500/10 transition-colors"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" /> Delete Student
-                                </button>
+                  paginated.map((student, idx) => {
+                    const openUpward = paginated.length > 3 && idx >= paginated.length - 2;
+                    return (
+                      <tr key={student.id} className="border-b border-[hsl(var(--border)/0.5)] table-row-hover transition-colors">
+                        <td className="px-5 py-3.5">
+                          <div className="flex items-center gap-3">
+                            {student.avatar_url ? (
+                              <img src={student.avatar_url} alt={student.first_name} className="w-9 h-9 rounded-full object-cover border border-[hsl(var(--border))] flex-shrink-0" />
+                            ) : (
+                              <div className="w-9 h-9 rounded-full bg-[hsl(var(--accent)/0.12)] flex items-center justify-center text-[hsl(var(--accent))] text-xs font-bold flex-shrink-0">
+                                {student.first_name[0]}{student.last_name[0]}
                               </div>
                             )}
+                            <div>
+                              <p className="text-sm font-semibold text-[hsl(var(--text-primary))] whitespace-nowrap">{student.first_name} {student.last_name}</p>
+                              {student.email && <p className="text-xs text-[hsl(var(--text-tertiary))] flex items-center gap-1 whitespace-nowrap"><Mail className="w-3 h-3" />{student.email}</p>}
+                            </div>
                           </div>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
+                        </td>
+                        <td className="px-5 py-3.5">
+                          <code className="text-xs font-mono tabular-nums text-[hsl(var(--accent))] bg-[hsl(var(--accent)/0.08)] px-1.5 py-0.5 rounded">
+                            {student.admission_number}
+                          </code>
+                        </td>
+                        <td className="px-5 py-3.5">
+                          {student.className ? (
+                            <div className="flex items-center gap-1.5 text-sm text-[hsl(var(--text-secondary))]">
+                              <BookOpen className="w-3.5 h-3.5 text-[hsl(var(--text-tertiary))]" />
+                              {student.className}{student.sectionName ? ` — ${student.sectionName}` : ''}
+                            </div>
+                          ) : (
+                            <span className="text-xs text-[hsl(var(--text-tertiary))] italic">Unassigned</span>
+                          )}
+                        </td>
+                        <td className="px-5 py-3.5">
+                          {student.guardian_name && <p className="text-sm text-[hsl(var(--text-secondary))]">{student.guardian_name}</p>}
+                          {student.guardian_phone && <p className="text-xs text-[hsl(var(--text-tertiary))] flex items-center gap-1 tabular-nums"><Phone className="w-3 h-3" />{student.guardian_phone}</p>}
+                        </td>
+                        <td className="px-5 py-3.5">
+                          <div className="flex flex-col gap-0.5 text-xs leading-tight">
+                            <span className={`inline-flex items-center gap-1.5 font-semibold whitespace-nowrap ${student.is_active ? 'text-emerald-400' : 'text-gray-400'}`}>
+                              <span className={`w-1.5 h-1.5 rounded-full ${student.is_active ? 'bg-emerald-400' : 'bg-gray-400'}`} />
+                              {student.is_active ? 'Active' : 'Inactive'}
+                            </span>
+                            {student.isEnrolled && (
+                              <span className="font-medium text-blue-400 whitespace-nowrap">
+                                Enrolled
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-5 py-3.5">
+                          <div className="flex items-center justify-end gap-1">
+                            <Link
+                              href={`/${tenant}/admin/students/${student.id}`}
+                              className="p-1.5 rounded-lg text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--accent))] hover:bg-[hsl(var(--accent)/0.1)] transition-all"
+                              title="View Profile"
+                            >
+                              <Eye className="w-4 h-4" />
+                            </Link>
+                            <button
+                              onClick={() => setIdCardStudent(student)}
+                              className="p-1.5 rounded-lg text-[hsl(var(--text-tertiary))] hover:text-amber-400 hover:bg-amber-500/10 transition-all"
+                              title="Print ID Card"
+                            >
+                              <CreditCard className="w-4 h-4" />
+                            </button>
+                            <div className="relative" data-student-menu-container>
+                              <button
+                                onClick={() => setActiveMenu(activeMenu === student.id ? null : student.id)}
+                                aria-label={`More actions for ${student.first_name} ${student.last_name}`}
+                                aria-expanded={activeMenu === student.id}
+                                className="p-1.5 rounded-lg text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] transition-all"
+                              >
+                                <MoreHorizontal className="w-4 h-4" />
+                              </button>
+                              {activeMenu === student.id && (
+                                <div className={`absolute right-0 z-30 w-44 glass-card p-1 shadow-xl animate-fade-in ${openUpward ? 'bottom-full mb-1' : 'top-full mt-1'}`}>
+                                  <Link href={`/${tenant}/admin/students/${student.id}`} onClick={() => setActiveMenu(null)} className="flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] hover:text-[hsl(var(--text-primary))] transition-colors">
+                                    <Eye className="w-3.5 h-3.5" /> View Profile
+                                  </Link>
+                                  <button onClick={() => { openEditModal(student); setActiveMenu(null); }} className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-blue-400 hover:bg-blue-500/10 transition-colors">
+                                    <Edit className="w-3.5 h-3.5" /> Edit Student
+                                  </button>
+                                  {student.is_active && (
+                                    <button
+                                      onClick={() => { handleToggleActive(student); setActiveMenu(null); }}
+                                      className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-amber-400 hover:bg-amber-500/10 transition-colors"
+                                    >
+                                      <Shield className="w-3.5 h-3.5" /> Deactivate
+                                    </button>
+                                  )}
+                                  <button
+                                    onClick={() => { openDeleteConfirm(student); setActiveMenu(null); }}
+                                    className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-rose-400 hover:bg-rose-500/10 transition-colors"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" /> Delete Student
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -459,17 +654,28 @@ export function MergedStudentsClient({
 
           {/* Pagination */}
           {totalPages > 1 && (
-            <div className="px-5 py-3 border-t border-[hsl(var(--border))] flex items-center justify-between">
-              <p className="text-xs text-[hsl(var(--text-tertiary))]">
+            <div className="px-4 sm:px-5 py-3 border-t border-[hsl(var(--border))] flex flex-col sm:flex-row items-center justify-between gap-2.5">
+              <p className="text-xs text-[hsl(var(--text-tertiary))] tabular-nums">
                 Showing {((page - 1) * PAGE_SIZE) + 1}–{Math.min(page * PAGE_SIZE, filtered.length)} of {filtered.length}
               </p>
-              <div className="flex gap-1">
-                <button onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1}
-                  className="p-1.5 rounded-lg border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] disabled:opacity-40 hover:bg-[hsl(var(--bg-tertiary))] transition-colors">
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => setPage(p => Math.max(1, p - 1))}
+                  disabled={page === 1}
+                  aria-label="Previous page"
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] disabled:opacity-40 hover:bg-[hsl(var(--bg-tertiary))] transition-colors"
+                >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
-                <button onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page === totalPages}
-                  className="p-1.5 rounded-lg border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] disabled:opacity-40 hover:bg-[hsl(var(--bg-tertiary))] transition-colors">
+                <span className="px-2 text-xs font-medium text-[hsl(var(--text-secondary))] tabular-nums">
+                  {page} / {totalPages}
+                </span>
+                <button
+                  onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+                  disabled={page === totalPages}
+                  aria-label="Next page"
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] disabled:opacity-40 hover:bg-[hsl(var(--bg-tertiary))] transition-colors"
+                >
                   <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
@@ -504,16 +710,20 @@ export function MergedStudentsClient({
       {showAddModal && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6 z-50 animate-fade-in">
           <div className="glass-card max-w-2xl w-full flex flex-col max-h-[90vh] overflow-hidden">
-            <div className="flex-shrink-0 flex items-center justify-between border-b border-[hsl(var(--border))] p-5 bg-[hsl(var(--bg-secondary))]">
+            <div className="flex-shrink-0 flex items-center justify-between border-b border-[hsl(var(--border))] p-4 sm:p-5 bg-[hsl(var(--bg-secondary))]">
               <div className="flex items-center gap-2">
                 <Plus className="w-5 h-5 text-[hsl(var(--accent))]" />
                 <h3 className="text-base font-bold text-[hsl(var(--text-primary))]">Quick Admit Student</h3>
               </div>
-              <button onClick={() => setShowAddModal(false)} className="text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-secondary))]">
-                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+              <button
+                onClick={() => setShowAddModal(false)}
+                aria-label="Close modal"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors"
+              >
+                <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="overflow-y-auto p-5 flex-1">
+            <div className="overflow-y-auto p-4 sm:p-5 flex-1">
               <form onSubmit={handleAddStudent} className="space-y-4">
                 {/* Photo */}
                 <div className="flex items-center gap-4 p-3 rounded-xl bg-[hsl(var(--bg-tertiary)/0.5)] border border-[hsl(var(--border))]">
@@ -527,7 +737,7 @@ export function MergedStudentsClient({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div><label className={labelCls}>First Name *</label><input name="first_name" required className={inputCls} placeholder="e.g. Sarah" /></div>
                   <div><label className={labelCls}>Last Name *</label><input name="last_name" required className={inputCls} placeholder="e.g. Johnson" /></div>
                   <div><label className={labelCls}>Email</label><input name="email" type="email" className={inputCls} placeholder="e.g. sarah@mail.com" /></div>
@@ -557,11 +767,11 @@ export function MergedStudentsClient({
 
                 {formError && <p className="text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 px-3 py-2 rounded-lg">{formError}</p>}
 
-                <div className="flex items-center justify-end gap-3 pt-2 border-t border-[hsl(var(--border))]">
+                <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 sm:gap-3 pt-3 border-t border-[hsl(var(--border))]">
                   <button type="button" onClick={() => setShowAddModal(false)} disabled={isPending}
-                    className="px-5 py-2.5 rounded-lg border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))]">Cancel</button>
+                    className="w-full sm:w-auto min-h-[44px] sm:min-h-[40px] px-5 py-2.5 rounded-lg border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors">Cancel</button>
                   <button type="submit" disabled={isPending}
-                    className="px-5 py-2.5 rounded-lg bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-xs font-bold hover:opacity-90 flex items-center gap-2">
+                    className="w-full sm:w-auto min-h-[44px] sm:min-h-[40px] px-5 py-2.5 rounded-lg bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-xs font-bold hover:opacity-90 flex items-center justify-center gap-2 whitespace-nowrap">
                     {isPending ? <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Admitting...</> : '+ Admit Student'}
                   </button>
                 </div>
@@ -575,7 +785,7 @@ export function MergedStudentsClient({
       {editModalOpen && editModalStudent && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6 z-50 animate-fade-in">
           <div className="glass-card max-w-2xl w-full flex flex-col max-h-[90vh] overflow-hidden">
-            <div className="flex-shrink-0 flex items-center justify-between border-b border-[hsl(var(--border))] p-5 bg-[hsl(var(--bg-secondary))]">
+            <div className="flex-shrink-0 flex items-center justify-between border-b border-[hsl(var(--border))] p-4 sm:p-5 bg-[hsl(var(--bg-secondary))]">
               <div className="flex items-center gap-2">
                 <Edit className="w-5 h-5 text-[hsl(var(--accent))]" />
                 <h3 className="text-base font-bold text-[hsl(var(--text-primary))]">Edit Student</h3>
@@ -583,13 +793,14 @@ export function MergedStudentsClient({
               <button
                 onClick={() => setEditModalOpen(false)}
                 disabled={isPending}
-                className="text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-secondary))]"
+                aria-label="Close modal"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="overflow-y-auto p-5 flex-1">
+            <div className="overflow-y-auto p-4 sm:p-5 flex-1">
               <form onSubmit={(e) => { e.preventDefault(); handleUpdateStudent(); }} className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
@@ -710,26 +921,26 @@ export function MergedStudentsClient({
                       value={editFormData.medical_notes}
                       onChange={e => setEditFormData({ ...editFormData, medical_notes: e.target.value })}
                       rows={2}
-                      className={inputCls}
+                      className="w-full min-h-[72px] px-3 py-2 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] placeholder:text-[hsl(var(--text-tertiary))] focus:outline-none focus:border-[hsl(var(--accent))] transition-colors"
                     />
                   </div>
                 </div>
 
                 {formError && <p className="text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 px-3 py-2 rounded-lg">{formError}</p>}
 
-                <div className="flex items-center justify-end gap-3 pt-2 border-t border-[hsl(var(--border))]">
+                <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 sm:gap-3 pt-3 border-t border-[hsl(var(--border))]">
                   <button
                     type="button"
                     onClick={() => setEditModalOpen(false)}
                     disabled={isPending}
-                    className="px-5 py-2.5 rounded-lg border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors"
+                    className="w-full sm:w-auto min-h-[44px] sm:min-h-[40px] px-5 py-2.5 rounded-lg border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
                     disabled={isPending}
-                    className="px-5 py-2.5 rounded-lg bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-xs font-bold hover:opacity-90 flex items-center gap-2"
+                    className="w-full sm:w-auto min-h-[44px] sm:min-h-[40px] px-5 py-2.5 rounded-lg bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-xs font-bold hover:opacity-90 flex items-center justify-center gap-2 whitespace-nowrap"
                   >
                     {isPending ? (
                       <>
@@ -751,9 +962,9 @@ export function MergedStudentsClient({
       {/* Delete Confirm Modal */}
       {deleteConfirmOpen && studentToDelete && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fade-in">
-          <div className="glass-card p-6 max-w-sm w-full">
+          <div className="glass-card p-5 sm:p-6 max-w-sm w-full">
             <div className="flex items-center gap-3 mb-4">
-              <div className="w-10 h-10 rounded-full bg-red-500/10 flex items-center justify-center">
+              <div className="w-10 h-10 rounded-full bg-red-500/10 flex items-center justify-center shrink-0">
                 <AlertCircle className="w-5 h-5 text-red-400" />
               </div>
               <div>
@@ -765,18 +976,18 @@ export function MergedStudentsClient({
               Are you sure you want to permanently delete <strong>{studentToDelete.first_name} {studentToDelete.last_name}</strong>?
               All associated data (enrollments, attendance, grades, invoices) will be removed.
             </p>
-            <div className="flex gap-3 justify-end">
+            <div className="flex flex-col-reverse sm:flex-row gap-2 sm:gap-3 sm:justify-end">
               <button
                 onClick={() => setDeleteConfirmOpen(false)}
                 disabled={isPending}
-                className="px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-sm font-medium text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors"
+                className="w-full sm:w-auto min-h-[44px] sm:min-h-[40px] px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-sm font-medium text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors"
               >
                 Cancel
               </button>
               <button
                 onClick={handleDeleteStudent}
                 disabled={isPending}
-                className="px-4 py-2 rounded-lg bg-red-500/10 border border-red-500/30 text-sm font-bold text-red-400 hover:bg-red-500/15 transition-colors flex items-center gap-2"
+                className="w-full sm:w-auto min-h-[44px] sm:min-h-[40px] px-4 py-2 rounded-lg bg-red-500/10 border border-red-500/30 text-sm font-bold text-red-400 hover:bg-red-500/15 transition-colors flex items-center justify-center gap-2 whitespace-nowrap"
               >
                 {isPending ? (
                   <>

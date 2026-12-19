@@ -772,7 +772,7 @@ export function ApplicantInspectModal({
                       : 'Document verification reverted to pending.'
                   )
                 }
-                className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50 ${
+                className={`w-full sm:w-auto min-h-[42px] sm:min-h-[38px] px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50 ${
                   applicant.docsVerified
                     ? 'border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))]'
                     : 'bg-emerald-600 text-white hover:bg-emerald-500'
@@ -976,7 +976,7 @@ export function ApplicantInspectModal({
                   type="button"
                   onClick={handleSaveInterviewSchedule}
                   disabled={busyAction !== null || !interviewDateInput || isEnrolled}
-                  className="px-4 py-2 rounded-lg bg-purple-600 text-white text-xs font-semibold hover:bg-purple-500 disabled:opacity-50 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                  className="w-full sm:w-auto min-h-[42px] sm:min-h-[38px] px-4 py-2 rounded-lg bg-purple-600 text-white text-xs font-semibold hover:bg-purple-500 disabled:opacity-50 transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                 >
                   {busyAction === 'schedule-interview' ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1030,7 +1030,7 @@ export function ApplicantInspectModal({
                     isEnrolled ||
                     isRejected
                   }
-                  className="h-10 px-4 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] disabled:opacity-50 transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                  className="w-full sm:w-auto min-h-[42px] sm:min-h-[40px] px-4 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] disabled:opacity-50 transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                 >
                   {busyAction === 'save-interview-score' ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1131,7 +1131,7 @@ export function ApplicantInspectModal({
                   type="button"
                   onClick={handleSaveExamSchedule}
                   disabled={busyAction !== null || !examDateInput || isEnrolled}
-                  className="px-4 py-2 rounded-lg bg-pink-600 text-white text-xs font-semibold hover:bg-pink-500 disabled:opacity-50 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                  className="w-full sm:w-auto min-h-[42px] sm:min-h-[38px] px-4 py-2 rounded-lg bg-pink-600 text-white text-xs font-semibold hover:bg-pink-500 disabled:opacity-50 transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                 >
                   {busyAction === 'schedule-exam' ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1157,7 +1157,7 @@ export function ApplicantInspectModal({
                 </span>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-3 gap-2 sm:gap-3">
                 <div>
                   <label htmlFor="inspect-score-math" className={labelCls}>
                     Math (%)
@@ -1225,7 +1225,7 @@ export function ApplicantInspectModal({
                     isEnrolled ||
                     isRejected
                   }
-                  className="px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] disabled:opacity-50 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                  className="w-full sm:w-auto min-h-[42px] sm:min-h-[38px] px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] disabled:opacity-50 transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                 >
                   {busyAction === 'save-exam-scores' ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1265,7 +1265,7 @@ export function ApplicantInspectModal({
               <button
                 type="button"
                 onClick={handleCopyStatusLink}
-                className="px-3 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-medium text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                className="w-full sm:w-auto min-h-[42px] sm:min-h-[38px] px-3 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-medium text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <Copy className="w-3.5 h-3.5" /> Copy Status Link
               </button>
@@ -1347,7 +1347,7 @@ export function ApplicantInspectModal({
                       url: applicant.paymentReceiptUrl!,
                     })
                   }
-                  className="px-3 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-medium text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  className="w-full sm:w-auto min-h-[42px] sm:min-h-[38px] px-3 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-medium text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
                 >
                   <Eye className="w-3.5 h-3.5" /> View Uploaded Receipt
                 </button>
@@ -1427,7 +1427,7 @@ export function ApplicantInspectModal({
                         : 'Fee clearance reverted to pending.'
                     )
                   }
-                  className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50 ${
+                  className={`w-full sm:w-auto min-h-[42px] sm:min-h-[38px] px-4 py-2 rounded-lg text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50 ${
                     applicant.paymentCleared
                       ? 'border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))]'
                       : 'bg-emerald-600 text-white hover:bg-emerald-500'
@@ -1493,9 +1493,9 @@ export function ApplicantInspectModal({
                 ].map((row) => (
                   <div
                     key={row.label}
-                    className="py-2.5 flex items-center justify-between gap-3 text-xs"
+                    className="py-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs"
                   >
-                    <span className="inline-flex items-center gap-2 text-[hsl(var(--text-primary))] font-medium">
+                    <span className="inline-flex items-center gap-2 text-[hsl(var(--text-primary))] font-medium min-w-0">
                       {row.done ? (
                         <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                       ) : (
@@ -1504,7 +1504,7 @@ export function ApplicantInspectModal({
                       {row.label}
                     </span>
                     <span
-                      className={`tabular-nums ${
+                      className={`tabular-nums shrink-0 ${
                         row.done ? 'text-emerald-400 font-medium' : 'text-[hsl(var(--text-tertiary))]'
                       }`}
                     >
@@ -1612,24 +1612,24 @@ export function ApplicantInspectModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="inspect-applicant-title"
-      className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fade-in"
+      className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4 z-50 animate-fade-in"
       onClick={(e) => {
         if (e.target === e.currentTarget && !busyAction) onClose();
       }}
     >
-      <div className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] shadow-2xl overflow-hidden">
+      <div className="w-full max-w-2xl max-h-[92vh] sm:max-h-[90vh] flex flex-col rounded-2xl bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] shadow-2xl overflow-hidden">
         {/* Header */}
-        <div className="px-6 pt-5 pb-4 border-b border-[hsl(var(--border))] space-y-4 shrink-0">
-          <div className="flex items-start justify-between gap-4">
-            <div className="flex items-center gap-3.5 min-w-0">
+        <div className="px-4 sm:px-6 pt-4 sm:pt-5 pb-3 sm:pb-4 border-b border-[hsl(var(--border))] space-y-3 sm:space-y-4 shrink-0">
+          <div className="flex items-start justify-between gap-3 sm:gap-4">
+            <div className="flex items-center gap-3 sm:gap-3.5 min-w-0">
               {applicant.photoUrl && isImageDocumentUrl(applicant.photoUrl) ? (
                 <img
                   src={applicant.photoUrl}
                   alt={applicant.name}
-                  className="w-11 h-11 rounded-full object-cover border border-[hsl(var(--border))] shrink-0"
+                  className="w-10 h-10 sm:w-11 sm:h-11 rounded-full object-cover border border-[hsl(var(--border))] shrink-0"
                 />
               ) : (
-                <div className="w-11 h-11 rounded-full bg-[hsl(var(--accent)/0.14)] text-[hsl(var(--accent))] flex items-center justify-center font-semibold text-sm shrink-0">
+                <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-[hsl(var(--accent)/0.14)] text-[hsl(var(--accent))] flex items-center justify-center font-semibold text-sm shrink-0">
                   {getInitials(applicant.name)}
                 </div>
               )}
@@ -1637,7 +1637,7 @@ export function ApplicantInspectModal({
                 <div className="flex flex-wrap items-center gap-2">
                   <h3
                     id="inspect-applicant-title"
-                    className="text-lg font-semibold text-[hsl(var(--text-primary))] truncate"
+                    className="text-base sm:text-lg font-semibold text-[hsl(var(--text-primary))] truncate"
                   >
                     {applicant.name}
                   </h3>
@@ -1670,7 +1670,7 @@ export function ApplicantInspectModal({
               onClick={onClose}
               disabled={busyAction !== null}
               aria-label="Close inspection dialog"
-              className="p-2 rounded-lg text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors disabled:opacity-50 shrink-0"
+              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors disabled:opacity-50 shrink-0"
             >
               <X className="w-5 h-5" />
             </button>
@@ -1693,7 +1693,7 @@ export function ApplicantInspectModal({
                     }}
                     title={`Inspect ${stg.name} step`}
                     aria-current={isViewing ? 'step' : undefined}
-                    className={`inline-flex items-center gap-1.5 text-xs px-1.5 py-1 rounded-md transition-colors disabled:opacity-60 ${
+                    className={`min-h-[34px] inline-flex items-center gap-1.5 text-xs px-2 py-1 rounded-md transition-colors disabled:opacity-60 ${
                       isViewing
                         ? 'bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-primary))] font-semibold'
                         : isCurrent
@@ -1739,7 +1739,7 @@ export function ApplicantInspectModal({
         <div
           role="tablist"
           aria-label="Applicant details views"
-          className="px-6 border-b border-[hsl(var(--border))] flex items-center gap-6 shrink-0"
+          className="px-4 sm:px-6 border-b border-[hsl(var(--border))] flex items-center gap-4 sm:gap-6 overflow-x-auto shrink-0"
         >
           {(
             [
@@ -1756,7 +1756,7 @@ export function ApplicantInspectModal({
                 type="button"
                 aria-selected={active}
                 onClick={() => setActiveTab(tab.id)}
-                className={`py-3 text-xs font-semibold border-b-2 -mb-px transition-colors whitespace-nowrap tabular-nums ${
+                className={`min-h-[42px] py-3 text-xs font-semibold border-b-2 -mb-px transition-colors whitespace-nowrap shrink-0 tabular-nums ${
                   active
                     ? 'border-[hsl(var(--accent))] text-[hsl(var(--text-primary))]'
                     : 'border-transparent text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-secondary))]'
@@ -1769,7 +1769,7 @@ export function ApplicantInspectModal({
         </div>
 
         {/* Scrollable body */}
-        <div className="px-6 py-5 overflow-y-auto flex-1 space-y-5">
+        <div className="px-4 sm:px-6 py-4 sm:py-5 overflow-y-auto flex-1 space-y-5">
           {feedback && (
             <div
               role="status"
@@ -2011,26 +2011,26 @@ export function ApplicantInspectModal({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-4 border-t border-[hsl(var(--border))] flex flex-wrap items-center justify-between gap-3 shrink-0 bg-[hsl(var(--bg-secondary))]">
-          <div>
+        <div className="px-4 sm:px-6 py-3 sm:py-4 border-t border-[hsl(var(--border))] flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 shrink-0 bg-[hsl(var(--bg-secondary))]">
+          <div className="w-full sm:w-auto">
             {!isEnrolled && (
               <button
                 type="button"
                 disabled={busyAction !== null}
                 onClick={() => onRequestReject(applicant)}
-                className="px-3.5 py-2 rounded-lg text-rose-400 hover:bg-rose-500/10 transition-colors text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                className="w-full sm:w-auto min-h-[40px] px-3.5 py-2 rounded-lg text-rose-400 hover:bg-rose-500/10 transition-colors text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
               >
                 <AlertCircle className="w-3.5 h-3.5" />
                 Request Revision / Reject
               </button>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
             <button
               type="button"
               disabled={busyAction !== null}
               onClick={onClose}
-              className="px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors whitespace-nowrap disabled:opacity-50"
+              className="w-full sm:w-auto min-h-[42px] sm:min-h-[38px] px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors inline-flex items-center justify-center whitespace-nowrap disabled:opacity-50"
             >
               Close
             </button>
@@ -2039,7 +2039,7 @@ export function ApplicantInspectModal({
                 type="button"
                 disabled={busyAction !== null}
                 onClick={handlePrimaryAdvance}
-                className={`px-4 py-2 rounded-lg text-white text-xs font-semibold hover:opacity-90 transition-opacity inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50 ${
+                className={`w-full sm:w-auto min-h-[42px] sm:min-h-[38px] px-4 py-2 rounded-lg text-white text-xs font-semibold hover:opacity-90 transition-opacity inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50 ${
                   currentStage === 'Allocation'
                     ? 'bg-emerald-600'
                     : 'bg-[hsl(var(--accent))]'

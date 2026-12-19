@@ -711,23 +711,23 @@ export function ApplicationsPipeline({
 
   return (
     <>
-      <div className="space-y-6 max-w-[1600px] animate-fade-in">
+      <div className="space-y-4 sm:space-y-6 max-w-[1600px] animate-fade-in">
         {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold text-[hsl(var(--text-primary))]">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+          <div className="min-w-0">
+            <h1 className="text-xl sm:text-2xl font-bold text-[hsl(var(--text-primary))]">
               Online Applications Pipeline
             </h1>
             <p className="text-sm text-[hsl(var(--text-secondary))] mt-1">
               Review online student applications submitted via the public portal across the 7-stage pipeline.
             </p>
           </div>
-          <div className="flex items-center gap-3 w-full sm:w-auto">
-            <div className="flex bg-[hsl(var(--bg-tertiary))] p-1 rounded-lg border border-[hsl(var(--border))]">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 w-full sm:w-auto shrink-0">
+            <div className="flex w-full sm:w-auto bg-[hsl(var(--bg-tertiary))] p-1 rounded-lg border border-[hsl(var(--border))]">
               <button
                 type="button"
                 onClick={() => setViewMode('kanban')}
-                className={`px-3 py-1.5 text-sm font-medium rounded-md transition-colors flex items-center gap-2 whitespace-nowrap ${
+                className={`flex-1 sm:flex-initial justify-center min-h-[40px] sm:min-h-0 px-3 py-1.5 text-sm font-medium rounded-md transition-colors flex items-center gap-2 whitespace-nowrap ${
                   viewMode === 'kanban'
                     ? 'bg-[hsl(var(--bg-primary))] text-[hsl(var(--text-primary))] shadow-sm'
                     : 'text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-secondary))]'
@@ -738,7 +738,7 @@ export function ApplicationsPipeline({
               <button
                 type="button"
                 onClick={() => setViewMode('list')}
-                className={`px-3 py-1.5 text-sm font-medium rounded-md transition-colors flex items-center gap-2 whitespace-nowrap ${
+                className={`flex-1 sm:flex-initial justify-center min-h-[40px] sm:min-h-0 px-3 py-1.5 text-sm font-medium rounded-md transition-colors flex items-center gap-2 whitespace-nowrap ${
                   viewMode === 'list'
                     ? 'bg-[hsl(var(--bg-primary))] text-[hsl(var(--text-primary))] shadow-sm'
                     : 'text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-secondary))]'
@@ -758,7 +758,7 @@ export function ApplicationsPipeline({
                   showToast('error', 'Unable to copy link in this browser context.');
                 }
               }}
-              className="flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] text-sm font-semibold hover:bg-[hsl(var(--border))] transition-colors whitespace-nowrap shrink-0"
+              className="w-full sm:w-auto min-h-[42px] sm:min-h-[40px] flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] text-sm font-semibold hover:bg-[hsl(var(--border))] transition-colors whitespace-nowrap shrink-0"
             >
               <Link2 className="w-4 h-4" /> Copy Portal Link
             </button>
@@ -768,7 +768,7 @@ export function ApplicationsPipeline({
         {viewMode === 'kanban' ? (
           <>
             {/* Stage tabs */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+            <div className="flex lg:grid lg:grid-cols-7 gap-2.5 sm:gap-3 overflow-x-auto pb-1 -mx-1 px-1 snap-x snap-mandatory lg:overflow-visible lg:mx-0 lg:px-0 lg:pb-0">
               {PIPELINE_STAGES.map((stg) => {
                 const count = applicants.filter((a) => getStageMeta(a.stage).name === stg.name).length;
                 const isActive = selectedStage === stg.name;
@@ -779,7 +779,7 @@ export function ApplicationsPipeline({
                     type="button"
                     onClick={() => setSelectedStage(stg.name)}
                     aria-pressed={isActive}
-                    className={`rounded-xl border p-4 text-center cursor-pointer transition-colors select-none ${
+                    className={`min-w-[132px] sm:min-w-[144px] lg:min-w-0 shrink-0 snap-start rounded-xl border p-3 sm:p-4 text-center cursor-pointer transition-colors select-none ${
                       isActive
                         ? 'bg-[hsl(var(--accent)/0.12)] border-[hsl(var(--accent))] shadow-sm'
                         : 'bg-[hsl(var(--bg-secondary))] border-[hsl(var(--border))] hover:border-[hsl(var(--border-hover))]'
@@ -793,11 +793,11 @@ export function ApplicationsPipeline({
                     <p className="text-xs font-semibold text-[hsl(var(--text-primary))] truncate">
                       {stg.name}
                     </p>
-                    <p className="text-xs text-[hsl(var(--text-tertiary))] mt-0.5 truncate">
+                    <p className="hidden sm:block text-xs text-[hsl(var(--text-tertiary))] mt-0.5 truncate">
                       {stg.desc}
                     </p>
                     <p
-                      className={`text-sm font-semibold mt-2 tabular-nums ${
+                      className={`text-xs sm:text-sm font-semibold mt-1.5 sm:mt-2 tabular-nums whitespace-nowrap ${
                         isActive ? 'text-[hsl(var(--accent))]' : 'text-[hsl(var(--text-secondary))]'
                       }`}
                     >
@@ -808,9 +808,9 @@ export function ApplicationsPipeline({
               })}
             </div>
 
-            {/* Applicants table for current stage */}
+            {/* Applicants list for current stage */}
             <div className="glass-card">
-              <div className="px-5 py-4 border-b border-[hsl(var(--border))] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[hsl(var(--border))] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <h2 className="text-base font-semibold text-[hsl(var(--text-primary))]">
                     Stage: {selectedStage}
@@ -829,11 +829,141 @@ export function ApplicationsPipeline({
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="Search name, parent, ref code..."
                     aria-label="Search applicants"
-                    className="w-full h-9 pl-9 pr-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs text-[hsl(var(--text-primary))] placeholder:text-[hsl(var(--text-tertiary))] focus:outline-none focus:border-[hsl(var(--accent))]"
+                    className="w-full h-10 sm:h-9 pl-9 pr-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs text-[hsl(var(--text-primary))] placeholder:text-[hsl(var(--text-tertiary))] focus:outline-none focus:border-[hsl(var(--accent))]"
                   />
                 </div>
               </div>
-              <div className="overflow-x-auto">
+
+              {/* Mobile & Tablet Card Grid */}
+              <div className="lg:hidden grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 p-3 sm:p-4">
+                {stageApplicants.length === 0 ? (
+                  <div className="col-span-full py-10 text-center text-sm text-[hsl(var(--text-tertiary))]">
+                    {search.trim()
+                      ? 'No applicants match your search in this stage.'
+                      : 'No applicants in this stage currently.'}
+                  </div>
+                ) : (
+                  stageApplicants.map((app) => {
+                    const appStageName = getStageMeta(app.stage).name;
+                    return (
+                      <div
+                        key={app.id}
+                        className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary)/0.5)] p-4 flex flex-col gap-3 min-w-0"
+                      >
+                        <div className="flex items-start gap-3 min-w-0">
+                          {app.photoUrl && isImageDocumentUrl(app.photoUrl) ? (
+                            <img
+                              src={app.photoUrl}
+                              alt={app.name}
+                              className="w-10 h-10 rounded-full object-cover border border-[hsl(var(--border))] shrink-0"
+                            />
+                          ) : (
+                            <div className="w-10 h-10 rounded-full bg-[hsl(var(--accent)/0.1)] flex items-center justify-center text-[hsl(var(--accent))] text-xs font-semibold shrink-0">
+                              {getInitials(app.name)}
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-semibold text-[hsl(var(--text-primary))] truncate">
+                              {app.name}
+                            </p>
+                            <p className="text-xs text-[hsl(var(--text-tertiary))] tabular-nums truncate mt-0.5">
+                              <span className="font-mono">{getReferenceCode(app.id)}</span>
+                              {' · '}
+                              {app.appliedDate}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 pt-2.5 border-t border-[hsl(var(--border)/0.6)] text-xs">
+                          <div className="min-w-0">
+                            <p className="text-[hsl(var(--text-tertiary))] mb-0.5">Grade</p>
+                            <p className="text-[hsl(var(--text-secondary))] font-medium truncate">
+                              {app.grade}
+                            </p>
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-[hsl(var(--text-tertiary))] mb-0.5">Parent / Guardian</p>
+                            <p className="text-[hsl(var(--text-secondary))] font-medium truncate">
+                              {app.parentName}
+                            </p>
+                          </div>
+                          <div className="col-span-2 min-w-0">
+                            <p className="text-[hsl(var(--text-tertiary))] mb-1">Step Status</p>
+                            {renderStepStatusCell(app)}
+                          </div>
+                          {app.comment && (
+                            <div className="col-span-2 min-w-0">
+                              <p className="text-[hsl(var(--text-tertiary))] mb-0.5">Latest Update</p>
+                              <p className="text-[hsl(var(--text-secondary))] line-clamp-2 leading-relaxed">
+                                {app.comment}
+                              </p>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="mt-auto pt-3 border-t border-[hsl(var(--border)/0.6)] flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedAuditApplicantId(app.id)}
+                            className="flex-1 sm:flex-initial min-h-[40px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--border))] transition-colors text-xs font-semibold whitespace-nowrap"
+                          >
+                            <Eye className="w-3.5 h-3.5" /> Inspect
+                          </button>
+                          {appStageName === 'Interview' && (
+                            <button
+                              type="button"
+                              onClick={() => openScheduleInterviewFor(app)}
+                              className="flex-1 sm:flex-initial min-h-[40px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-purple-500/10 border border-purple-500/20 text-purple-400 hover:bg-purple-500 hover:text-white transition-colors text-xs font-semibold whitespace-nowrap"
+                            >
+                              <Calendar className="w-3.5 h-3.5" />
+                              {app.interviewDate ? 'Reschedule' : 'Schedule'}
+                            </button>
+                          )}
+                          {appStageName === 'Assessment' && (
+                            <button
+                              type="button"
+                              onClick={() => openScheduleAssessmentFor(app)}
+                              className="flex-1 sm:flex-initial min-h-[40px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-pink-500/10 border border-pink-500/20 text-pink-400 hover:bg-pink-500 hover:text-white transition-colors text-xs font-semibold whitespace-nowrap"
+                            >
+                              <Calendar className="w-3.5 h-3.5" />
+                              {app.assessmentDate ? 'Reschedule Exam' : 'Schedule Exam'}
+                            </button>
+                          )}
+                          {app.status === 'rejected' ? (
+                            <span className="w-full sm:w-auto sm:ml-auto text-center text-xs font-medium px-2.5 py-2 rounded-md bg-rose-500/10 text-rose-400 whitespace-nowrap">
+                              Revision requested
+                            </span>
+                          ) : app.status === 'enrolled' ? (
+                            <span className="w-full sm:w-auto sm:ml-auto text-center text-xs font-medium px-2.5 py-2 rounded-md bg-emerald-500/10 text-emerald-400 whitespace-nowrap">
+                              Enrolled
+                            </span>
+                          ) : selectedStage !== 'Allocation' ? (
+                            <button
+                              type="button"
+                              onClick={() => openApproveModalFor(app)}
+                              className="w-full sm:w-auto sm:ml-auto min-h-[42px] sm:min-h-[40px] flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-[hsl(var(--accent)/0.12)] text-[hsl(var(--accent))] hover:bg-[hsl(var(--accent))] hover:text-white transition-colors text-xs font-semibold whitespace-nowrap"
+                            >
+                              Approve Step <ArrowRight className="w-3.5 h-3.5" />
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => openAllocationModalFor(app)}
+                              className="w-full sm:w-auto sm:ml-auto min-h-[42px] sm:min-h-[40px] flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500 hover:text-white transition-colors text-xs font-semibold whitespace-nowrap"
+                            >
+                              Complete Allocation &amp; Enroll{' '}
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden lg:block overflow-x-auto">
                 <table className="w-full">
                   <thead>
                     <tr className="border-b border-[hsl(var(--border))]">
@@ -979,7 +1109,7 @@ export function ApplicationsPipeline({
           </>
         ) : (
           <div className="glass-card overflow-hidden">
-            <div className="px-5 py-4 border-b border-[hsl(var(--border))] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[hsl(var(--border))] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-semibold text-[hsl(var(--text-primary))]">
                   All online applications
@@ -997,11 +1127,106 @@ export function ApplicationsPipeline({
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Search name, parent, ref code..."
                   aria-label="Search all applicants"
-                  className="w-full h-9 pl-9 pr-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs text-[hsl(var(--text-primary))] placeholder:text-[hsl(var(--text-tertiary))] focus:outline-none focus:border-[hsl(var(--accent))]"
+                  className="w-full h-10 sm:h-9 pl-9 pr-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs text-[hsl(var(--text-primary))] placeholder:text-[hsl(var(--text-tertiary))] focus:outline-none focus:border-[hsl(var(--accent))]"
                 />
               </div>
             </div>
-            <div className="overflow-x-auto">
+
+            {/* Mobile & Tablet Card Grid */}
+            <div className="lg:hidden grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 p-3 sm:p-4">
+              {filteredApplicants.length === 0 ? (
+                <div className="col-span-full py-10 text-center text-sm text-[hsl(var(--text-tertiary))]">
+                  No online applications found.
+                </div>
+              ) : (
+                filteredApplicants.map((app) => {
+                  const meta = getStageMeta(app.stage);
+                  return (
+                    <div
+                      key={app.id}
+                      className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary)/0.5)] p-4 flex flex-col gap-3 min-w-0"
+                    >
+                      <div className="flex items-start justify-between gap-2.5 min-w-0">
+                        <div className="flex items-center gap-3 min-w-0">
+                          {app.photoUrl && isImageDocumentUrl(app.photoUrl) ? (
+                            <img
+                              src={app.photoUrl}
+                              alt={app.name}
+                              className="w-10 h-10 rounded-full object-cover border border-[hsl(var(--border))] shrink-0"
+                            />
+                          ) : (
+                            <div className="w-10 h-10 rounded-full bg-[hsl(var(--accent)/0.1)] flex items-center justify-center text-[hsl(var(--accent))] text-xs font-semibold shrink-0">
+                              {getInitials(app.name)}
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-[hsl(var(--text-primary))] truncate">
+                              {app.name}
+                            </p>
+                            <p className="text-xs text-[hsl(var(--text-tertiary))] font-mono tabular-nums truncate">
+                              {getReferenceCode(app.id)}
+                            </p>
+                          </div>
+                        </div>
+                        <span
+                          className={`inline-flex items-center text-xs font-medium px-2 py-0.5 rounded-md whitespace-nowrap shrink-0 ${
+                            app.status === 'rejected'
+                              ? 'bg-rose-500/10 text-rose-400'
+                              : app.status === 'enrolled'
+                              ? 'bg-emerald-500/10 text-emerald-400'
+                              : `${meta.bg} ${meta.color}`
+                          }`}
+                        >
+                          {app.status === 'rejected'
+                            ? `${app.stage} · Revision`
+                            : app.status === 'enrolled'
+                            ? 'Enrolled'
+                            : app.stage}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 pt-2.5 border-t border-[hsl(var(--border)/0.6)] text-xs">
+                        <div className="min-w-0">
+                          <p className="text-[hsl(var(--text-tertiary))] mb-0.5">Grade</p>
+                          <p className="text-[hsl(var(--text-secondary))] font-medium truncate">
+                            {app.grade}
+                          </p>
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[hsl(var(--text-tertiary))] mb-0.5">Applied</p>
+                          <p className="text-[hsl(var(--text-secondary))] tabular-nums truncate">
+                            {formatDisplayDate(app.appliedDate)}
+                          </p>
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[hsl(var(--text-tertiary))] mb-0.5">Parent / Guardian</p>
+                          <p className="text-[hsl(var(--text-secondary))] truncate">
+                            {app.parentName}
+                          </p>
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[hsl(var(--text-tertiary))] mb-0.5">Documents</p>
+                          <p className="text-[hsl(var(--text-secondary))] font-medium truncate">
+                            {app.docsVerified ? 'Verified' : 'Pending'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setSelectedAuditApplicantId(app.id)}
+                        className="mt-auto w-full min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--border))] transition-colors text-xs font-semibold whitespace-nowrap"
+                      >
+                        <Eye className="w-3.5 h-3.5" /> Inspect
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Desktop Table */}
+            <div className="hidden lg:block overflow-x-auto">
               <table className="w-full">
                 <thead>
                   <tr className="border-b border-[hsl(var(--border))]">
@@ -1141,11 +1366,11 @@ export function ApplicationsPipeline({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fade-in"
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-50 animate-fade-in"
         >
-          <div className="bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-4">
+          <div className="bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-2xl shadow-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 space-y-4">
             <div className="flex items-start justify-between gap-3">
-              <div>
+              <div className="min-w-0">
                 <h3 className="text-base font-semibold text-[hsl(var(--text-primary))]">
                   {quickApproveMeta.approveLabel}
                 </h3>
@@ -1160,7 +1385,7 @@ export function ApplicationsPipeline({
                 onClick={() => setShowApproveModal(null)}
                 disabled={isSubmitting}
                 aria-label="Close modal"
-                className="p-1.5 rounded-lg text-[hsl(var(--text-tertiary))] hover:bg-[hsl(var(--bg-tertiary))]"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-[hsl(var(--text-tertiary))] hover:bg-[hsl(var(--bg-tertiary))] shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1219,8 +1444,8 @@ export function ApplicationsPipeline({
                       ['Science', scienceScoreInput, setScienceScoreInput],
                     ] as const
                   ).map(([label, val, setter]) => (
-                    <div key={label}>
-                      <label className="block text-xs text-[hsl(var(--text-secondary))] mb-1">
+                    <div key={label} className="min-w-0">
+                      <label className="block text-xs text-[hsl(var(--text-secondary))] mb-1 truncate">
                         {label} (%)
                       </label>
                       <input
@@ -1230,7 +1455,7 @@ export function ApplicationsPipeline({
                         value={val}
                         onChange={(e) => setter(e.target.value)}
                         placeholder="—"
-                        className="w-full h-9 px-2.5 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs text-[hsl(var(--text-primary))] tabular-nums"
+                        className="w-full h-10 sm:h-9 px-2.5 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs text-[hsl(var(--text-primary))] tabular-nums"
                       />
                     </div>
                   ))}
@@ -1243,7 +1468,7 @@ export function ApplicationsPipeline({
                 <p className="text-xs font-semibold text-emerald-400 flex items-center gap-1.5">
                   <DollarSign className="w-3.5 h-3.5" /> Fee clearance
                 </p>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
                     <label className="block text-xs text-[hsl(var(--text-secondary))] mb-1">
                       Receipt ref
@@ -1253,7 +1478,7 @@ export function ApplicationsPipeline({
                       value={receiptNumberInput}
                       onChange={(e) => setReceiptNumberInput(e.target.value)}
                       placeholder="REC-2026-..."
-                      className="w-full h-9 px-2.5 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-mono text-[hsl(var(--text-primary))]"
+                      className="w-full h-10 sm:h-9 px-2.5 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-mono text-[hsl(var(--text-primary))]"
                     />
                   </div>
                   <div>
@@ -1263,7 +1488,7 @@ export function ApplicationsPipeline({
                     <select
                       value={paymentMethodInput}
                       onChange={(e) => setPaymentMethodInput(e.target.value)}
-                      className="w-full h-9 px-2.5 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs text-[hsl(var(--text-primary))]"
+                      className="w-full h-10 sm:h-9 px-2.5 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs text-[hsl(var(--text-primary))]"
                     >
                       <option value="Bank Transfer">Bank Transfer</option>
                       <option value="Mobile Money">Mobile Money</option>
@@ -1286,12 +1511,12 @@ export function ApplicationsPipeline({
               />
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2">
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setShowApproveModal(null)}
                 disabled={isSubmitting}
-                className="px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))]"
+                className="w-full sm:w-auto min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] flex items-center justify-center"
               >
                 Cancel
               </button>
@@ -1299,7 +1524,7 @@ export function ApplicationsPipeline({
                 type="button"
                 onClick={handleQuickApproveSubmit}
                 disabled={isSubmitting}
-                className="px-4 py-2 rounded-lg bg-[hsl(var(--accent))] text-white text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+                className="w-full sm:w-auto min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-lg bg-[hsl(var(--accent))] text-white text-xs font-semibold hover:opacity-90 disabled:opacity-50 flex items-center justify-center"
               >
                 {isSubmitting ? 'Approving...' : 'Confirm Approval'}
               </button>
@@ -1313,9 +1538,9 @@ export function ApplicationsPipeline({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fade-in"
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-50 animate-fade-in"
         >
-          <div className="bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-4">
+          <div className="bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-2xl shadow-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 space-y-4">
             <h3 className="text-base font-semibold text-[hsl(var(--text-primary))] flex items-center gap-2">
               <CheckCircle2 className="w-5 h-5 text-emerald-400" /> Complete Allocation &amp; Enroll
             </h3>
@@ -1367,12 +1592,12 @@ export function ApplicationsPipeline({
                 />
               </div>
             </div>
-            <div className="flex items-center justify-end gap-2 pt-2">
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setShowAllocationModal(null)}
                 disabled={isAllocating}
-                className="px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))]"
+                className="w-full sm:w-auto min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] flex items-center justify-center"
               >
                 Cancel
               </button>
@@ -1389,7 +1614,7 @@ export function ApplicationsPipeline({
                   setIsAllocating(false);
                   if (res.success) setShowAllocationModal(null);
                 }}
-                className="px-5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-500 disabled:opacity-50 flex items-center gap-1.5"
+                className="w-full sm:w-auto min-h-[44px] sm:min-h-[38px] px-5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-500 disabled:opacity-50 flex items-center justify-center gap-1.5"
               >
                 {isAllocating ? (
                   'Enrolling...'
@@ -1409,9 +1634,9 @@ export function ApplicationsPipeline({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fade-in"
+          className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-50 animate-fade-in"
         >
-          <div className="bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-2xl shadow-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 space-y-4">
+          <div className="bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-2xl shadow-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 space-y-4">
             <h3 className="text-base font-semibold text-rose-400 flex items-center gap-2">
               <AlertCircle className="w-5 h-5" /> Request Revision / Reject
             </h3>
@@ -1423,13 +1648,13 @@ export function ApplicationsPipeline({
             {rejectMissingHints.length > 0 && (
               <div className="space-y-1.5">
                 <p className="text-xs font-medium text-amber-400">Detected missing items</p>
-                <div className="flex flex-col gap-1">
+                <div className="flex flex-col gap-1.5">
                   {rejectMissingHints.map((hint, idx) => (
                     <button
                       key={idx}
                       type="button"
                       onClick={() => setRejectionReasonInput(hint)}
-                      className="text-left text-xs px-2.5 py-1.5 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] hover:border-amber-400/50 transition-colors"
+                      className="min-h-[40px] text-left text-xs px-3 py-2 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] hover:border-amber-400/50 transition-colors"
                     >
                       {hint}
                     </button>
@@ -1441,13 +1666,13 @@ export function ApplicationsPipeline({
             {STAGE_REJECTION_PRESETS[showRejectModal.stage] && (
               <div className="space-y-1.5">
                 <p className="text-xs font-medium text-[hsl(var(--text-tertiary))]">Quick presets</p>
-                <div className="flex flex-col gap-1">
+                <div className="flex flex-col gap-1.5">
                   {STAGE_REJECTION_PRESETS[showRejectModal.stage].map((preset, idx) => (
                     <button
                       key={idx}
                       type="button"
                       onClick={() => setRejectionReasonInput(preset)}
-                      className="text-left text-xs px-2.5 py-1.5 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] hover:border-rose-400/50 transition-colors"
+                      className="min-h-[40px] text-left text-xs px-3 py-2 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] hover:border-rose-400/50 transition-colors"
                     >
                       {preset}
                     </button>
@@ -1468,12 +1693,12 @@ export function ApplicationsPipeline({
               />
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2">
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setShowRejectModal(null)}
                 disabled={isSubmitting}
-                className="px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))]"
+                className="w-full sm:w-auto min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))] flex items-center justify-center"
               >
                 Cancel
               </button>
@@ -1504,7 +1729,7 @@ export function ApplicationsPipeline({
                   }
                 }}
                 disabled={isSubmitting || !rejectionReasonInput.trim()}
-                className="px-4 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-500 disabled:opacity-50"
+                className="w-full sm:w-auto min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-500 disabled:opacity-50 flex items-center justify-center"
               >
                 {isSubmitting ? 'Submitting...' : 'Confirm'}
               </button>
@@ -1518,9 +1743,9 @@ export function ApplicationsPipeline({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fade-in"
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-50 animate-fade-in"
         >
-          <div className="bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-4">
+          <div className="bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-2xl shadow-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 space-y-4">
             <h3 className="text-base font-semibold text-purple-400 flex items-center gap-2">
               <Calendar className="w-5 h-5" />
               {showScheduleModal.interviewDate ? 'Reschedule Interview' : 'Schedule Interview'}
@@ -1565,12 +1790,12 @@ export function ApplicationsPipeline({
                 />
               </div>
             </div>
-            <div className="flex items-center justify-end gap-2 pt-2">
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setShowScheduleModal(null)}
                 disabled={isSubmitting}
-                className="px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))]"
+                className="w-full sm:w-auto min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))] flex items-center justify-center"
               >
                 Cancel
               </button>
@@ -1593,7 +1818,7 @@ export function ApplicationsPipeline({
                   if (res.success) setShowScheduleModal(null);
                 }}
                 disabled={isSubmitting || !scheduleDate}
-                className="px-4 py-2 rounded-lg bg-purple-600 text-white text-xs font-semibold hover:bg-purple-500 disabled:opacity-50 flex items-center gap-1.5"
+                className="w-full sm:w-auto min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-lg bg-purple-600 text-white text-xs font-semibold hover:bg-purple-500 disabled:opacity-50 flex items-center justify-center gap-1.5"
               >
                 {isSubmitting ? (
                   'Saving...'
@@ -1613,9 +1838,9 @@ export function ApplicationsPipeline({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fade-in"
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-50 animate-fade-in"
         >
-          <div className="bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-4">
+          <div className="bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-2xl shadow-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 space-y-4">
             <h3 className="text-base font-semibold text-pink-400 flex items-center gap-2">
               <Calendar className="w-5 h-5" />
               {showScheduleAssessmentModal.assessmentDate
@@ -1663,12 +1888,12 @@ export function ApplicationsPipeline({
                 />
               </div>
             </div>
-            <div className="flex items-center justify-end gap-2 pt-2">
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setShowScheduleAssessmentModal(null)}
                 disabled={isSubmitting}
-                className="px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))]"
+                className="w-full sm:w-auto min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))] flex items-center justify-center"
               >
                 Cancel
               </button>
@@ -1691,7 +1916,7 @@ export function ApplicationsPipeline({
                   if (res.success) setShowScheduleAssessmentModal(null);
                 }}
                 disabled={isSubmitting || !scheduleAssessmentDate}
-                className="px-4 py-2 rounded-lg bg-pink-600 text-white text-xs font-semibold hover:bg-pink-500 disabled:opacity-50 flex items-center gap-1.5"
+                className="w-full sm:w-auto min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-lg bg-pink-600 text-white text-xs font-semibold hover:bg-pink-500 disabled:opacity-50 flex items-center justify-center gap-1.5"
               >
                 {isSubmitting ? (
                   'Saving...'
@@ -1711,26 +1936,26 @@ export function ApplicationsPipeline({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-[60] animate-fade-in"
+          className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-[60] animate-fade-in"
           onClick={(e) => {
             if (e.target === e.currentTarget) setPreviewingDoc(null);
           }}
         >
-          <div className="bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-2xl shadow-2xl max-w-2xl w-full p-5 space-y-4">
+          <div className="bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-2xl shadow-2xl max-w-2xl w-full p-3.5 sm:p-5 space-y-3 sm:space-y-4">
             <div className="flex items-center justify-between gap-3">
-              <h3 className="text-sm font-semibold text-[hsl(var(--text-primary))] truncate">
+              <h3 className="text-sm font-semibold text-[hsl(var(--text-primary))] truncate min-w-0">
                 {previewingDoc.type}: {previewingDoc.name}
               </h3>
               <button
                 type="button"
                 onClick={() => setPreviewingDoc(null)}
                 aria-label="Close document preview"
-                className="p-2 rounded-lg text-[hsl(var(--text-tertiary))] hover:bg-[hsl(var(--bg-tertiary))]"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-[hsl(var(--text-tertiary))] hover:bg-[hsl(var(--bg-tertiary))] shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="rounded-xl overflow-hidden bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] max-h-[65vh] flex items-center justify-center">
+            <div className="rounded-xl overflow-hidden bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] max-h-[70vh] sm:max-h-[65vh] flex items-center justify-center">
               {!isSafeDocumentUrl(previewingDoc.url) ? (
                 <div className="p-8 text-center text-sm text-rose-400">
                   <AlertCircle className="w-10 h-10 mx-auto mb-2 opacity-70" />
@@ -1740,13 +1965,13 @@ export function ApplicationsPipeline({
                 <img
                   src={previewingDoc.url}
                   alt={previewingDoc.name}
-                  className="max-w-full max-h-[65vh] object-contain"
+                  className="max-w-full max-h-[70vh] sm:max-h-[65vh] object-contain"
                 />
               ) : isPdfDocumentUrl(previewingDoc.url) ? (
                 <iframe
                   src={previewingDoc.url}
                   title={previewingDoc.name}
-                  className="w-full h-[65vh] border-0"
+                  className="w-full h-[60vh] sm:h-[65vh] border-0"
                 />
               ) : (
                 <div className="p-8 text-center text-sm text-[hsl(var(--text-tertiary))]">
@@ -1771,7 +1996,7 @@ export function ApplicationsPipeline({
         <div
           role="status"
           aria-live="polite"
-          className={`fixed bottom-5 right-5 z-[70] max-w-sm px-4 py-3 rounded-xl border shadow-xl text-xs font-medium flex items-center gap-3 animate-fade-in ${
+          className={`fixed bottom-4 left-4 right-4 sm:left-auto sm:right-5 sm:bottom-5 z-[70] sm:max-w-sm px-4 py-3 rounded-xl border shadow-xl text-xs font-medium flex items-center gap-3 animate-fade-in ${
             toast.type === 'success'
               ? 'bg-[hsl(var(--bg-secondary))] border-emerald-500/40 text-emerald-400'
               : 'bg-[hsl(var(--bg-secondary))] border-rose-500/40 text-rose-400'

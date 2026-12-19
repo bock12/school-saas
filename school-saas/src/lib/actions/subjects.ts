@@ -131,12 +131,16 @@ function generateCode(name: string): string {
     .toUpperCase();
 }
 
-async function ensureUniqueCode(pool: ReturnType<typeof getPgPool>, tenantId: string, base: string): Promise<string> {
-  if (!pool) return base;
+async function ensureUniqueCode(
+  db: { query: (text: string, values?: unknown[]) => Promise<{ rows: unknown[] }> } | null,
+  tenantId: string,
+  base: string
+): Promise<string> {
+  if (!db) return base;
   let candidate = base;
   let suffix = 1;
   while (true) {
-    const res = await pool.query(
+    const res = await db.query(
       'SELECT id FROM subjects WHERE tenant_id = $1 AND code = $2 LIMIT 1',
       [tenantId, candidate]
     );
@@ -601,7 +605,7 @@ export async function bulkCreateSubjects(
       const payload = rows[i];
       try {
         const baseCode = (payload.code?.trim().toUpperCase()) || generateCode(payload.name);
-        const code = await ensureUniqueCode(pool, tenantId, baseCode);
+        const code = await ensureUniqueCode(client, tenantId, baseCode);
 
         const res = await client.query(
           `INSERT INTO subjects (
