@@ -67,6 +67,18 @@ test('Phase 3D-2 mutation actions authorize before privileged DB access', () => 
   }
 });
 
+test('academic calendar mutations require the dedicated calendar permission', () => {
+  const source = read('src/app/actions/academic-calendar.ts');
+  for (const actionName of ['createCalendarEvent', 'updateCalendarEvent', 'deleteCalendarEvent']) {
+    const match = source.match(
+      new RegExp('export async function\\s+' + actionName + '[\\s\\S]*?(?=\\nexport async function|$)'),
+    );
+    assert.ok(match, actionName + ' must remain an exported Server Action');
+    assert.match(match[0], /permission:\\s*'calendar\\.events\\.manage'/, actionName + ' must require calendar.events.manage');
+    assert.doesNotMatch(match[0], /permission:\\s*'curriculum\\.version\\.create'/, actionName + ' must not reuse curriculum permission');
+  }
+});
+
 test('academic calendar has no arbitrary tenant fallback or module-level admin client', () => {
   const source = read('src/app/actions/academic-calendar.ts');
 
