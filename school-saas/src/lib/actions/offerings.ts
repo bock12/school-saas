@@ -494,7 +494,6 @@ export async function updateSubjectOffering(
             }
           }
         }
-      }
     }
 
     const sets: string[] = ['updated_at = NOW()'];
@@ -1051,8 +1050,10 @@ export async function updateTermOffering(
       return { success: false, error: 'Term offering references resources outside the authorized school.' };
     }
 
-    const teacherIds = [payload.term_teacher_id, payload.assistant_teacher_id]
-      .filter((id): id is string => typeof id === 'string' && id.length > 0);
+    const teacherIds = [
+      payload.term_teacher_id !== undefined ? payload.term_teacher_id : current.rows[0].term_teacher_id,
+      payload.assistant_teacher_id !== undefined ? payload.assistant_teacher_id : current.rows[0].assistant_teacher_id,
+    ].filter((id): id is string => typeof id === 'string' && id.length > 0);
     if (teacherIds.length > 0) {
       const teachers = await pool.query(
         'SELECT COUNT(*)::int AS valid_count FROM teachers WHERE tenant_id = $1 AND id = ANY($2::uuid[])',
@@ -1067,10 +1068,10 @@ export async function updateTermOffering(
 
     // Check term teacher workload if updating teacher
     if (payload.term_teacher_id) {
-      {
-        const termId = current.rows[0].term_id;
+      const termId = current.rows[0].term_id;
         const wkRes = await pool.query(
-          `SELECT total_periods, would_exceed_max AS is_overloaded FROM get_teacher_term_workload($1, $2, $3)`,
+          `SELECT total_periods, would_exceed_max AS is_overloaded
+           FROM get_teacher_term_workload($1, $2, $3)`,
           [payload.term_teacher_id, termId, termOfferingId]
         );
         const currentLoad = parseInt(wkRes.rows[0]?.total_periods || '0');
