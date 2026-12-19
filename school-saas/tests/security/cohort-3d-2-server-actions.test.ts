@@ -3,9 +3,17 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import {
+  evaluateAuthorization,
+  createTestSecurityContext,
+} from '@/lib/auth/authorization-engine';
+import { CANONICAL_PERMISSIONS } from '@/lib/auth/permissions-registry';
+
 const ROOT = process.cwd();
 const ACTIONS = [
-  'src/app/[tenant]/admin/students/actions.ts',
+  'src/lib/actions/students.ts',
+  'src/lib/actions/examinations.ts',
+  'src/lib/actions/graduation.ts',
   'src/app/[tenant]/admin/teachers/actions.ts',
   'src/app/[tenant]/admin/parents/actions.ts',
   'src/app/[tenant]/admin/classes/actions.ts',
@@ -17,9 +25,14 @@ const ACTIONS = [
 ];
 
 const ACTION_SHIMS = [
+  { shim: 'src/app/[tenant]/admin/students/actions.ts', target: '@/lib/actions/students' },
+  { shim: 'src/app/actions/students.ts', target: '@/lib/actions/students' },
+  { shim: 'src/app/actions/examinations.ts', target: '@/lib/actions/examinations' },
   { shim: 'src/app/actions/subjects.ts', target: '@/lib/actions/subjects' },
   { shim: 'src/app/actions/offerings.ts', target: '@/lib/actions/offerings' },
 ];
+
+const GUARD_PATTERN = /(requireServerActionAuthorization|authorizeServerAction)\(/;
 
 function read(relativePath: string) {
   return fs.readFileSync(path.join(ROOT, relativePath), 'utf8');
@@ -30,7 +43,7 @@ test('Phase 3D-2 Server Actions contain the canonical authorization boundary', (
     const source = read(relativePath);
     assert.match(
       source,
-      /requireServerActionAuthorization/,
+      GUARD_PATTERN,
       `${relativePath} must use the canonical Server Action authorization boundary`,
     );
   }
@@ -41,17 +54,32 @@ test('Phase 3D-2 Server Actions contain the canonical authorization boundary', (
   }
 });
 
-test('Phase 3D-2 mutation actions authorize before privileged DB access', () => {
-  const mutationFiles = ACTIONS.filter((file) => !file.endsWith('academic-calendar.ts'));
-  for (const relativePath of mutationFiles) {
+test('Phase 3D-2 mutation and student read actions authorize before privileged DB access', () => {
+  const checkedFiles = ACTIONS.filter((file) => !file.endsWith('academic-calendar.ts'));
+  for (const relativePath of checkedFiles) {
     const source = read(relativePath);
     const functionMatches = [...source.matchAll(/export async function\s+([A-Za-z0-9_]+)[\s\S]*?(?=\nexport async function|$)/g)];
 
     for (const match of functionMatches) {
+      const fnName = match[1];
       const body = match[0];
-      if (!body.includes('requireServerActionAuthorization')) continue;
 
-      const authIndex = body.indexOf('requireServerActionAuthorization');
+      const requiresEveryFunction =
+        relativePath === 'src/lib/actions/students.ts' ||
+        relativePath === 'src/lib/actions/examinations.ts' ||
+        relativePath === 'src/lib/actions/graduation.ts';
+      if (requiresEveryFunction) {
+        assert.match(
+          body,
+          GUARD_PATTERN,
+          `${relativePath}:${fnName} must invoke canonical authorization before any read or mutation`,
+        );
+      } else if (!GUARD_PATTERN.test(body)) {
+        continue;
+      }
+
+      const authMatch = GUARD_PATTERN.exec(body);
+      const authIndex = authMatch ? authMatch.index : -1;
       const privilegedIndexes = [
         body.indexOf('getPgPool('),
         body.indexOf('createAdminClient('),
@@ -59,10 +87,189 @@ test('Phase 3D-2 mutation actions authorize before privileged DB access', () => 
 
       for (const privilegedIndex of privilegedIndexes) {
         assert.ok(
-          authIndex < privilegedIndex,
-          `${relativePath}:${match[1]} reaches privileged DB access before authorization`,
+          authIndex >= 0 && authIndex < privilegedIndex,
+          `${relativePath}:${fnName} reaches privileged DB access before authorization`,
         );
       }
+    }
+  }
+});
+
+test('student Server Actions eliminate unguarded tenant resolution and mismatched enrollment upsert', () => {
+  const source = read('src/lib/actions/students.ts');
+
+  assert.doesNotMatch(source, /async function resolveTenantId\(/, 'unguarded resolveTenantId must be removed from students.ts');
+  assert.doesNotMatch(
+    source,
+    /onConflict:\s*'student_id,academic_year_id'/,
+    'class_enrollments upsert must not target a non-existent unique constraint',
+  );
+  assert.match(
+    source,
+    /\.from\('sections'\)\s*\.select\('id'\)\s*\.eq\('id', sectionId\)\s*\.eq\('tenant_id', tenantId\)/,
+    'section assignments must verify section belongs to the authorized tenant',
+  );
+
+  // Verify read actions explicitly fail closed when authorization returns !ok before any DB query
+  for (const readFn of ['getStudents', 'getStudentById']) {
+    const start = source.indexOf(`export async function ${readFn}(`);
+    assert.ok(start >= 0, `Missing ${readFn}`);
+    const nextExport = source.indexOf('\nexport async function ', start + 1);
+    const body = source.slice(start, nextExport >= 0 ? nextExport : source.length);
+    const guardIdx = body.indexOf('authorizeServerAction(');
+    const failClosedIdx = body.indexOf('if (!authorization.ok)');
+    const pgIdx = body.indexOf('getPgPool(');
+    const adminIdx = body.indexOf('createAdminClient(');
+
+    assert.ok(guardIdx >= 0, `${readFn} must call authorizeServerAction`);
+    assert.ok(failClosedIdx > guardIdx, `${readFn} must check !authorization.ok immediately after guard`);
+    assert.ok(pgIdx > failClosedIdx, `${readFn} must not call getPgPool before passing authorization`);
+    assert.ok(adminIdx > failClosedIdx, `${readFn} must not call createAdminClient before passing authorization`);
+  }
+});
+
+test('students.records.view authorization policy denies unauthenticated, inactive, insufficient-role, and cross-tenant requests', () => {
+  const targetTenantA = { tenantId: 'ten-school-a' };
+
+  // Unauthenticated
+  const unauthCtx = createTestSecurityContext({
+    actorId: '',
+    baseRole: 'school_admin',
+    tenantId: 'ten-school-a',
+  });
+  assert.equal(evaluateAuthorization(unauthCtx, 'students.records.view', targetTenantA).allowed, false);
+
+  // Inactive account
+  const inactiveCtx = createTestSecurityContext({
+    actorId: 'usr-inactive',
+    baseRole: 'school_admin',
+    tenantId: 'ten-school-a',
+    isActive: false,
+  });
+  assert.equal(evaluateAuthorization(inactiveCtx, 'students.records.view', targetTenantA).allowed, false);
+
+  // Insufficient roles on school-wide tenant target (no ownerId / no active assignment)
+  for (const role of ['teacher', 'student', 'parent'] as const) {
+    const ctx = createTestSecurityContext({
+      actorId: `usr-${role}`,
+      baseRole: role,
+      tenantId: 'ten-school-a',
+      activeAssignments: [],
+    });
+    const decision = evaluateAuthorization(ctx, 'students.records.view', targetTenantA);
+    assert.equal(decision.allowed, false, `Role [${role}] must be denied school-wide students.records.view`);
+  }
+
+  // Cross-tenant school_admin denied
+  const crossTenantCtx = createTestSecurityContext({
+    actorId: 'usr-admin-b',
+    baseRole: 'school_admin',
+    tenantId: 'ten-school-b',
+  });
+  assert.equal(evaluateAuthorization(crossTenantCtx, 'students.records.view', targetTenantA).allowed, false);
+
+  // Authorized same-tenant school_admin allowed
+  const sameTenantAdminCtx = createTestSecurityContext({
+    actorId: 'usr-admin-a',
+    baseRole: 'school_admin',
+    tenantId: 'ten-school-a',
+  });
+  assert.equal(evaluateAuthorization(sameTenantAdminCtx, 'students.records.view', targetTenantA).allowed, true);
+});
+
+test('examination Server Actions fail closed on reads and fix SQL/tenant bugs', () => {
+  const source = read('src/lib/actions/examinations.ts');
+
+  assert.doesNotMatch(source, /async function resolveTenantId\(/, 'unguarded resolveTenantId must be removed from examinations.ts');
+  assert.doesNotMatch(source, /=\s*\$\{pIdx/, 'SQL placeholders must include the leading $ sign');
+  assert.doesNotMatch(source, /SET[\s\S]{0,400}\btotal_score\s*=/, 'updateExamMark must not write directly to generated total_score');
+  assert.doesNotMatch(source, /INSERT INTO exam_marks\s*\([^)]*\btotal_score\b/, 'createExamMark must not insert generated total_score');
+  assert.match(source, /SELECT id FROM exam_sessions WHERE id = \$1 AND tenant_id = \$2/, 'createExamSchedule must verify session ownership');
+  assert.match(source, /SELECT id FROM exam_schedules WHERE id = \$1 AND tenant_id = \$2/, 'assignInvigilator must verify schedule ownership');
+  assert.match(source, /SELECT id, session_id FROM exam_schedules WHERE id = \$1 AND tenant_id = \$2/, 'createExamMark must verify schedule ownership');
+  assert.match(source, /WHEN principal_approved THEN 'Approved' ELSE status END/, 'hod approval must check principal_approved flag');
+  assert.match(source, /WHEN hod_approved THEN 'Approved' ELSE status END/, 'principal approval must check hod_approved flag');
+
+  const readFunctions = [
+    'getExamSessions',
+    'getExamSchedules',
+    'getExamApprovals',
+    'getExamMalpractices',
+    'getExamAppeals',
+    'getInvigilationAssignments',
+    'getExamMarks',
+    'getExamPublications',
+    'getExamCategories',
+  ];
+
+  for (const readFn of readFunctions) {
+    const start = source.indexOf(`export async function ${readFn}(`);
+    assert.ok(start >= 0, `Missing ${readFn}`);
+    const nextExport = source.indexOf('\nexport async function ', start + 1);
+    const body = source.slice(start, nextExport >= 0 ? nextExport : source.length);
+    const guardIdx = body.indexOf('authorizeServerAction(');
+    const failClosedIdx = body.indexOf('if (!authorization.ok)');
+    const pgIdx = body.indexOf('getPgPool(');
+    const adminIdx = body.indexOf('createAdminClient(');
+
+    assert.ok(guardIdx >= 0, `${readFn} must call authorizeServerAction`);
+    assert.ok(failClosedIdx > guardIdx, `${readFn} must check !authorization.ok immediately after guard`);
+    if (pgIdx >= 0) {
+      assert.ok(pgIdx > failClosedIdx, `${readFn} must not call getPgPool before passing authorization`);
+    }
+    if (adminIdx >= 0) {
+      assert.ok(adminIdx > failClosedIdx, `${readFn} must not call createAdminClient before passing authorization`);
+    }
+  }
+});
+
+test('migration 054 reconciles permissions_catalog to all 47 canonical permissions and hardens exam RLS', () => {
+  const sql047 = read('supabase/migrations/047_rbac_database_foundation.sql');
+  const sql054 = read('supabase/migrations/054_exam_rls_and_schema_alignment.sql');
+
+  const extractSeededKeys = (sql: string): string[] => {
+    const blockMatch = sql.match(/INSERT INTO public\.permissions_catalog[\s\S]*?VALUES([\s\S]*?)ON CONFLICT/i);
+    assert.ok(blockMatch, 'Expected INSERT INTO public.permissions_catalog ... VALUES ... ON CONFLICT block');
+    return [...blockMatch[1].matchAll(/\('([a-z0-9_]+\.[a-z0-9_]+\.[a-z0-9_]+)'/g)].map((m) => m[1]);
+  };
+
+  const keys047 = extractSeededKeys(sql047);
+  const keys054 = extractSeededKeys(sql054);
+  const unionKeys = new Set([...keys047, ...keys054]);
+  const preGradCanonical = CANONICAL_PERMISSIONS.filter((k) => !k.startsWith('graduation.'));
+  const expectedKeys = new Set<string>(preGradCanonical);
+
+  assert.equal(keys047.length, 33, '047 must remain untouched with its original 33 permissions');
+  assert.equal(keys054.length, 14, '054 must add the 14 post-047 canonical permissions');
+  assert.deepEqual(
+    [...unionKeys].sort(),
+    [...expectedKeys].sort(),
+    '047 + 054 permissions_catalog seed must match all 47 pre-GRAD-001 canonical permissions exactly',
+  );
+
+  // Missing tables created with RLS enabled
+  assert.match(sql054, /CREATE TABLE IF NOT EXISTS public\.exam_results_publication/);
+  assert.match(sql054, /CREATE TABLE IF NOT EXISTS public\.exam_invigilation/);
+  assert.match(sql054, /ALTER TABLE public\.exam_results_publication ENABLE ROW LEVEL SECURITY;/);
+  assert.match(sql054, /ALTER TABLE public\.exam_invigilation ENABLE ROW LEVEL SECURITY;/);
+
+  // Regressed 052 policies dropped & replaced with privileged admin boundaries
+  assert.match(sql054, /DROP POLICY IF EXISTS "Tenant users view exam_results_approval" ON public\.exam_results_approval;/);
+  assert.match(sql054, /DROP POLICY IF EXISTS "Tenant users view exam_malpractices" ON public\.exam_malpractices;/);
+
+  // Every policy containing WITH CHECK must enforce an explicit admin role check
+  const policyBlocks = sql054.split(/CREATE POLICY\s+/i).slice(1);
+  assert.ok(policyBlocks.length >= 10, 'Expected hardened RLS policies in migration 054');
+  for (const block of policyBlocks) {
+    const endIdx = block.indexOf(';');
+    const stmt = endIdx >= 0 ? block.slice(0, endIdx) : block;
+    if (/WITH CHECK/i.test(stmt)) {
+      const withCheckPart = stmt.slice(stmt.search(/WITH CHECK/i));
+      assert.match(
+        withCheckPart,
+        /public\.is_(school_admin|org_admin|super_admin)\(\)/,
+        `WITH CHECK clause must enforce an explicit admin role check:\n${stmt}`,
+      );
     }
   }
 });

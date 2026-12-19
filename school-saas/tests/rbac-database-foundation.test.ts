@@ -34,11 +34,11 @@ async function getClient() {
 // ---------------------------------------------------------------------------
 describe('Group 1 — Schema & Permission Catalog', () => {
 
-  test('permissions_catalog contains exactly 33 rows', async () => {
+  test('permissions_catalog contains exactly 54 rows', async () => {
     const client = await getClient();
     try {
       const res = await client.query('SELECT count(*)::int AS count FROM public.permissions_catalog');
-      assert.equal(res.rows[0].count, 33, 'permissions_catalog must contain exactly 33 rows');
+      assert.equal(res.rows[0].count, 54, 'permissions_catalog must contain exactly 54 rows');
     } finally {
       await client.end();
     }

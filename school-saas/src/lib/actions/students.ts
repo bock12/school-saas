@@ -1,6 +1,9 @@
 'use server';
 
-import { requireServerActionAuthorization } from '@/lib/auth/server-action-guard';
+import {
+  authorizeServerAction,
+  requireServerActionAuthorization,
+} from '@/lib/auth/server-action-guard';
 import { getPgPool } from '@/lib/db/pg-fallback';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { revalidatePath } from 'next/cache';
@@ -58,32 +61,6 @@ export interface StudentFilters {
   offset?: number;
 }
 
-async function resolveTenantId(slugOrId: string): Promise<string | null> {
-  if (!slugOrId || slugOrId === 'undefined' || slugOrId === 'null') {
-    return null;
-  }
-
-  const isUuid = UUID_REGEX.test(slugOrId);
-  if (isUuid) return slugOrId;
-
-  const pool = getPgPool();
-  if (pool) {
-    const res = await pool.query(
-      'SELECT id FROM tenants WHERE slug = $1 LIMIT 1',
-      [slugOrId.toLowerCase().trim()]
-    );
-    if (res.rows.length > 0) return res.rows[0].id;
-  }
-
-  const admin = createAdminClient();
-  const { data } = await admin
-    .from('tenants')
-    .select('id')
-    .eq('slug', slugOrId.toLowerCase().trim())
-    .maybeSingle();
-  return data?.id || null;
-}
-
 function generateAdmissionNumber(): string {
   return `ADM-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 }
@@ -110,10 +87,21 @@ export async function getStudents(
   tenantSlug: string,
   filters: StudentFilters = {}
 ): Promise<{ success: boolean; data: StudentRecord[]; total: number; error?: string }> {
-  try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    if (!tenantId) return { success: false, data: [], total: 0, error: 'Tenant not found.' };
+  const authorization = await authorizeServerAction({
+    permission: 'students.records.view',
+    requestedTenantSlug: tenantSlug,
+  });
 
+  if (!authorization.ok) {
+    return { success: false, data: [], total: 0, error: authorization.error };
+  }
+
+  const tenantId = authorization.target.tenantId;
+  if (!tenantId) {
+    return { success: false, data: [], total: 0, error: 'Tenant not found.' };
+  }
+
+  try {
     const pool = getPgPool();
     if (pool) {
       const conditions: string[] = ['s.tenant_id = $1'];
@@ -176,10 +164,25 @@ export async function getStudentById(
   tenantSlug: string,
   studentId: string
 ): Promise<{ success: boolean; data?: StudentRecord; error?: string }> {
-  try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    if (!tenantId) return { success: false, error: 'Tenant not found.' };
+  const authorization = await authorizeServerAction({
+    permission: 'students.records.view',
+    requestedTenantSlug: tenantSlug,
+  });
 
+  if (!authorization.ok) {
+    return { success: false, error: authorization.error };
+  }
+
+  const tenantId = authorization.target.tenantId;
+  if (!tenantId) {
+    return { success: false, error: 'Tenant not found.' };
+  }
+
+  if (!studentId || !UUID_REGEX.test(studentId)) {
+    return { success: false, error: 'Invalid student identifier.' };
+  }
+
+  try {
     const pool = getPgPool();
     if (pool) {
       const res = await pool.query(
@@ -234,12 +237,25 @@ export async function addStudent(
     }
   }
 
+  if (sectionId && !UUID_REGEX.test(sectionId)) {
+    return { success: false, error: 'Invalid section identifier.' };
+  }
+
   try {
     const pool = getPgPool();
     const admissionNumber = payload.admission_number ?? generateAdmissionNumber();
     const gender = normalizeGender(payload.gender);
 
     if (pool) {
+      if (sectionId) {
+        const preCheck = await pool.query(
+          `SELECT id FROM sections WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+          [sectionId, tenantId]
+        );
+        if (preCheck.rows.length === 0) {
+          return { success: false, error: 'Section not found for this school.' };
+        }
+      }
       const res = await pool.query(
         `INSERT INTO students (
             tenant_id, first_name, last_name, email, phone, gender, date_of_birth,
@@ -291,7 +307,21 @@ export async function addStudent(
       return { success: true, student: normalizeStudentRecord(student) };
     }
 
-    const { data: student, error } = await createAdminClient()
+    const admin = createAdminClient();
+    if (sectionId) {
+      const { data: sectionData } = await admin
+        .from('sections')
+        .select('id')
+        .eq('id', sectionId)
+        .eq('tenant_id', tenantId)
+        .maybeSingle();
+
+      if (!sectionData) {
+        return { success: false, error: 'Section not found for this school.' };
+      }
+    }
+
+    const { data: student, error } = await admin
       .from('students')
       .insert({
         tenant_id: tenantId,
@@ -319,7 +349,8 @@ export async function addStudent(
     if (error) throw error;
 
     if (sectionId) {
-      const { data: yearData } = await createAdminClient()
+
+      const { data: yearData } = await admin
         .from('academic_years')
         .select('id')
         .eq('tenant_id', tenantId)
@@ -327,7 +358,7 @@ export async function addStudent(
         .single();
 
       if (yearData) {
-        await createAdminClient()
+        await admin
           .from('class_enrollments')
           .insert({
             tenant_id: tenantId,
@@ -432,27 +463,60 @@ export async function updateStudent(
       if (error) throw error;
     }
 
-    if (sectionId !== null) {
+    if (sectionId) {
+      if (!UUID_REGEX.test(sectionId)) {
+        return { success: false, error: 'Invalid section identifier.' };
+      }
       const admin = createAdminClient();
+      const { data: sectionData } = await admin
+        .from('sections')
+        .select('id')
+        .eq('id', sectionId)
+        .eq('tenant_id', tenantId)
+        .maybeSingle();
+
+      if (!sectionData) {
+        return { success: false, error: 'Section not found for this school.' };
+      }
+
       const { data: yearData } = await admin
         .from('academic_years')
         .select('id')
         .eq('tenant_id', tenantId)
         .eq('is_current', true)
-        .single();
+        .maybeSingle();
 
       if (yearData) {
-        await admin
+        // class_enrollments unique constraint is (student_id, section_id, academic_year_id).
+        // Update the existing enrollment for the current year if present; otherwise insert.
+        const { data: existingEnrollment } = await admin
           .from('class_enrollments')
-          .upsert(
-            {
+          .select('id, section_id')
+          .eq('tenant_id', tenantId)
+          .eq('student_id', studentId)
+          .eq('academic_year_id', yearData.id)
+          .maybeSingle();
+
+        if (existingEnrollment) {
+          if (existingEnrollment.section_id !== sectionId) {
+            const { error: enrollUpdateError } = await admin
+              .from('class_enrollments')
+              .update({ section_id: sectionId })
+              .eq('id', existingEnrollment.id)
+              .eq('tenant_id', tenantId);
+            if (enrollUpdateError) throw enrollUpdateError;
+          }
+        } else {
+          const { error: enrollInsertError } = await admin
+            .from('class_enrollments')
+            .insert({
               tenant_id: tenantId,
               student_id: studentId,
               section_id: sectionId,
               academic_year_id: yearData.id,
-            },
-            { onConflict: 'student_id,academic_year_id' }
-          );
+            });
+          if (enrollInsertError) throw enrollInsertError;
+        }
       }
     }
 

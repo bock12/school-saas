@@ -348,16 +348,32 @@ describe('Canonical Authorization Contract — Matrix-Driven Verification', () =
       'platform.leads.manage',
     ];
 
-    test('canonical catalog contains exactly 46 permissions (33 Phase 3A + 6 Phase 3C + 6 ADR-0004 + 1 ADR-0005)', () => {
+    const EXAM_CATEGORIES_PERMISSIONS: CanonicalPermission[] = [
+      'exams.categories.manage',
+    ];
+
+    const GRAD_001_PERMISSIONS: CanonicalPermission[] = [
+      'graduation.policies.manage',
+      'graduation.sessions.manage',
+      'graduation.eligibility.verify',
+      'graduation.clearance.manage',
+      'graduation.decisions.approve',
+      'graduation.records.view',
+      'graduation.certificates.issue',
+    ];
+
+    test('canonical catalog contains exactly 54 permissions (33 Phase 3A + 6 Phase 3C + 6 ADR-0004 + 1 ADR-0005 + 1 exams.categories.manage + 7 GRAD-001)', () => {
       assert.equal(
         CANONICAL_PERMISSIONS.length,
-        46,
-        `Expected exactly 46 canonical permissions, but found ${CANONICAL_PERMISSIONS.length}`
+        54,
+        `Expected exactly 54 canonical permissions, but found ${CANONICAL_PERMISSIONS.length}`
       );
       assert.equal(PHASE_3A_PERMISSIONS.length, 33);
       assert.equal(PHASE_3C_NEW_PERMISSIONS.length, 6);
       assert.equal(ADR_0004_COMMUNICATIONS_PERMISSIONS.length, 6);
       assert.equal(ADR_0005_LEADS_PERMISSIONS.length, 1);
+      assert.equal(EXAM_CATEGORIES_PERMISSIONS.length, 1);
+      assert.equal(GRAD_001_PERMISSIONS.length, 7);
 
       // Verify every Phase 3A permission is present
       for (const p3aPerm of PHASE_3A_PERMISSIONS) {
@@ -388,6 +404,83 @@ describe('Canonical Authorization Contract — Matrix-Driven Verification', () =
         assert.ok(
           CANONICAL_PERMISSIONS.includes(leadsPerm),
           `Missing ADR-0005 permission: ${leadsPerm}`
+        );
+      }
+
+      // Verify exams.categories.manage is present and properly scoped
+      for (const examCatPerm of EXAM_CATEGORIES_PERMISSIONS) {
+        assert.ok(
+          CANONICAL_PERMISSIONS.includes(examCatPerm),
+          `Missing exams category permission: ${examCatPerm}`
+        );
+      }
+
+      // Verify GRAD-001 permissions are present
+      for (const gradPerm of GRAD_001_PERMISSIONS) {
+        assert.ok(
+          CANONICAL_PERMISSIONS.includes(gradPerm),
+          `Missing GRAD-001 permission: ${gradPerm}`
+        );
+      }
+    });
+
+    test('exams.categories.manage is granted to executive admins, exam_officer, and vice_principal; denied to base teacher, student, parent, and instructional/pastoral assignments', () => {
+      const def = getPermissionDefinition('exams.categories.manage');
+      assert.equal(def.canonicalScope, 'school');
+      assert.deepEqual(def.allowedScopes, ['platform', 'organization', 'school']);
+
+      for (const role of ['super_admin', 'org_admin', 'school_admin'] as BaseRole[]) {
+        assert.ok(
+          getBaseRoleGrants(role).some((g) => g.permission === 'exams.categories.manage'),
+          `Base role [${role}] MUST hold exams.categories.manage`
+        );
+      }
+
+      for (const role of ['teacher', 'student', 'parent'] as BaseRole[]) {
+        assert.equal(
+          getBaseRoleGrants(role).some((g) => g.permission === 'exams.categories.manage'),
+          false,
+          `Base role [${role}] must NEVER hold exams.categories.manage`
+        );
+      }
+
+      for (const asg of ['exam_officer', 'vice_principal'] as StaffAssignmentType[]) {
+        assert.ok(
+          getAssignmentGrants(asg).some(
+            (g) => g.permission === 'exams.categories.manage' && g.scope === 'school'
+          ),
+          `Staff assignment [${asg}] MUST hold exams.categories.manage at school scope`
+        );
+      }
+
+      for (const asg of ['hod', 'form_master', 'subject_teacher', 'assistant_teacher'] as StaffAssignmentType[]) {
+        assert.equal(
+          getAssignmentGrants(asg).some((g) => g.permission === 'exams.categories.manage'),
+          false,
+          `Staff assignment [${asg}] must NEVER hold exams.categories.manage`
+        );
+      }
+    });
+
+    test('GRAD-001 graduation.decisions.approve is strictly denied to exam_officer, vice_principal, hod, form_master, teacher, student, and parent', () => {
+      for (const role of ['super_admin', 'org_admin', 'school_admin'] as BaseRole[]) {
+        assert.ok(
+          getBaseRoleGrants(role).some((g) => g.permission === 'graduation.decisions.approve'),
+          `Executive role [${role}] must hold graduation.decisions.approve`
+        );
+      }
+      for (const role of ['teacher', 'student', 'parent'] as BaseRole[]) {
+        assert.equal(
+          getBaseRoleGrants(role).some((g) => g.permission === 'graduation.decisions.approve'),
+          false,
+          `Base role [${role}] must NOT hold graduation.decisions.approve`
+        );
+      }
+      for (const asg of STAFF_ASSIGNMENT_TYPES) {
+        assert.equal(
+          getAssignmentGrants(asg).some((g) => g.permission === 'graduation.decisions.approve'),
+          false,
+          `Staff assignment [${asg}] must NOT hold graduation.decisions.approve`
         );
       }
     });

@@ -58,6 +58,13 @@ export const CANONICAL_PERMISSIONS = [
   'communications.broadcast.send',
   'communications.broadcast.view',
   'platform.leads.manage',
+  'graduation.policies.manage',
+  'graduation.sessions.manage',
+  'graduation.eligibility.verify',
+  'graduation.clearance.manage',
+  'graduation.decisions.approve',
+  'graduation.records.view',
+  'graduation.certificates.issue',
 ] as const;
 
 export type CanonicalPermission = (typeof CANONICAL_PERMISSIONS)[number];
@@ -539,6 +546,69 @@ export const PERMISSIONS_CATALOG: Readonly<Record<CanonicalPermission, Permissio
     canonicalScope: 'platform',
     allowedScopes: ['platform'],
   },
+  'graduation.policies.manage': {
+    key: 'graduation.policies.manage',
+    module: 'graduation',
+    resource: 'policies',
+    action: 'manage',
+    description: 'Configure academic stage completion points, promotion policies, and formal graduation rules',
+    canonicalScope: 'school',
+    allowedScopes: ['platform', 'organization', 'school'],
+  },
+  'graduation.sessions.manage': {
+    key: 'graduation.sessions.manage',
+    module: 'graduation',
+    resource: 'sessions',
+    action: 'manage',
+    description: 'Create and manage graduation sessions, candidate rosters, and ceremony schedules',
+    canonicalScope: 'school',
+    allowedScopes: ['platform', 'organization', 'school'],
+  },
+  'graduation.eligibility.verify': {
+    key: 'graduation.eligibility.verify',
+    module: 'graduation',
+    resource: 'eligibility',
+    action: 'verify',
+    description: 'Verify automated academic completion and graduation eligibility assessments and flag exceptions',
+    canonicalScope: 'school',
+    allowedScopes: ['platform', 'organization', 'school', 'department'],
+  },
+  'graduation.clearance.manage': {
+    key: 'graduation.clearance.manage',
+    module: 'graduation',
+    resource: 'clearance',
+    action: 'manage',
+    description: 'Record and update financial, library, laboratory, and administrative clearance decisions',
+    canonicalScope: 'school',
+    allowedScopes: ['platform', 'organization', 'school'],
+  },
+  'graduation.decisions.approve': {
+    key: 'graduation.decisions.approve',
+    module: 'graduation',
+    resource: 'decisions',
+    action: 'approve',
+    description: 'Give final approval, deferral, or finalization to academic completion and formal graduation decisions',
+    canonicalScope: 'school',
+    allowedScopes: ['platform', 'organization', 'school'],
+  },
+  'graduation.records.view': {
+    key: 'graduation.records.view',
+    module: 'graduation',
+    resource: 'records',
+    action: 'view',
+    description: 'View academic cycle completion records, formal graduation registers, and certificate history',
+    canonicalScope: 'school',
+    allowedScopes: ['platform', 'organization', 'school', 'department', 'class', 'self'],
+  },
+  'graduation.certificates.issue': {
+    key: 'graduation.certificates.issue',
+    module: 'graduation',
+    resource: 'certificates',
+    action: 'issue',
+    description: 'Issue, reissue, or revoke official graduation and completion certificates',
+    canonicalScope: 'school',
+    allowedScopes: ['platform', 'organization', 'school'],
+  },
 };
 
 // ----------------------------------------------------------------------------
@@ -611,6 +681,13 @@ export const BASE_ROLE_PERMISSIONS: Readonly<Record<BaseRole, readonly BaseRoleG
     { permission: 'communications.rules.manage', scope: 'school' },
     { permission: 'communications.broadcast.view', scope: 'school' },
     { permission: 'communications.broadcast.send', scope: 'school' },
+    { permission: 'graduation.policies.manage', scope: 'school' },
+    { permission: 'graduation.sessions.manage', scope: 'school' },
+    { permission: 'graduation.eligibility.verify', scope: 'school' },
+    { permission: 'graduation.clearance.manage', scope: 'school' },
+    { permission: 'graduation.decisions.approve', scope: 'school' },
+    { permission: 'graduation.records.view', scope: 'school' },
+    { permission: 'graduation.certificates.issue', scope: 'school' },
   ],
 
   /**
@@ -663,6 +740,13 @@ export const BASE_ROLE_PERMISSIONS: Readonly<Record<BaseRole, readonly BaseRoleG
     { permission: 'communications.rules.manage', scope: 'school' },
     { permission: 'communications.broadcast.view', scope: 'school' },
     { permission: 'communications.broadcast.send', scope: 'school' },
+    { permission: 'graduation.policies.manage', scope: 'school' },
+    { permission: 'graduation.sessions.manage', scope: 'school' },
+    { permission: 'graduation.eligibility.verify', scope: 'school' },
+    { permission: 'graduation.clearance.manage', scope: 'school' },
+    { permission: 'graduation.decisions.approve', scope: 'school' },
+    { permission: 'graduation.records.view', scope: 'school' },
+    { permission: 'graduation.certificates.issue', scope: 'school' },
   ],
 
   /**
@@ -691,6 +775,7 @@ export const BASE_ROLE_PERMISSIONS: Readonly<Record<BaseRole, readonly BaseRoleG
     { permission: 'finance.invoices.view', scope: 'self' },
     { permission: 'notifications.self.view', scope: 'self' },
     { permission: 'notifications.self.manage', scope: 'self' },
+    { permission: 'graduation.records.view', scope: 'self' },
   ],
 
   /**
@@ -707,6 +792,7 @@ export const BASE_ROLE_PERMISSIONS: Readonly<Record<BaseRole, readonly BaseRoleG
     { permission: 'finance.invoices.view', scope: 'self' },
     { permission: 'notifications.self.view', scope: 'self' },
     { permission: 'notifications.self.manage', scope: 'self' },
+    { permission: 'graduation.records.view', scope: 'self' },
   ],
 };
 
@@ -742,6 +828,8 @@ export const FUNCTIONAL_ASSIGNMENT_PERMISSIONS: Readonly<
     { permission: 'staff.directory.view', scope: 'school', assignmentType: 'hod' },
     { permission: 'staff.allocations.manage', scope: 'department', assignmentType: 'hod' },
     { permission: 'communications.broadcast.view', scope: 'school', assignmentType: 'hod' },
+    { permission: 'graduation.eligibility.verify', scope: 'department', assignmentType: 'hod' },
+    { permission: 'graduation.records.view', scope: 'department', assignmentType: 'hod' },
   ],
 
   /**
@@ -757,6 +845,7 @@ export const FUNCTIONAL_ASSIGNMENT_PERMISSIONS: Readonly<
     { permission: 'attendance.records.view', scope: 'class', assignmentType: 'form_master' },
     { permission: 'exams.results.view', scope: 'class', assignmentType: 'form_master' },
     { permission: 'staff.directory.view', scope: 'school', assignmentType: 'form_master' },
+    { permission: 'graduation.records.view', scope: 'class', assignmentType: 'form_master' },
   ],
 
   /**
@@ -821,6 +910,9 @@ export const FUNCTIONAL_ASSIGNMENT_PERMISSIONS: Readonly<
     { permission: 'communications.rules.manage', scope: 'school', assignmentType: 'exam_officer' },
     { permission: 'communications.broadcast.send', scope: 'school', assignmentType: 'exam_officer' },
     { permission: 'communications.broadcast.view', scope: 'school', assignmentType: 'exam_officer' },
+    { permission: 'graduation.sessions.manage', scope: 'school', assignmentType: 'exam_officer' },
+    { permission: 'graduation.eligibility.verify', scope: 'school', assignmentType: 'exam_officer' },
+    { permission: 'graduation.records.view', scope: 'school', assignmentType: 'exam_officer' },
   ],
 
   /**
@@ -848,6 +940,8 @@ export const FUNCTIONAL_ASSIGNMENT_PERMISSIONS: Readonly<
     { permission: 'staff.directory.view', scope: 'school', assignmentType: 'vice_principal' },
     { permission: 'staff.allocations.manage', scope: 'school', assignmentType: 'vice_principal' },
     { permission: 'communications.broadcast.view', scope: 'school', assignmentType: 'vice_principal' },
+    { permission: 'graduation.eligibility.verify', scope: 'school', assignmentType: 'vice_principal' },
+    { permission: 'graduation.records.view', scope: 'school', assignmentType: 'vice_principal' },
   ],
 };
 
