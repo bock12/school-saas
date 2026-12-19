@@ -166,10 +166,13 @@ export async function getSubjectOfferings(
     status?: string;
   } = {}
 ): Promise<{ success: boolean; data: SubjectOfferingRecord[]; error?: string }> {
-  try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    if (!tenantId) return { success: false, data: [], error: 'Tenant not found.' };
+  const authorization = await requireServerActionAuthorization({
+    permission: 'staff.allocations.manage',
+    requestedTenantSlug: tenantSlug,
+  });
+  const tenantId = authorization.target.tenantId;
 
+  try {
     const pool = getPgPool();
     if (pool) {
       const conditions = ['so.tenant_id = $1'];
@@ -214,7 +217,7 @@ export async function getSubjectOfferings(
     }
 
     // Supabase fallback
-    const query = createAdminClient()
+    const query = authorization.supabase
       .from('subject_offerings')
       .select(`*, subjects(name, code), sections(name), classes(name), academic_years(name), terms(name), curriculum_streams(name), teachers(first_name, last_name), assistant_teachers:assistant_teacher_id(first_name, last_name)`, { count: 'exact' })
       .eq('tenant_id', tenantId)
@@ -529,6 +532,12 @@ export async function getTeacherWorkload(
   teacherId: string,
   academicYearId: string
 ): Promise<{ success: boolean; data?: { total_periods: number; offering_count: number }; error?: string }> {
+  const authorization = await requireServerActionAuthorization({
+    permission: 'staff.allocations.manage',
+    requestedTenantSlug: tenantSlug,
+  });
+  const tenantId = authorization.target.tenantId;
+
   try {
     const pool = getPgPool();
     if (!pool) return { success: false, error: 'Database unavailable.' };
@@ -538,8 +547,9 @@ export async function getTeacherWorkload(
           COALESCE(SUM(periods_per_week), 0) AS total_periods,
           COUNT(*) AS offering_count
         FROM subject_offerings
-        WHERE teacher_id = $1 AND academic_year_id = $2 AND status = 'active'`,
-      [teacherId, academicYearId]
+        WHERE teacher_id = $1 AND academic_year_id = $2
+          AND tenant_id = $3 AND status = 'active'`,
+      [teacherId, academicYearId, tenantId]
     );
 
     return {
@@ -563,10 +573,13 @@ export async function getAllocationMatrix(
   academicYearId: string,
   termId?: string
 ): Promise<{ success: boolean; data: AllocationMatrixRow[]; sections: { id: string; name: string; class_name: string }[]; error?: string }> {
-  try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    if (!tenantId) return { success: false, data: [], sections: [], error: 'Tenant not found.' };
+  const authorization = await requireServerActionAuthorization({
+    permission: 'staff.allocations.manage',
+    requestedTenantSlug: tenantSlug,
+  });
+  const tenantId = authorization.target.tenantId;
 
+  try {
     const pool = getPgPool();
     if (!pool) return { success: false, data: [], sections: [], error: 'Database unavailable.' };
 
@@ -679,10 +692,13 @@ export async function getTeacherQualifications(
   tenantSlug: string,
   teacherId: string
 ): Promise<{ success: boolean; data: { subject_id: string; subject_name: string; qualification_level?: string; is_primary: boolean }[]; error?: string }> {
-  try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    if (!tenantId) return { success: false, data: [], error: 'Tenant not found.' };
+  const authorization = await requireServerActionAuthorization({
+    permission: 'staff.allocations.manage',
+    requestedTenantSlug: tenantSlug,
+  });
+  const tenantId = authorization.target.tenantId;
 
+  try {
     const pool = getPgPool();
     if (!pool) return { success: false, data: [], error: 'Database unavailable.' };
 
@@ -747,10 +763,13 @@ export async function getUnassignedSubjects(
   tenantSlug: string,
   academicYearId: string
 ): Promise<{ success: boolean; data: { subject_id: string; subject_name: string; subject_code?: string }[]; error?: string }> {
-  try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    if (!tenantId) return { success: false, data: [], error: 'Tenant not found.' };
+  const authorization = await requireServerActionAuthorization({
+    permission: 'staff.allocations.manage',
+    requestedTenantSlug: tenantSlug,
+  });
+  const tenantId = authorization.target.tenantId;
 
+  try {
     const pool = getPgPool();
     if (!pool) return { success: false, data: [], error: 'Database unavailable.' };
 
@@ -845,10 +864,13 @@ export async function getTermOfferings(
     status?: string;
   } = {}
 ): Promise<{ success: boolean; data: TermOfferingRecord[]; error?: string }> {
-  try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    if (!tenantId) return { success: false, data: [], error: 'Tenant not found.' };
+  const authorization = await requireServerActionAuthorization({
+    permission: 'staff.allocations.manage',
+    requestedTenantSlug: tenantSlug,
+  });
+  const tenantId = authorization.target.tenantId;
 
+  try {
     const pool = getPgPool();
     if (!pool) return { success: false, data: [], error: 'Database unavailable.' };
 
@@ -1011,12 +1033,28 @@ export async function getTeacherTermWorkloadDetailed(
   teacherId: string,
   termId: string
 ): Promise<{ success: boolean; data?: { total_periods: number; offering_count: number; is_overloaded: boolean }; error?: string }> {
+  const authorization = await requireServerActionAuthorization({
+    permission: 'staff.allocations.manage',
+    requestedTenantSlug: tenantSlug,
+  });
+  const tenantId = authorization.target.tenantId;
+
   try {
     const pool = getPgPool();
     if (!pool) return { success: false, error: 'Database unavailable.' };
 
+    const ownership = await pool.query(
+      `SELECT
+         EXISTS (SELECT 1 FROM teachers WHERE id = $1 AND tenant_id = $3) AS teacher_exists,
+         EXISTS (SELECT 1 FROM terms WHERE id = $2 AND tenant_id = $3) AS term_exists`,
+      [teacherId, termId, tenantId]
+    );
+    if (!ownership.rows[0]?.teacher_exists || !ownership.rows[0]?.term_exists) {
+      return { success: false, error: 'Teacher or term not found in the authorized school.' };
+    }
+
     const res = await pool.query(
-      `SELECT total_periods, offering_count, is_overloaded
+      `SELECT total_periods, offering_count, would_exceed_max AS is_overloaded
        FROM get_teacher_term_workload($1, $2, NULL)`,
       [teacherId, termId]
     );
