@@ -116,6 +116,59 @@ export interface AllocationMatrixRow {
   }[];
 }
 
+type SubjectOfferingReferences = {
+  academic_year_id: string;
+  term_id?: string | null;
+  subject_id: string;
+  section_id: string;
+  stream_id?: string | null;
+  teacher_id?: string | null;
+  assistant_teacher_id?: string | null;
+  curriculum_version_id?: string | null;
+};
+
+async function validateSubjectOfferingReferences(
+  pool: NonNullable<ReturnType<typeof getPgPool>>,
+  tenantId: string,
+  refs: SubjectOfferingReferences,
+): Promise<boolean> {
+  const result = await pool.query(
+    `SELECT
+       EXISTS (SELECT 1 FROM academic_years WHERE id = $2 AND tenant_id = $1) AS academic_year_valid,
+       ($3::uuid IS NULL OR EXISTS (
+         SELECT 1 FROM terms WHERE id = $3 AND tenant_id = $1 AND academic_year_id = $2
+       )) AS term_valid,
+       EXISTS (SELECT 1 FROM subjects WHERE id = $4 AND tenant_id = $1) AS subject_valid,
+       EXISTS (SELECT 1 FROM sections WHERE id = $5 AND tenant_id = $1) AS section_valid,
+       ($6::uuid IS NULL OR EXISTS (
+         SELECT 1 FROM curriculum_streams WHERE id = $6 AND tenant_id = $1
+       )) AS stream_valid,
+       ($7::uuid IS NULL OR EXISTS (
+         SELECT 1 FROM teachers WHERE id = $7 AND tenant_id = $1
+       )) AS teacher_valid,
+       ($8::uuid IS NULL OR EXISTS (
+         SELECT 1 FROM teachers WHERE id = $8 AND tenant_id = $1
+       )) AS assistant_teacher_valid,
+       ($9::uuid IS NULL OR EXISTS (
+         SELECT 1 FROM curriculum_versions
+         WHERE id = $9 AND tenant_id = $1 AND subject_id = $4 AND academic_year_id = $2
+       )) AS curriculum_version_valid`,
+    [
+      tenantId,
+      refs.academic_year_id,
+      refs.term_id ?? null,
+      refs.subject_id,
+      refs.section_id,
+      refs.stream_id ?? null,
+      refs.teacher_id ?? null,
+      refs.assistant_teacher_id ?? null,
+      refs.curriculum_version_id ?? null,
+    ],
+  );
+
+  return Object.values(result.rows[0] ?? {}).every((value) => value === true);
+}
+
 async function resolveUserId(): Promise<string | null> {
   try {
     const { createClient } = await import('@/lib/supabase/server');
@@ -244,6 +297,20 @@ export async function createSubjectOffering(
 
     const userId = await resolveUserId();
 
+    const referencesValid = await validateSubjectOfferingReferences(pool, tenantId, {
+      academic_year_id: payload.academic_year_id,
+      term_id: payload.term_id,
+      subject_id: payload.subject_id,
+      section_id: payload.section_id,
+      stream_id: payload.stream_id,
+      teacher_id: payload.teacher_id,
+      assistant_teacher_id: payload.assistant_teacher_id,
+      curriculum_version_id: payload.curriculum_version_id,
+    });
+    if (!referencesValid) {
+      return { success: false, error: 'One or more referenced academic resources do not belong to the authorized school.' };
+    }
+
     let isOverloaded = false;
 
     // Validate teacher workload if teacher is assigned (Option B: Warn but allow)
@@ -366,16 +433,36 @@ export async function updateSubjectOffering(
 
     const userId = await resolveUserId();
 
+    const current = await pool.query(
+      `SELECT academic_year_id, term_id, subject_id, section_id, stream_id,
+              periods_per_week, teacher_id, assistant_teacher_id, curriculum_version_id
+       FROM subject_offerings
+       WHERE id = $1 AND tenant_id = $2`,
+      [offeringId, tenantId]
+    );
+    if (current.rows.length === 0) {
+      return { success: false, error: 'Offering not found.' };
+    }
+
+    const existing = current.rows[0];
+    const referencesValid = await validateSubjectOfferingReferences(pool, tenantId, {
+      academic_year_id: existing.academic_year_id,
+      term_id: existing.term_id,
+      subject_id: existing.subject_id,
+      section_id: existing.section_id,
+      stream_id: existing.stream_id,
+      teacher_id: payload.teacher_id !== undefined ? payload.teacher_id : existing.teacher_id,
+      assistant_teacher_id: payload.assistant_teacher_id !== undefined ? payload.assistant_teacher_id : existing.assistant_teacher_id,
+      curriculum_version_id: payload.curriculum_version_id !== undefined ? payload.curriculum_version_id : existing.curriculum_version_id,
+    });
+    if (!referencesValid) {
+      return { success: false, error: 'One or more referenced academic resources do not belong to the authorized school.' };
+    }
+
     let isOverloaded = false;
 
     // Re-validate workload if changing teacher or changing periods
     if (payload.teacher_id !== undefined && payload.teacher_id !== null) {
-      const current = await pool.query(
-        `SELECT academic_year_id, periods_per_week, teacher_id
-         FROM subject_offerings
-         WHERE id = $1 AND tenant_id = $2`,
-        [offeringId, tenantId]
-      );
       if (current.rows.length > 0) {
         const workload = await getTeacherWorkload(tenantSlug, payload.teacher_id, current.rows[0].academic_year_id);
         if (workload.success && workload.data) {
