@@ -13,7 +13,7 @@ active_task:
   title: "Phase 3D Cohort 3D-2: Post-merge verification"
   branch: main
   target_migration: null
-  canonical_permissions: 46
+  canonical_permissions: 47
 last_completed_task:
   id: TASK-0007-PHASE-3D-COHORT-1
   status: MERGED_ON_MAIN
@@ -90,3 +90,5 @@ protocol:
     - ACTIVE
     - BLOCKED
     - COMPLETED
+
+# Updated 2026-12-19: current TypeScript registry verified at 47 permissions; earlier 46 count is historical.
