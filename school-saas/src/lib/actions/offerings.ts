@@ -2,7 +2,6 @@
 
 import { requireServerActionAuthorization } from '@/lib/auth/server-action-guard';
 import { getPgPool } from '@/lib/db/pg-fallback';
-import { createAdminClient } from '@/lib/supabase/admin';
 import { revalidatePath } from 'next/cache';
 
 // ─────────────────────────────────────────────────────────────
@@ -115,29 +114,6 @@ export interface AllocationMatrixRow {
     is_form_tutor?: boolean;
     overload_flag?: boolean;
   }[];
-}
-
-// ─────────────────────────────────────────────────────────────
-// Helper: resolve tenant UUID
-// ─────────────────────────────────────────────────────────────
-
-async function resolveTenantId(slugOrId: string): Promise<string | null> {
-  // Fail closed - require valid tenant identifier
-  if (!slugOrId || slugOrId === 'undefined' || slugOrId === 'null') {
-    return null;
-  }
-
-  const pool = getPgPool();
-  if (pool) {
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(slugOrId);
-    if (isUuid) return slugOrId;
-    const res = await pool.query('SELECT id FROM tenants WHERE slug = $1 LIMIT 1', [slugOrId.toLowerCase().trim()]);
-    return res.rows[0]?.id || null;
-  }
-
-  const admin = createAdminClient();
-  const { data } = await admin.from('tenants').select('id').eq('slug', slugOrId.toLowerCase().trim()).maybeSingle();
-  return data?.id || null;
 }
 
 async function resolveUserId(): Promise<string | null> {
