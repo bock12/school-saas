@@ -421,10 +421,9 @@ describe('Canonical Authorization Contract — Matrix-Driven Verification', () =
       const adminRoles: BaseRole[] = ['super_admin', 'org_admin', 'school_admin'];
       const deniedRoles: BaseRole[] = ['teacher', 'student', 'parent'];
       for (const role of adminRoles) {
-        assert.ok(
-          getBaseRoleGrants(role).some((grant) => grant.permission === 'calendar.events.manage' && grant.scope === 'platform' || grant.permission === 'calendar.events.manage' && grant.scope === 'school'),
-          `${role} must hold calendar.events.manage`,
-        );
+        const grant = getBaseRoleGrants(role).find((item) => item.permission === 'calendar.events.manage');
+        assert.ok(grant, `${role} must hold calendar.events.manage`);
+        assert.equal(grant.scope, role === 'super_admin' ? 'platform' : 'school');
       }
       for (const role of deniedRoles) {
         assert.equal(
