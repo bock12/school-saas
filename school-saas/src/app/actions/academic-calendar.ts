@@ -1,6 +1,5 @@
 'use server';
 
-import { createClient } from '@/lib/supabase/server';
 import { requireServerActionAuthorization } from '@/lib/auth/server-action-guard';
 import { getPgPool } from '@/lib/db/pg-fallback';
 import { revalidatePath } from 'next/cache';
@@ -59,22 +58,6 @@ function formatIsoStr(d: any): string {
   return String(d);
 }
 
-async function resolveTenantId(slugOrId?: string | null): Promise<string | null> {
-  if (!slugOrId || slugOrId === 'undefined' || slugOrId === 'null') return null;
-
-  const supabase = await createClient();
-  const normalized = slugOrId.toLowerCase().trim();
-  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(normalized);
-
-  const query = supabase
-    .from('tenants')
-    .select('id')
-    .eq(isUuid ? 'id' : 'slug', normalized)
-    .maybeSingle();
-
-  const { data } = await query;
-  return data?.id || null;
-}
 
 function cleanUuid(id?: string | null): string | null {
   if (!id || typeof id !== 'string') return null;
@@ -95,13 +78,14 @@ export async function getAcademicCalendarEvents(
     year?: number;
   }
 ): Promise<{ success: boolean; data: AcademicCalendarEvent[]; error?: string }> {
-  try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    const supabase = await createClient();
-    if (!tenantId) {
-      return { success: false, data: [], error: 'Tenant not found.' };
-    }
+  const authorization = await requireServerActionAuthorization({
+    permission: 'calendar.events.manage',
+    requestedTenantSlug: tenantSlug,
+  });
+  const tenantId = authorization.target.tenantId;
+  const supabase = authorization.supabase;
 
+  try {
     const sessRes = await getAcademicSessions(tenantSlug);
     const activeSession = sessRes.data?.find((s) => s.is_current) || sessRes.data?.[0];
 
