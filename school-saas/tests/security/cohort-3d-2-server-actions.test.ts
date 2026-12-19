@@ -9,6 +9,7 @@ const ACTIONS = [
   'src/app/[tenant]/admin/parents/actions.ts',
   'src/app/[tenant]/admin/classes/actions.ts',
   'src/app/[tenant]/admin/bursary/actions.ts',
+  'src/lib/actions/students.ts',
   'src/lib/actions/subjects.ts',
   'src/app/actions/curriculum.ts',
   'src/lib/actions/offerings.ts',
