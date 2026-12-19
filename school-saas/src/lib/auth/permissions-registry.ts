@@ -79,6 +79,8 @@ export const CANONICAL_PERMISSIONS = [
   'documents.records.manage',
   'documents.records.verify',
   'documents.records.archive',
+  'discipline.records.view',
+  'discipline.records.manage',
 ] as const;
 
 export type CanonicalPermission = (typeof CANONICAL_PERMISSIONS)[number];
@@ -749,6 +751,24 @@ export const PERMISSIONS_CATALOG: Readonly<Record<CanonicalPermission, Permissio
     canonicalScope: 'school',
     allowedScopes: ['platform', 'organization', 'school'],
   },
+  'discipline.records.view': {
+    key: 'discipline.records.view',
+    module: 'discipline',
+    resource: 'records',
+    action: 'view',
+    description: 'View student discipline records, incident reports, and violation history',
+    canonicalScope: 'school',
+    allowedScopes: ['platform', 'organization', 'school'],
+  },
+  'discipline.records.manage': {
+    key: 'discipline.records.manage',
+    module: 'discipline',
+    resource: 'records',
+    action: 'manage',
+    description: 'Create, update, and resolve student discipline incidents and sanctions',
+    canonicalScope: 'school',
+    allowedScopes: ['platform', 'organization', 'school'],
+  },
 };
 
 // ----------------------------------------------------------------------------
@@ -841,6 +861,8 @@ export const BASE_ROLE_PERMISSIONS: Readonly<Record<BaseRole, readonly BaseRoleG
     { permission: 'documents.records.manage', scope: 'school' },
     { permission: 'documents.records.verify', scope: 'school' },
     { permission: 'documents.records.archive', scope: 'school' },
+    { permission: 'discipline.records.view', scope: 'school' },
+    { permission: 'discipline.records.manage', scope: 'school' },
   ],
 
   /**
@@ -914,6 +936,8 @@ export const BASE_ROLE_PERMISSIONS: Readonly<Record<BaseRole, readonly BaseRoleG
     { permission: 'documents.records.manage', scope: 'school' },
     { permission: 'documents.records.verify', scope: 'school' },
     { permission: 'documents.records.archive', scope: 'school' },
+    { permission: 'discipline.records.view', scope: 'school' },
+    { permission: 'discipline.records.manage', scope: 'school' },
   ],
 
   /**
