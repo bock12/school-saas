@@ -348,16 +348,21 @@ describe('Canonical Authorization Contract — Matrix-Driven Verification', () =
       'platform.leads.manage',
     ];
 
-    test('canonical catalog contains exactly 46 permissions (33 Phase 3A + 6 Phase 3C + 6 ADR-0004 + 1 ADR-0005)', () => {
+    const EXAM_CATEGORIES_PERMISSION: CanonicalPermission[] = [
+      'exams.categories.manage',
+    ];
+
+    test('canonical catalog contains exactly 47 permissions (33 Phase 3A + 6 Phase 3C + 6 ADR-0004 + 1 ADR-0005 + 1 exam category)', () => {
       assert.equal(
         CANONICAL_PERMISSIONS.length,
-        46,
-        `Expected exactly 46 canonical permissions, but found ${CANONICAL_PERMISSIONS.length}`
+        47,
+        `Expected exactly 47 canonical permissions, but found ${CANONICAL_PERMISSIONS.length}`
       );
       assert.equal(PHASE_3A_PERMISSIONS.length, 33);
       assert.equal(PHASE_3C_NEW_PERMISSIONS.length, 6);
       assert.equal(ADR_0004_COMMUNICATIONS_PERMISSIONS.length, 6);
       assert.equal(ADR_0005_LEADS_PERMISSIONS.length, 1);
+      assert.equal(EXAM_CATEGORIES_PERMISSION.length, 1);
 
       // Verify every Phase 3A permission is present
       for (const p3aPerm of PHASE_3A_PERMISSIONS) {
@@ -388,6 +393,13 @@ describe('Canonical Authorization Contract — Matrix-Driven Verification', () =
         assert.ok(
           CANONICAL_PERMISSIONS.includes(leadsPerm),
           `Missing ADR-0005 permission: ${leadsPerm}`
+        );
+      }
+
+      for (const examPermission of EXAM_CATEGORIES_PERMISSION) {
+        assert.ok(
+          CANONICAL_PERMISSIONS.includes(examPermission),
+          `Missing exam category permission: ${examPermission}`
         );
       }
     });

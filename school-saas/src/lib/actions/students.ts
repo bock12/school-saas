@@ -58,32 +58,6 @@ export interface StudentFilters {
   offset?: number;
 }
 
-async function resolveTenantId(slugOrId: string): Promise<string | null> {
-  if (!slugOrId || slugOrId === 'undefined' || slugOrId === 'null') {
-    return null;
-  }
-
-  const isUuid = UUID_REGEX.test(slugOrId);
-  if (isUuid) return slugOrId;
-
-  const pool = getPgPool();
-  if (pool) {
-    const res = await pool.query(
-      'SELECT id FROM tenants WHERE slug = $1 LIMIT 1',
-      [slugOrId.toLowerCase().trim()]
-    );
-    if (res.rows.length > 0) return res.rows[0].id;
-  }
-
-  const admin = createAdminClient();
-  const { data } = await admin
-    .from('tenants')
-    .select('id')
-    .eq('slug', slugOrId.toLowerCase().trim())
-    .maybeSingle();
-  return data?.id || null;
-}
-
 function generateAdmissionNumber(): string {
   return `ADM-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 }
@@ -111,8 +85,11 @@ export async function getStudents(
   filters: StudentFilters = {}
 ): Promise<{ success: boolean; data: StudentRecord[]; total: number; error?: string }> {
   try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    if (!tenantId) return { success: false, data: [], total: 0, error: 'Tenant not found.' };
+    const authorization = await requireServerActionAuthorization({
+      permission: 'students.records.view',
+      requestedTenantSlug: tenantSlug,
+    });
+    const tenantId = authorization.target.tenantId;
 
     const pool = getPgPool();
     if (pool) {
@@ -177,8 +154,11 @@ export async function getStudentById(
   studentId: string
 ): Promise<{ success: boolean; data?: StudentRecord; error?: string }> {
   try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    if (!tenantId) return { success: false, error: 'Tenant not found.' };
+    const authorization = await requireServerActionAuthorization({
+      permission: 'students.records.view',
+      requestedTenantSlug: tenantSlug,
+    });
+    const tenantId = authorization.target.tenantId;
 
     const pool = getPgPool();
     if (pool) {
