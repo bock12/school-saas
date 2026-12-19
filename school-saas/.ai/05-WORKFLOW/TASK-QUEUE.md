@@ -35,7 +35,7 @@ Implement and verify database-level Row Level Security (RLS) policies, cross-ten
 ## TASK-0007 — Canonical RBAC & Permission Architecture
 **Status:** ACTIVE — Phase 3D post-merge verification · **Priority:** High · **Owner:** ChatGPT / Architecture Supervision · **Implementation:** Gemini/Antigravity
 
-The canonical permission catalog is now 46 permissions. Phase 3D follows the approved sequential charter in `.ai/05-WORKFLOW/TASK-0007-PHASE-3D-DISCOVERY.md`.
+The canonical permission catalog contained 46 permissions at the earlier Phase 3D baseline; current-main verification on 2026-12-19 finds 47 entries. See the current-main supervisory addendum at the end of this queue. Phase 3D follows the approved sequential charter in `.ai/05-WORKFLOW/TASK-0007-PHASE-3D-DISCOVERY.md`.
 
 ### Phase 3D Cohort 3D-2 — Server Actions Security & Authorization Boundary
 **Status:** IMPLEMENTATION MERGED — POST-MERGE VERIFICATION PENDING · **Priority:** Critical  
@@ -84,3 +84,24 @@ Objective: establish a verified repository, governance, architecture, dependency
 **Security note:** existing critical/high security findings remain open and are not closed by L1-01.
 
 **Completed:** 46-permission reconciliation; migration-governance documentation; manifest/lockfile root-map verification; PR #29 governance reconciliation merged; Issue #27 closed after primary CI (including production build) passed; CodeQL passed on the prior verified main commit; lint failure triaged and tracked in Issue #30. The merge commit's primary CI passed typecheck, security tests, production dependency audit, and production build; its separate lint job failed as expected under the current non-blocking baseline. **Open conditions:** reconcile remaining baseline documentation drift; remediate critical/high security findings; complete TASK-0007 Phase 3D-2 post-merge review tracked in Issue #31; retain all security findings as open. Do not close L1-01 or proceed to L1-02 until the baseline's remaining acceptance criteria are reviewed and closure is explicitly authorized.
+
+
+## Supervisory Addendum — Current-main Review (2026-12-19)
+
+**Verified main HEAD:** `3cae9bc308bcccfbc935de6d3ef165cd6e7c7088`.
+
+### TASK-0007 / Issues #31 and #33 — Authorization gate
+
+- Issue [#31](https://github.com/bock12/school-saas/issues/31) remains OPEN; Issue [#33](https://github.com/bock12/school-saas/issues/33) remains OPEN; PR [#34](https://github.com/bock12/school-saas/pull/34) remains draft.
+- The TypeScript canonical registry contains 47 permissions, including `exams.categories.manage`. Earlier 46-permission counts in this queue, control state, baseline report and Issue #33 are historical and must not override current code. Reconcile related tests, SQL seed/catalog, ADRs and documentation; do not remove the valid permission just to restore an obsolete count.
+- Current-main calendar create/update/delete actions still authorize with `curriculum.version.create`. The `calendar.events.manage` permission and migration are proposed only in PR #34, not merged to main.
+- Student `getStudents` and `getStudentById` Server Actions are exported through the tenant admin action wrapper and currently call privileged reads without the canonical authorization guard. They resolve caller-supplied tenant slug and apply the resolved tenant filter. Classify as **POTENTIAL HIGH** pending behavioral verification, not a confirmed exploit. Add authorization and negative tests for unauthenticated, insufficient-permission, forged-tenant and cross-tenant requests, including proof that denied paths do not reach privileged reads.
+- The Phase 3D-2 test expects the guard directly in the student wrapper despite its delegation to `src/lib/actions/students.ts`; correct the test to inspect delegated mutations and separately verify the read actions. Preserve the security intent.
+- PR #34 is 12 commits ahead and 32 behind current main, diverged from merge base `3005e8932d958ee6b4efe2de39038e200bd28e9a`. Rebase/rework and re-review; do not merge as-is.
+- CI run #91 (`50499520138`) on current main: typecheck passed; security tests failed; dependency audit and production build skipped; lint baseline failed separately. CodeQL run #100 passed. Overall CI is not green.
+
+### L1-01 / governance structure
+
+- L1-01 remains OPEN. The current-main baseline report is stale and requires a new addendum; it must not be treated as a current CI or permission-count snapshot.
+- Both `.ai/` and `school-saas/.ai/` exist. Their README files match, but their task queues differ. The nested tree remains the working canonical location per its own README and governance instructions; root-tree deletion or migration is not authorized. Issue [#35](https://github.com/bock12/school-saas/issues/35) tracks inventory and owner disposition.
+- No Cohort 3D-3 or GRAD-001 implementation is authorized until Issue #31 acceptance criteria pass, CI/security gates are satisfied, and the supervisory gate is explicitly cleared.
