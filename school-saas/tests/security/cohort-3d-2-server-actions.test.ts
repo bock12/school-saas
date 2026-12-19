@@ -74,8 +74,8 @@ test('academic calendar mutations require the dedicated calendar permission', ()
       new RegExp('export async function\\s+' + actionName + '[\\s\\S]*?(?=\\nexport async function|$)'),
     );
     assert.ok(match, actionName + ' must remain an exported Server Action');
-    assert.match(match[0], /permission:\\s*'calendar\\.events\\.manage'/, actionName + ' must require calendar.events.manage');
-    assert.doesNotMatch(match[0], /permission:\\s*'curriculum\\.version\\.create'/, actionName + ' must not reuse curriculum permission');
+    assert.match(match[0], /permission:\s*'calendar\.events\.manage'/, actionName + ' must require calendar.events.manage');
+    assert.doesNotMatch(match[0], /permission:\s*'curriculum\.version\.create'/, actionName + ' must not reuse curriculum permission');
   }
 });
 
