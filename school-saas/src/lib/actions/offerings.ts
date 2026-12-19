@@ -229,8 +229,8 @@ export async function getSubjectOfferings(
             (SELECT COUNT(*) FROM student_subject_enrollments sse
               WHERE sse.offering_id = so.id AND sse.tenant_id = so.tenant_id AND sse.status = 'active') AS current_enrollment
           FROM subject_offerings so
-          JOIN subjects s ON s.id = so.subject_id AND s.tenant_id = so.tenant_id AND s.tenant_id = so.tenant_id
-          JOIN sections sec ON sec.id = so.section_id AND sec.tenant_id = so.tenant_id AND sec.tenant_id = so.tenant_id
+          JOIN subjects s ON s.id = so.subject_id AND s.tenant_id = so.tenant_id
+          JOIN sections sec ON sec.id = so.section_id AND sec.tenant_id = so.tenant_id
           JOIN classes cl ON cl.id = sec.class_id AND cl.tenant_id = sec.tenant_id AND cl.tenant_id = so.tenant_id
           JOIN academic_years ay ON ay.id = so.academic_year_id AND ay.tenant_id = so.tenant_id
           LEFT JOIN terms t ON t.id = so.term_id AND t.tenant_id = so.tenant_id
@@ -650,7 +650,7 @@ export async function getAllocationMatrix(
     const sectionsRes = await pool.query(
       `SELECT sec.id, sec.name, cl.name AS class_name
        FROM sections sec
-       JOIN classes cl ON cl.id = sec.class_id
+       JOIN classes cl ON cl.id = sec.class_id AND cl.tenant_id = sec.tenant_id
        WHERE sec.tenant_id = $1
        ORDER BY cl.sort_order, sec.name`,
       [tenantId]
@@ -982,9 +982,9 @@ export async function getTermOfferings(
          (ate.first_name || ' ' || ate.last_name) AS assistant_teacher_name
        FROM term_offerings tro
        JOIN subject_offerings so ON so.id = tro.subject_offering_id AND so.tenant_id = tro.tenant_id
-       JOIN subjects s ON s.id = so.subject_id
-       JOIN sections sec ON sec.id = so.section_id
-       JOIN classes cl ON cl.id = sec.class_id
+       JOIN subjects s ON s.id = so.subject_id AND s.tenant_id = so.tenant_id
+       JOIN sections sec ON sec.id = so.section_id AND sec.tenant_id = so.tenant_id
+       JOIN classes cl ON cl.id = sec.class_id AND cl.tenant_id = sec.tenant_id
        JOIN terms t ON t.id = tro.term_id AND t.tenant_id = tro.tenant_id
        LEFT JOIN teachers te ON te.id = tro.term_teacher_id AND te.tenant_id = tro.tenant_id
        LEFT JOIN teachers ste ON ste.id = so.teacher_id AND ste.tenant_id = so.tenant_id
