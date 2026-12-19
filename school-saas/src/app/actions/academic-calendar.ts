@@ -306,7 +306,7 @@ export async function createCalendarEvent(
   payload: CalendarEventPayload
 ): Promise<{ success: boolean; event?: AcademicCalendarEvent; error?: string }> {
   const authorization = await requireServerActionAuthorization({
-    permission: 'curriculum.version.create',
+    permission: 'calendar.events.manage',
     requestedTenantSlug: tenantSlug,
   });
   const authorizedSupabase = authorization.supabase;
@@ -390,7 +390,7 @@ export async function updateCalendarEvent(
   payload: CalendarEventPayload
 ): Promise<{ success: boolean; error?: string }> {
   const authorization = await requireServerActionAuthorization({
-    permission: 'curriculum.version.create',
+    permission: 'calendar.events.manage',
     requestedTenantSlug: tenantSlug,
   });
   const authorizedSupabase = authorization.supabase;
@@ -475,7 +475,7 @@ export async function deleteCalendarEvent(
   eventId: string
 ): Promise<{ success: boolean; error?: string }> {
   const authorization = await requireServerActionAuthorization({
-    permission: 'curriculum.version.create',
+    permission: 'calendar.events.manage',
     requestedTenantSlug: tenantSlug,
   });
   const authorizedSupabase = authorization.supabase;
