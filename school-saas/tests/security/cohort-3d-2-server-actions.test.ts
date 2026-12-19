@@ -49,7 +49,7 @@ test('student Server Action wrapper delegates to the guarded implementation', ()
   );
   assert.doesNotMatch(
     source,
-    /getPgPool\\(|createAdminClient\\(/,
+    /getPgPool\(|createAdminClient\(/,
     'student Server Action wrapper must not perform direct privileged DB access',
   );
 });
@@ -60,10 +60,10 @@ test('student read actions require view authorization before resolving tenant or
     const match = source.match(
       new RegExp('export async function\\s+' + actionName + '[\\s\\S]*?(?=\\nexport async function|$)'),
     );
-    assert.ok(match, `${actionName} must remain an exported Server Action`);
+    assert.ok(match, actionName + ' must remain an exported Server Action');
     const body = match[0];
     const authIndex = body.indexOf("permission: 'students.records.view'");
-    assert.ok(authIndex >= 0, `${actionName} must require students.records.view`);
+    assert.ok(authIndex >= 0, actionName + ' must require students.records.view');
     const privilegedIndexes = [
       body.indexOf('getPgPool('),
       body.indexOf('createAdminClient('),
@@ -71,14 +71,14 @@ test('student read actions require view authorization before resolving tenant or
     for (const privilegedIndex of privilegedIndexes) {
       assert.ok(
         authIndex < privilegedIndex,
-        `${actionName} must authorize before privileged database access`,
+        actionName + ' must authorize before privileged database access',
       );
     }
     assert.ok(
       body.includes('authorization.target.tenantId'),
-      `${actionName} must use the trusted tenant resolved by the authorization boundary`,
+      actionName + ' must use the trusted tenant resolved by the authorization boundary',
     );
-    assert.doesNotMatch(body, /resolveTenantId\\(/, `${actionName} must not independently resolve caller-controlled tenant input`);
+    assert.doesNotMatch(body, /resolveTenantId\(/, actionName + ' must not independently resolve caller-controlled tenant input');
   }
 });
 
