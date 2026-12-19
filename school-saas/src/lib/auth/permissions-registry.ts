@@ -674,6 +674,7 @@ export const BASE_ROLE_PERMISSIONS: Readonly<Record<BaseRole, readonly BaseRoleG
     { permission: 'communications.rules.manage', scope: 'school' },
     { permission: 'communications.broadcast.view', scope: 'school' },
     { permission: 'communications.broadcast.send', scope: 'school' },
+    { permission: 'calendar.events.manage', scope: 'school' },
   ],
 
   /**
