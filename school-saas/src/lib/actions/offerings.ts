@@ -682,9 +682,9 @@ export async function getAllocationMatrix(
               s.name AS subject_name, s.code AS subject_code,
               sec.name AS section_name, cl.name AS class_name
        FROM subject_offerings so
-       JOIN subjects s ON s.id = so.subject_id
-       JOIN sections sec ON sec.id = so.section_id
-       JOIN classes cl ON cl.id = sec.class_id
+       JOIN subjects s ON s.id = so.subject_id AND s.tenant_id = so.tenant_id
+       JOIN sections sec ON sec.id = so.section_id AND sec.tenant_id = so.tenant_id
+       JOIN classes cl ON cl.id = sec.class_id AND cl.tenant_id = sec.tenant_id
        WHERE ${offeringsConditions.join(' AND ')} AND so.status = 'active'`,
       offeringsParams
     );
@@ -768,7 +768,7 @@ export async function getTeacherQualifications(
     const res = await pool.query(
       `SELECT tsq.subject_id, s.name AS subject_name, tsq.qualification_level, tsq.is_primary
        FROM teacher_subject_qualifications tsq
-       JOIN subjects s ON s.id = tsq.subject_id
+       JOIN subjects s ON s.id = tsq.subject_id AND s.tenant_id = tsq.tenant_id
        WHERE tsq.teacher_id = $1 AND tsq.tenant_id = $2
        ORDER BY tsq.is_primary DESC, s.name`,
       [teacherId, tenantId]
@@ -1070,7 +1070,7 @@ export async function updateTermOffering(
       {
         const termId = current.rows[0].term_id;
         const wkRes = await pool.query(
-          `SELECT total_periods, is_overloaded FROM get_teacher_term_workload($1, $2, $3)`,
+          `SELECT total_periods, would_exceed_max AS is_overloaded FROM get_teacher_term_workload($1, $2, $3)`,
           [payload.term_teacher_id, termId, termOfferingId]
         );
         const currentLoad = parseInt(wkRes.rows[0]?.total_periods || '0');
