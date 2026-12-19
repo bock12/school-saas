@@ -463,8 +463,7 @@ export async function updateSubjectOffering(
 
     // Re-validate workload if changing teacher or changing periods
     if (payload.teacher_id !== undefined && payload.teacher_id !== null) {
-      if (current.rows.length > 0) {
-        const workload = await getTeacherWorkload(tenantSlug, payload.teacher_id, current.rows[0].academic_year_id);
+      const workload = await getTeacherWorkload(tenantSlug, payload.teacher_id, current.rows[0].academic_year_id);
         if (workload.success && workload.data) {
           const periodsForThisOffering = payload.periods_per_week ?? current.rows[0].periods_per_week;
           // If the teacher was already assigned to this offering, subtract current periods to get net added
@@ -1098,7 +1097,6 @@ export async function updateTermOffering(
             };
           }
         }
-      }
     }
 
     const sets: string[] = ['updated_at = NOW()'];
