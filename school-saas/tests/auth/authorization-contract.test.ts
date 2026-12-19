@@ -172,7 +172,7 @@ describe('Canonical Authorization Contract — Matrix-Driven Verification', () =
   // --------------------------------------------------------------------------
   // 3. SEPARATION OF DUTIES CONSTITUTIONAL INVARIANTS
   // --------------------------------------------------------------------------
-  describe('Group 3 — Constitutional SoD Invariants across All 33 Permissions', () => {
+  describe('Group 3 — Constitutional SoD Invariants across All Canonical Permissions', () => {
     test('exams.results.approve is NEVER held by any teacher assignment (VP, EO, HOD, FM, ST, AT)', () => {
       for (const assignmentType of STAFF_ASSIGNMENT_TYPES) {
         const assignmentGrants = getAssignmentGrants(assignmentType);
@@ -348,16 +348,26 @@ describe('Canonical Authorization Contract — Matrix-Driven Verification', () =
       'platform.leads.manage',
     ];
 
-    test('canonical catalog contains exactly 46 permissions (33 Phase 3A + 6 Phase 3C + 6 ADR-0004 + 1 ADR-0005)', () => {
+    const EXAM_CATEGORIES_PERMISSION: CanonicalPermission[] = [
+      'exams.categories.manage',
+    ];
+
+    const CALENDAR_PERMISSION: CanonicalPermission[] = [
+      'calendar.events.manage',
+    ];
+
+    test('canonical catalog contains exactly 48 permissions (33 Phase 3A + 6 Phase 3C + 6 ADR-0004 + 1 ADR-0005 + 1 exam category + 1 calendar)', () => {
       assert.equal(
         CANONICAL_PERMISSIONS.length,
-        46,
-        `Expected exactly 46 canonical permissions, but found ${CANONICAL_PERMISSIONS.length}`
+        48,
+        `Expected exactly 48 canonical permissions, but found ${CANONICAL_PERMISSIONS.length}`
       );
       assert.equal(PHASE_3A_PERMISSIONS.length, 33);
       assert.equal(PHASE_3C_NEW_PERMISSIONS.length, 6);
       assert.equal(ADR_0004_COMMUNICATIONS_PERMISSIONS.length, 6);
       assert.equal(ADR_0005_LEADS_PERMISSIONS.length, 1);
+      assert.equal(EXAM_CATEGORIES_PERMISSION.length, 1);
+      assert.equal(CALENDAR_PERMISSION.length, 1);
 
       // Verify every Phase 3A permission is present
       for (const p3aPerm of PHASE_3A_PERMISSIONS) {
@@ -390,6 +400,65 @@ describe('Canonical Authorization Contract — Matrix-Driven Verification', () =
           `Missing ADR-0005 permission: ${leadsPerm}`
         );
       }
+
+      for (const examPermission of EXAM_CATEGORIES_PERMISSION) {
+        assert.ok(CANONICAL_PERMISSIONS.includes(examPermission), `Missing exam category permission: ${examPermission}`);
+      }
+
+      for (const calendarPermission of CALENDAR_PERMISSION) {
+        assert.ok(CANONICAL_PERMISSIONS.includes(calendarPermission), `Missing calendar permission: ${calendarPermission}`);
+      }
+    });
+
+    test('calendar.events.manage is school-scoped and granted only to super_admin, org_admin and school_admin', () => {
+      const definition = getPermissionDefinition('calendar.events.manage');
+      assert.equal(definition.module, 'calendar');
+      assert.equal(definition.resource, 'events');
+      assert.equal(definition.action, 'manage');
+      assert.equal(definition.canonicalScope, 'school');
+      assert.deepEqual(definition.allowedScopes, ['platform', 'organization', 'school']);
+
+      const adminRoles: BaseRole[] = ['super_admin', 'org_admin', 'school_admin'];
+      const deniedRoles: BaseRole[] = ['teacher', 'student', 'parent'];
+      for (const role of adminRoles) {
+        const grant = getBaseRoleGrants(role).find((item) => item.permission === 'calendar.events.manage');
+        assert.ok(grant, `${role} must hold calendar.events.manage`);
+        assert.equal(grant.scope, role === 'super_admin' ? 'platform' : 'school');
+      }
+      for (const role of deniedRoles) {
+        assert.equal(
+          getBaseRoleGrants(role).some((grant) => grant.permission === 'calendar.events.manage'),
+          false,
+          `${role} must not receive calendar.events.manage by default`,
+        );
+      }
+      for (const assignmentType of STAFF_ASSIGNMENT_TYPES) {
+        assert.equal(
+          getAssignmentGrants(assignmentType).some((grant) => grant.permission === 'calendar.events.manage'),
+          false,
+          `${assignmentType} must not receive calendar.events.manage by assignment`,
+        );
+      }
+
+      const schoolTarget: ResourceTarget = { tenantId: 'school-child' };
+      const orgContext = createTestSecurityContext({
+        baseRole: 'org_admin',
+        tenantId: 'organization-1',
+        organizationSubtenantIds: ['school-child'],
+      });
+      assert.equal(evaluateAuthorization(orgContext, 'calendar.events.manage', schoolTarget).allowed, true);
+
+      const schoolContext = createTestSecurityContext({
+        baseRole: 'school_admin',
+        tenantId: 'school-child',
+      });
+      assert.equal(evaluateAuthorization(schoolContext, 'calendar.events.manage', schoolTarget).allowed, true);
+
+      const foreignSchoolContext = createTestSecurityContext({
+        baseRole: 'school_admin',
+        tenantId: 'school-other',
+      });
+      assert.equal(evaluateAuthorization(foreignSchoolContext, 'calendar.events.manage', schoolTarget).allowed, false);
     });
 
     test('admissions.applicants.manage, letters.dispatch, applicants.enroll are executive-only (held by super/org/school_admin; denied to teacher/student/parent and all staff assignments)', () => {

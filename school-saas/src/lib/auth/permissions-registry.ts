@@ -58,6 +58,7 @@ export const CANONICAL_PERMISSIONS = [
   'communications.broadcast.send',
   'communications.broadcast.view',
   'platform.leads.manage',
+  'calendar.events.manage',
 ] as const;
 
 export type CanonicalPermission = (typeof CANONICAL_PERMISSIONS)[number];
@@ -539,6 +540,15 @@ export const PERMISSIONS_CATALOG: Readonly<Record<CanonicalPermission, Permissio
     canonicalScope: 'platform',
     allowedScopes: ['platform'],
   },
+  'calendar.events.manage': {
+    key: 'calendar.events.manage',
+    module: 'calendar',
+    resource: 'events',
+    action: 'manage',
+    description: 'Create, update, and delete academic calendar events for an authorized school',
+    canonicalScope: 'school',
+    allowedScopes: ['platform', 'organization', 'school'],
+  },
 };
 
 // ----------------------------------------------------------------------------
@@ -553,7 +563,7 @@ export interface BaseRoleGrant {
 export const BASE_ROLE_PERMISSIONS: Readonly<Record<BaseRole, readonly BaseRoleGrant[]>> = {
   /**
    * super_admin: Global platform operations.
-   * Holds ALL 33 permissions at 'platform' scope.
+   * Holds all canonical permissions at 'platform' scope.
    */
   super_admin: CANONICAL_PERMISSIONS.map((perm) => ({
     permission: perm,
@@ -562,7 +572,7 @@ export const BASE_ROLE_PERMISSIONS: Readonly<Record<BaseRole, readonly BaseRoleG
 
   /**
    * org_admin: Multi-school network authority.
-   * Holds 31 permissions across owned child schools (excludes platform management).
+   * Holds school-operational permissions across owned child schools (excludes platform management).
    * Notice: Permission resource scope remains 'school' or 'offering', while org_admin's
    * reachable boundary is 'organization' (Supervisory Guardrail 4).
    */
@@ -611,11 +621,12 @@ export const BASE_ROLE_PERMISSIONS: Readonly<Record<BaseRole, readonly BaseRoleG
     { permission: 'communications.rules.manage', scope: 'school' },
     { permission: 'communications.broadcast.view', scope: 'school' },
     { permission: 'communications.broadcast.send', scope: 'school' },
+    { permission: 'calendar.events.manage', scope: 'school' },
   ],
 
   /**
    * school_admin: Institutional executive authority (Principal / Headmaster).
-   * Holds 29 permissions strictly within their own school tenant.
+   * Holds school-operational permissions strictly within their own school tenant.
    * Holds exams.results.approve & exams.results.publish.
    * Does NOT hold platform management or student appeals submission.
    */
@@ -663,6 +674,7 @@ export const BASE_ROLE_PERMISSIONS: Readonly<Record<BaseRole, readonly BaseRoleG
     { permission: 'communications.rules.manage', scope: 'school' },
     { permission: 'communications.broadcast.view', scope: 'school' },
     { permission: 'communications.broadcast.send', scope: 'school' },
+    { permission: 'calendar.events.manage', scope: 'school' },
   ],
 
   /**
