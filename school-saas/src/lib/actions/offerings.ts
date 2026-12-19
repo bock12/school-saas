@@ -802,6 +802,16 @@ export async function upsertTeacherQualification(
     const pool = getPgPool();
     if (!pool) return { success: false, error: 'Database unavailable.' };
 
+    const references = await pool.query(
+      `SELECT
+         EXISTS (SELECT 1 FROM teachers WHERE id = $1 AND tenant_id = $3) AS teacher_valid,
+         EXISTS (SELECT 1 FROM subjects WHERE id = $2 AND tenant_id = $3) AS subject_valid`,
+      [teacherId, subjectId, tenantId]
+    );
+    if (!references.rows[0]?.teacher_valid || !references.rows[0]?.subject_valid) {
+      return { success: false, error: 'Teacher or subject does not belong to the authorized school.' };
+    }
+
     await pool.query(
       `INSERT INTO teacher_subject_qualifications (tenant_id, teacher_id, subject_id, qualification_level, is_primary)
        VALUES ($1, $2, $3, $4, $5)
@@ -879,6 +889,16 @@ export async function generateTermOfferingsFromYear(
   try {
     const pool = getPgPool();
     if (!pool) return { success: false, error: 'Database unavailable.' };
+
+    const periodOwnership = await pool.query(
+      `SELECT
+         EXISTS (SELECT 1 FROM academic_years WHERE id = $1 AND tenant_id = $3) AS year_valid,
+         EXISTS (SELECT 1 FROM terms WHERE id = $2 AND tenant_id = $3 AND academic_year_id = $1) AS term_valid`,
+      [academicYearId, termId, tenantId]
+    );
+    if (!periodOwnership.rows[0]?.year_valid || !periodOwnership.rows[0]?.term_valid) {
+      return { success: false, error: 'Academic year or term does not belong to the authorized school.' };
+    }
 
     // Batch insert term offerings for all active subject offerings of the year that do not yet exist
     const res = await pool.query(
@@ -1011,17 +1031,43 @@ export async function updateTermOffering(
 
     const userId = await resolveUserId();
 
+    const current = await pool.query(
+      `SELECT term_id, periods_per_week, term_teacher_id, assistant_teacher_id, subject_offering_id
+       FROM term_offerings
+       WHERE id = $1 AND tenant_id = $2`,
+      [termOfferingId, tenantId]
+    );
+    if (current.rows.length === 0) {
+      return { success: false, error: 'Term offering not found.' };
+    }
+
+    const ownership = await pool.query(
+      `SELECT
+         EXISTS (SELECT 1 FROM terms WHERE id = $1 AND tenant_id = $3) AS term_valid,
+         EXISTS (SELECT 1 FROM subject_offerings WHERE id = $2 AND tenant_id = $3) AS offering_valid`,
+      [current.rows[0].term_id, current.rows[0].subject_offering_id, tenantId]
+    );
+    if (!ownership.rows[0]?.term_valid || !ownership.rows[0]?.offering_valid) {
+      return { success: false, error: 'Term offering references resources outside the authorized school.' };
+    }
+
+    const teacherIds = [payload.term_teacher_id, payload.assistant_teacher_id]
+      .filter((id): id is string => typeof id === 'string' && id.length > 0);
+    if (teacherIds.length > 0) {
+      const teachers = await pool.query(
+        'SELECT COUNT(*)::int AS valid_count FROM teachers WHERE tenant_id = $1 AND id = ANY($2::uuid[])',
+        [tenantId, teacherIds]
+      );
+      if (teachers.rows[0]?.valid_count !== new Set(teacherIds).size) {
+        return { success: false, error: 'Assigned teacher does not belong to the authorized school.' };
+      }
+    }
+
     let isOverloaded = false;
 
     // Check term teacher workload if updating teacher
     if (payload.term_teacher_id) {
-      const current = await pool.query(
-        `SELECT term_id, periods_per_week, term_teacher_id
-         FROM term_offerings
-         WHERE id = $1 AND tenant_id = $2`,
-        [termOfferingId, tenantId]
-      );
-      if (current.rows.length > 0) {
+      {
         const termId = current.rows[0].term_id;
         const wkRes = await pool.query(
           `SELECT total_periods, is_overloaded FROM get_teacher_term_workload($1, $2, $3)`,
