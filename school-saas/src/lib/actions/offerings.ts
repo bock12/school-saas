@@ -174,16 +174,16 @@ export async function getSubjectOfferings(
             (te.first_name || ' ' || te.last_name) AS teacher_name,
             (ate.first_name || ' ' || ate.last_name) AS assistant_teacher_name,
             (SELECT COUNT(*) FROM student_subject_enrollments sse
-              WHERE sse.offering_id = so.id AND sse.status = 'active') AS current_enrollment
+              WHERE sse.offering_id = so.id AND sse.tenant_id = so.tenant_id AND sse.status = 'active') AS current_enrollment
           FROM subject_offerings so
-          JOIN subjects s ON s.id = so.subject_id
-          JOIN sections sec ON sec.id = so.section_id
-          JOIN classes cl ON cl.id = sec.class_id
-          JOIN academic_years ay ON ay.id = so.academic_year_id
-          LEFT JOIN terms t ON t.id = so.term_id
-          LEFT JOIN curriculum_streams cs ON cs.id = so.stream_id
-          LEFT JOIN teachers te ON te.id = so.teacher_id
-          LEFT JOIN teachers ate ON ate.id = so.assistant_teacher_id
+          JOIN subjects s ON s.id = so.subject_id AND s.tenant_id = so.tenant_id AND s.tenant_id = so.tenant_id
+          JOIN sections sec ON sec.id = so.section_id AND sec.tenant_id = so.tenant_id AND sec.tenant_id = so.tenant_id
+          JOIN classes cl ON cl.id = sec.class_id AND cl.tenant_id = sec.tenant_id AND cl.tenant_id = so.tenant_id
+          JOIN academic_years ay ON ay.id = so.academic_year_id AND ay.tenant_id = so.tenant_id
+          LEFT JOIN terms t ON t.id = so.term_id AND t.tenant_id = so.tenant_id
+          LEFT JOIN curriculum_streams cs ON cs.id = so.stream_id AND cs.tenant_id = so.tenant_id
+          LEFT JOIN teachers te ON te.id = so.teacher_id AND te.tenant_id = so.tenant_id
+          LEFT JOIN teachers ate ON ate.id = so.assistant_teacher_id AND ate.tenant_id = so.tenant_id
           WHERE ${conditions.join(' AND ')}
           ORDER BY cl.sort_order, sec.name, s.name`,
         params
@@ -575,7 +575,7 @@ export async function getAllocationMatrix(
       `SELECT t.id, (t.first_name || ' ' || t.last_name) AS teacher_name,
               t.employee_id, d.name AS department_name
        FROM teachers t
-       LEFT JOIN departments d ON d.id = t.department_id
+       LEFT JOIN departments d ON d.id = t.department_id AND d.tenant_id = t.tenant_id
        WHERE t.tenant_id = $1 AND t.is_active = true
        ORDER BY t.first_name, t.last_name`,
       [tenantId]
@@ -756,6 +756,8 @@ export async function getUnassignedSubjects(
          AND NOT EXISTS (
            SELECT 1 FROM subject_offerings so
            WHERE so.subject_id = s.id
+             AND so.tenant_id = s.tenant_id
+             AND so.tenant_id = $1
              AND so.academic_year_id = $2
              AND so.teacher_id IS NOT NULL
              AND so.status = 'active'
@@ -872,14 +874,14 @@ export async function getTermOfferings(
          COALESCE(tro.term_teacher_id, so.teacher_id) AS effective_teacher_id,
          (ate.first_name || ' ' || ate.last_name) AS assistant_teacher_name
        FROM term_offerings tro
-       JOIN subject_offerings so ON so.id = tro.subject_offering_id
+       JOIN subject_offerings so ON so.id = tro.subject_offering_id AND so.tenant_id = tro.tenant_id
        JOIN subjects s ON s.id = so.subject_id
        JOIN sections sec ON sec.id = so.section_id
        JOIN classes cl ON cl.id = sec.class_id
-       JOIN terms t ON t.id = tro.term_id
-       LEFT JOIN teachers te ON te.id = tro.term_teacher_id
-       LEFT JOIN teachers ste ON ste.id = so.teacher_id
-       LEFT JOIN teachers ate ON ate.id = tro.assistant_teacher_id
+       JOIN terms t ON t.id = tro.term_id AND t.tenant_id = tro.tenant_id
+       LEFT JOIN teachers te ON te.id = tro.term_teacher_id AND te.tenant_id = tro.tenant_id
+       LEFT JOIN teachers ste ON ste.id = so.teacher_id AND ste.tenant_id = so.tenant_id
+       LEFT JOIN teachers ate ON ate.id = tro.assistant_teacher_id AND ate.tenant_id = tro.tenant_id
        WHERE ${conditions.join(' AND ')}
        ORDER BY cl.sort_order, sec.name, s.name`,
       params
