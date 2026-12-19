@@ -321,3 +321,30 @@ The earlier agent-reported local build failure and proposed duplicate-React/cont
 - CI: primary validation passed on merge commit `c872846f9989114e34aa774c016b73178f5dc80d`; the lint baseline job failed and is tracked separately in Issue #30.
 - TASK-0007 Phase 3D-2: post-merge verification remains OPEN under Issue #31. Static review flagged permission-semantic confirmation for academic-calendar mutations, tenant-scoped related-record access in offerings, cross-tenant resource integrity, and limitations of source-pattern tests. These findings require verification/remediation; they are not asserted to be runtime-exploitable without further evidence.
 - L1-01 remains OPEN. No L1-02 authorization is granted by this addendum.
+
+
+## 19. Supervisory Reconciliation Addendum — Current Main (2026-12-19)
+
+**Verified main HEAD:** `3cae9bc308bcccfbc935de6d3ef165cd6e7c7088`.
+
+This addendum supersedes any earlier current-state statements in this report that conflict with evidence below. Earlier dated findings are retained as historical snapshots.
+
+### Authorization and permission evidence
+
+- The current TypeScript `CANONICAL_PERMISSIONS` registry contains 47 entries. The additional current permission is `exams.categories.manage`. The 46-entry count in earlier sections was accurate for its earlier inspection date but is stale for current main. The registry, role-grant matrix, SQL permission seeds, tests, task queue, control state and ADR/documentation must be reconciled together. Do not remove a valid permission solely to satisfy stale counts.
+- `createCalendarEvent`, `updateCalendarEvent` and `deleteCalendarEvent` on current main still require `curriculum.version.create`. The proposed dedicated `calendar.events.manage` permission and migration exist on the unmerged PR #34 branch only.
+- The student admin Server Action wrapper delegates `getStudents` and `getStudentById` to `src/lib/actions/students.ts`. Those functions resolve a caller-supplied tenant slug and perform privileged PostgreSQL/admin-client reads without `requireServerActionAuthorization`. Queries filter by the resolved tenant ID, but the tenant selection is caller-controlled. This is a **POTENTIAL HIGH** exposure requiring behavioral verification; no exploit has been reproduced and no runtime exploit is asserted. Required tests must cover unauthenticated, insufficient-permission, forged-tenant and cross-tenant denial and prove no privileged read occurs on denied paths.
+- The Phase 3D-2 source-pattern test currently expects the authorization guard directly in the student wrapper even though the wrapper delegates. This assertion should inspect delegated mutation implementations and separately verify the read actions. It must not be weakened into an assumption that wrapper delegation itself provides authorization.
+
+### CI and PR evidence
+
+- CI run #91 (`50499520138`) on this main commit completed with failure: typecheck passed; security tests failed; production dependency audit and production build were skipped; the separate lint-baseline job failed. CodeQL run #100 passed. The overall CI gate is not green.
+- Issues #31 and #33 remain open. PR #34 remains a draft and compares as 12 commits ahead / 32 behind main, with merge base `3005e8932d958ee6b4efe2de39038e200bd28e9a`. It must be rebased/reworked and fully re-reviewed; do not merge it as-is.
+
+### Governance-tree discrepancy
+
+Both `.ai/` and `school-saas/.ai/` exist on current main. Their README files have the same blob SHA, but their `05-WORKFLOW/TASK-QUEUE.md` files differ. The baseline report's earlier statement that the root `.ai/` tree is absent is therefore contradicted by current repository evidence. The nested tree is the working canonical source identified by its governance README and task structure, but no files are to be deleted or moved without owner disposition. Issue [#35](https://github.com/bock12/school-saas/issues/35) tracks a complete inventory and safe reconciliation plan.
+
+### Current gate decision
+
+L1-01 remains OPEN. TASK-0007 Cohort 3D-2 post-merge verification remains BLOCKED pending Issue #31/#33 remediation, behavioral tests, successful required CI checks, and explicit supervisory clearance. Cohort 3D-3 and GRAD-001 implementation remain blocked. No application code, migration, live Supabase operation, merge, or deployment was performed as part of this documentation review.
