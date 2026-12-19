@@ -67,6 +67,23 @@ test('Phase 3D-2 mutation actions authorize before privileged DB access', () => 
   }
 });
 
+test('academic calendar reads authorize before privileged reads and session seeding', () => {
+  const source = read('src/app/actions/academic-calendar.ts');
+  const match = source.match(
+    /export async function\s+getAcademicCalendarEvents[\s\S]*?(?=\nexport async function|$)/,
+  );
+  assert.ok(match, 'getAcademicCalendarEvents must remain an exported Server Action');
+  const authIndex = match[0].indexOf('requireServerActionAuthorization');
+  assert.ok(authIndex >= 0, 'calendar reads must require authorization');
+  for (const privileged of ['getPgPool(', 'getAcademicSessions(']) {
+    const index = match[0].indexOf(privileged);
+    if (index >= 0) assert.ok(authIndex < index, privileged + ' must occur after authorization');
+  }
+  assert.match(match[0], /permission:\s*'calendar\.events\.manage'/);
+  assert.match(match[0], /authorization\.target\.tenantId/);
+  assert.match(match[0], /authorization\.supabase/);
+});
+
 test('academic calendar mutations require the dedicated calendar permission', () => {
   const source = read('src/app/actions/academic-calendar.ts');
   for (const actionName of ['createCalendarEvent', 'updateCalendarEvent', 'deleteCalendarEvent']) {
