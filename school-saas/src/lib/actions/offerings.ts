@@ -278,7 +278,10 @@ export async function createSubjectOffering(
         if (projectedPeriods > maxPeriods) {
           isOverloaded = true;
           if (!payload.override_overload) {
-            const tRes = await pool.query('SELECT first_name, last_name FROM teachers WHERE id = $1', [payload.teacher_id]);
+            const tRes = await pool.query(
+              'SELECT first_name, last_name FROM teachers WHERE id = $1 AND tenant_id = $2',
+              [payload.teacher_id, tenantId]
+            );
             const teacherName = tRes.rows[0] ? `${tRes.rows[0].first_name} ${tRes.rows[0].last_name}` : 'Teacher';
             return {
               success: false,
