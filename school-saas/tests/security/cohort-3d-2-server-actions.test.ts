@@ -312,8 +312,10 @@ test('academic calendar reads use authenticated RLS and never seed through privi
 test('offering Server Actions authorize before privileged access and tenant-scope related records', () => {
   const source = read('src/lib/actions/offerings.ts');
   assert.ok(!source.includes('async function resolveTenantId('), 'offering actions must not resolve caller-selected tenants through privileged access');
-  assert.ok(source.includes('async function assertTenantOwnedRecords('), 'mutations must validate related record ownership');
-  assert.ok(source.includes('WHERE id = $1 AND tenant_id = $2'), 'offering pre-checks must scope resource IDs to the authorized tenant');
+  const ownershipHelper = read('src/lib/actions/tenant-owned-records.ts');
+  assert.ok(source.includes("from './tenant-owned-records'"), 'offering actions must use the shared tenant ownership validator');
+  assert.ok(ownershipHelper.includes('export async function assertTenantOwnedRecords('), 'mutations must validate related record ownership');
+  assert.ok(ownershipHelper.includes('WHERE id = $1 AND tenant_id = $2'), 'related-record checks must scope IDs to the authorized tenant');
   assert.ok(source.includes('sse.tenant_id = so.tenant_id'), 'enrollment checks must be scoped through tenant-owned offerings');
   assert.ok(source.includes('tro.tenant_id = $1'), 'term workload calculations must include the authorized tenant');
   assert.ok(source.includes('so.id = tro.subject_offering_id AND so.tenant_id = tro.tenant_id'), 'term offering joins must enforce tenant equality');
