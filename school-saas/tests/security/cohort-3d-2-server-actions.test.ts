@@ -224,10 +224,10 @@ test('examination Server Actions fail closed on reads and fix SQL/tenant bugs', 
   }
 });
 
-test('migrations 047, 054 and 056 reconcile the canonical pre-GRAD permission catalog and harden exam RLS', () => {
+test('migrations 047, 054 and 059 reconcile the canonical pre-GRAD permission catalog and harden exam RLS', () => {
   const sql047 = read('supabase/migrations/047_rbac_database_foundation.sql');
   const sql054 = read('supabase/migrations/054_exam_rls_and_schema_alignment.sql');
-  const sql055 = read('supabase/migrations/056_calendar_events_permission.sql');
+  const sql055 = read('supabase/migrations/059_calendar_events_permission.sql');
 
   const extractSeededKeys = (sql: string): string[] => {
     const blockMatch = sql.match(/INSERT INTO public\.permissions_catalog[\s\S]*?VALUES([\s\S]*?)ON CONFLICT/i);
@@ -254,7 +254,7 @@ test('migrations 047, 054 and 056 reconcile the canonical pre-GRAD permission ca
   assert.deepEqual(
     [...unionKeys].sort(),
     [...expectedKeys].sort(),
-    '047 + 054 + 056 permissions_catalog seed must match all 48 pre-GRAD-001 canonical permissions exactly',
+    '047 + 054 + 059 permissions_catalog seed must match all 48 pre-GRAD-001 canonical permissions exactly',
   );
 
   // Missing tables created with RLS enabled
