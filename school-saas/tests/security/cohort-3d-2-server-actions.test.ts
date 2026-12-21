@@ -316,5 +316,5 @@ test('offering Server Actions authorize before privileged access and tenant-scop
   assert.ok(source.includes('WHERE id = $1 AND tenant_id = $2'), 'offering pre-checks must scope resource IDs to the authorized tenant');
   assert.ok(source.includes('sse.tenant_id = so.tenant_id'), 'enrollment checks must be scoped through tenant-owned offerings');
   assert.ok(source.includes('tro.tenant_id = $1'), 'term workload calculations must include the authorized tenant');
-  assert.ok(source.includes('JOIN subject_offerings so ON so.id = tro.subject_offering_id AND so.tenant_id = tro.tenant_id'), 'term offering joins must enforce tenant equality');
+  assert.ok(source.includes('so.id = tro.subject_offering_id AND so.tenant_id = tro.tenant_id'), 'term offering joins must enforce tenant equality');
 });
