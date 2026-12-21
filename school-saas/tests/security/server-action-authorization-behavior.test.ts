@@ -134,3 +134,19 @@ test('authorized same-tenant school administrators proceed to protected work', a
   assert.equal(result.ok, true);
   assert.deepEqual(h.counts(), { contextCalls: 1, targetCalls: 1, privilegedCalls: 1 });
 });
+
+
+test('inactive accounts are denied before target resolution or protected work', async () => {
+  const h = harness({ authContext: context({ isActive: false }) });
+  await assert.rejects(h.runProtectedAction(tenantOptions), /User account is deactivated/);
+  assert.deepEqual(h.counts(), { contextCalls: 1, targetCalls: 0, privilegedCalls: 0 });
+});
+
+test('missing tenant context fails closed before authentication or protected work', async () => {
+  const h = harness();
+  await assert.rejects(
+    h.runProtectedAction({ ...tenantOptions, requestedTenantSlug: '' }),
+    /Tenant context is required/,
+  );
+  assert.deepEqual(h.counts(), { contextCalls: 0, targetCalls: 0, privilegedCalls: 0 });
+});
