@@ -377,11 +377,18 @@ describe('Canonical Authorization Contract — Matrix-Driven Verification', () =
       'health.medications.manage',
     ];
 
-    test('canonical catalog contains exactly 63 permissions (33 Phase 3A + 6 Phase 3C + 6 ADR-0004 + 1 ADR-0005 + 1 exams.categories.manage + 7 GRAD-001 + 5 ALUMNI + 4 HEALTH)', () => {
+    const DOCUMENTS_PERMISSIONS: CanonicalPermission[] = [
+      'documents.records.view',
+      'documents.records.manage',
+      'documents.records.verify',
+      'documents.records.archive',
+    ];
+
+    test('canonical catalog contains exactly 67 permissions (33 Phase 3A + 6 Phase 3C + 6 ADR-0004 + 1 ADR-0005 + 1 exams.categories.manage + 7 GRAD-001 + 5 ALUMNI + 4 HEALTH + 4 DOCUMENTS)', () => {
       assert.equal(
         CANONICAL_PERMISSIONS.length,
-        63,
-        `Expected exactly 63 canonical permissions, but found ${CANONICAL_PERMISSIONS.length}`
+        67,
+        `Expected exactly 67 canonical permissions, but found ${CANONICAL_PERMISSIONS.length}`
       );
       assert.equal(PHASE_3A_PERMISSIONS.length, 33);
       assert.equal(PHASE_3C_NEW_PERMISSIONS.length, 6);
@@ -391,6 +398,7 @@ describe('Canonical Authorization Contract — Matrix-Driven Verification', () =
       assert.equal(GRAD_001_PERMISSIONS.length, 7);
       assert.equal(ALUMNI_PERMISSIONS.length, 5);
       assert.equal(HEALTH_PERMISSIONS.length, 4);
+      assert.equal(DOCUMENTS_PERMISSIONS.length, 4);
 
       // Verify every Phase 3A permission is present
       for (const p3aPerm of PHASE_3A_PERMISSIONS) {
@@ -453,6 +461,14 @@ describe('Canonical Authorization Contract — Matrix-Driven Verification', () =
         assert.ok(
           CANONICAL_PERMISSIONS.includes(healthPerm),
           `Missing Health permission: ${healthPerm}`
+        );
+      }
+
+      // Verify Digital Document Vault permissions are present
+      for (const docPerm of DOCUMENTS_PERMISSIONS) {
+        assert.ok(
+          CANONICAL_PERMISSIONS.includes(docPerm),
+          `Missing Document permission: ${docPerm}`
         );
       }
     });

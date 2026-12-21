@@ -624,6 +624,66 @@ export async function resolveTrustedStudentImmunizationTarget(
   return createTrustedTarget({ tenantId: data.tenant_id });
 }
 
+/**
+ * Resolves authoritative teacher/staff facts from public.teachers.
+ */
+export async function resolveTrustedTeacherTarget(
+  supabase: SupabaseClient,
+  teacherId: string
+): Promise<TrustedResourceTarget> {
+  if (!teacherId || typeof teacherId !== 'string') {
+    throw new ResourceResolutionError('Teacher ID must be a non-empty string.');
+  }
+  const { data, error } = await supabase
+    .from('teachers')
+    .select('id, tenant_id')
+    .eq('id', teacherId)
+    .maybeSingle();
+  if (error) throw new ResourceResolutionError(`Database error resolving teacher: ${error.message}`);
+  if (!data) throw new ResourceNotFoundError('teacher', teacherId);
+  return createTrustedTarget({ tenantId: data.tenant_id });
+}
+
+/**
+ * Resolves authoritative parent/guardian facts from public.parents.
+ */
+export async function resolveTrustedParentTarget(
+  supabase: SupabaseClient,
+  parentId: string
+): Promise<TrustedResourceTarget> {
+  if (!parentId || typeof parentId !== 'string') {
+    throw new ResourceResolutionError('Parent ID must be a non-empty string.');
+  }
+  const { data, error } = await supabase
+    .from('parents')
+    .select('id, tenant_id')
+    .eq('id', parentId)
+    .maybeSingle();
+  if (error) throw new ResourceResolutionError(`Database error resolving parent: ${error.message}`);
+  if (!data) throw new ResourceNotFoundError('parent', parentId);
+  return createTrustedTarget({ tenantId: data.tenant_id });
+}
+
+/**
+ * Resolves authoritative school document facts from public.school_documents.
+ */
+export async function resolveTrustedSchoolDocumentTarget(
+  supabase: SupabaseClient,
+  documentId: string
+): Promise<TrustedResourceTarget> {
+  if (!documentId || typeof documentId !== 'string') {
+    throw new ResourceResolutionError('Document ID must be a non-empty string.');
+  }
+  const { data, error } = await supabase
+    .from('school_documents')
+    .select('id, tenant_id')
+    .eq('id', documentId)
+    .maybeSingle();
+  if (error) throw new ResourceResolutionError(`Database error resolving school document: ${error.message}`);
+  if (!data) throw new ResourceNotFoundError('school_document', documentId);
+  return createTrustedTarget({ tenantId: data.tenant_id });
+}
+
 export type SupportedResourceType =
   | 'tenant'
   | 'exam_session'
@@ -645,7 +705,10 @@ export type SupportedResourceType =
   | 'student_allergy'
   | 'clinic_visit'
   | 'student_medication'
-  | 'student_immunization';
+  | 'student_immunization'
+  | 'teacher'
+  | 'parent'
+  | 'school_document';
 
 /**
  * Unified dispatcher to resolve an authoritative TrustedResourceTarget
@@ -698,6 +761,12 @@ export async function resolveTrustedResourceTarget(
       return resolveTrustedStudentMedicationTarget(supabase, request.id);
     case 'student_immunization':
       return resolveTrustedStudentImmunizationTarget(supabase, request.id);
+    case 'teacher':
+      return resolveTrustedTeacherTarget(supabase, request.id);
+    case 'parent':
+      return resolveTrustedParentTarget(supabase, request.id);
+    case 'school_document':
+      return resolveTrustedSchoolDocumentTarget(supabase, request.id);
     default:
       throw new ResourceResolutionError(`Unsupported resource type: ${(request as any).type}`);
   }
