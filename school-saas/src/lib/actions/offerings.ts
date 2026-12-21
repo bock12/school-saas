@@ -117,8 +117,34 @@ export interface AllocationMatrixRow {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Helper: resolve tenant UUID
+// Helper: tenant ownership validation
 // ─────────────────────────────────────────────────────────────
+
+type TenantOwnedTable =
+  | 'academic_years'
+  | 'terms'
+  | 'subjects'
+  | 'sections'
+  | 'curriculum_streams'
+  | 'teachers'
+  | 'curriculum_versions';
+
+async function assertTenantOwnedRecords(
+  pool: NonNullable<ReturnType<typeof getPgPool>>,
+  tenantId: string,
+  records: Array<{ table: TenantOwnedTable; id?: string | null; label: string }>,
+): Promise<void> {
+  for (const record of records) {
+    if (!record.id) continue;
+    const result = await pool.query(
+      `SELECT id FROM public.${record.table} WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+      [record.id, tenantId],
+    );
+    if (result.rows.length === 0) {
+      throw new Error(`${record.label} does not belong to the authorized school.`);
+    }
+  }
+}
 
 async function resolveUserId(): Promise<string | null> {
   try {
@@ -145,7 +171,8 @@ export async function getSubjectOfferings(
     section_id?: string;
     status?: string;
   } = {}
-): Promise<{ success: boolean; data: SubjectOfferingRecord[]; error?: string }> {  const authorization = await requireServerActionAuthorization({
+): Promise<{ success: boolean; data: SubjectOfferingRecord[]; error?: string }> {
+  const authorization = await requireServerActionAuthorization({
     permission: 'staff.allocations.manage',
     requestedTenantSlug: tenantSlug,
   });
@@ -557,7 +584,8 @@ export async function getAllocationMatrix(
   tenantSlug: string,
   academicYearId: string,
   termId?: string
-): Promise<{ success: boolean; data: AllocationMatrixRow[]; sections: { id: string; name: string; class_name: string }[]; error?: string }> {  const authorization = await requireServerActionAuthorization({
+): Promise<{ success: boolean; data: AllocationMatrixRow[]; sections: { id: string; name: string; class_name: string }[]; error?: string }> {
+  const authorization = await requireServerActionAuthorization({
     permission: 'staff.allocations.manage',
     requestedTenantSlug: tenantSlug,
   });
@@ -756,7 +784,8 @@ export async function upsertTeacherQualification(
 export async function getUnassignedSubjects(
   tenantSlug: string,
   academicYearId: string
-): Promise<{ success: boolean; data: { subject_id: string; subject_name: string; subject_code?: string }[]; error?: string }> {  const authorization = await requireServerActionAuthorization({
+): Promise<{ success: boolean; data: { subject_id: string; subject_name: string; subject_code?: string }[]; error?: string }> {
+  const authorization = await requireServerActionAuthorization({
     permission: 'staff.allocations.manage',
     requestedTenantSlug: tenantSlug,
   });
@@ -866,7 +895,8 @@ export async function getTermOfferings(
     timetable_status?: string;
     status?: string;
   } = {}
-): Promise<{ success: boolean; data: TermOfferingRecord[]; error?: string }> {  const authorization = await requireServerActionAuthorization({
+): Promise<{ success: boolean; data: TermOfferingRecord[]; error?: string }> {
+  const authorization = await requireServerActionAuthorization({
     permission: 'staff.allocations.manage',
     requestedTenantSlug: tenantSlug,
   });
