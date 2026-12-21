@@ -188,12 +188,12 @@ describe('Promotion Engine — Evaluator, RBAC, Safety & Live DB Wiring', () => 
   test('live Promotion Engine replaces mocks and duplicate 054 graduation backend is removed', () => {
     const promoPage = read('src/app/[tenant]/admin/students/promotions/page.tsx');
     assert.doesNotMatch(promoPage, /INITIAL_PROMOTION_RUNS|SAMPLE_CANDIDATES/);
-    assert.doesNotMatch(promoPage, /dangerouslySetInnerHTML|window\.open|window\.alert|window\.confirm/);
+    assert.doesNotMatch(promoPage, /dangerouslySetInnerHTML|window\\.open|window\\.alert|window\\.confirm/);
     assert.match(promoPage, /executePromotionRun/);
 
     const promoActions = read('src/lib/actions/promotions.ts');
-    assert.match(promoActions, /authorizeServerAction\(/);
-    assert.match(promoActions, /requireServerActionAuthorization\(/);
+    assert.match(promoActions, /authorizeServerAction\\(/);
+    assert.match(promoActions, /requireServerActionAuthorization\\(/);
     assert.match(promoActions, /BEGIN/);
     assert.match(promoActions, /ROLLBACK/);
 
@@ -204,9 +204,9 @@ describe('Promotion Engine — Evaluator, RBAC, Safety & Live DB Wiring', () => 
     assert.equal(fs.existsSync(path.join(ROOT, 'supabase/migrations/054_graduation_module.sql')), true);
 
     const gradPage = read('src/app/[tenant]/admin/students/graduation/page.tsx');
-    assert.doesNotMatch(gradPage, /dangerouslySetInnerHTML|window\.open|window\.alert|window\.confirm/);
+    assert.doesNotMatch(gradPage, /dangerouslySetInnerHTML|window\\.open|window\\.alert|window\\.confirm/);
     assert.doesNotMatch(gradPage, /alumni status pool/i);
-    assert.match(gradPage, /examinations\/transcripts/);
+    assert.match(gradPage, /examinations\\/transcripts/);
     assert.match(gradPage, /enrollAndAssessGraduationCandidates/);
     assert.match(gradPage, /reissueGraduationCertificate/);
     assert.match(gradPage, /revokeGraduationCertificate/);
@@ -223,7 +223,7 @@ describe('Promotion Engine — Evaluator, RBAC, Safety & Live DB Wiring', () => 
     assert.match(gradActions, /bulkVerifyGraduationCandidates/);
     assert.match(gradActions, /bulkApproveOrFinalizeCandidates/);
     assert.match(gradActions, /bulkIssueGraduationCertificates/);
-    assert.match(gradActions, /creditsEarned:\s*m\.creditsEarned/);
+    assert.match(gradActions, /creditsEarned:\\s*m\\.creditsEarned/);
     assert.match(gradActions, /emitStudentLifecycleNotification/);
 
     const promoActions = read('src/lib/actions/promotions.ts');
@@ -234,34 +234,52 @@ describe('Promotion Engine — Evaluator, RBAC, Safety & Live DB Wiring', () => 
 
     const verifyAction = read('src/lib/actions/certificate-verify.ts');
     const verifyCodeOnly = verifyAction
-      .replace(/\/\*[\s\S]*?\*\//g, '')
-      .replace(/\/\/.*$/gm, '');
+      .replace(/\\/\\*[\\s\\S]*?\\*\\//g, '')
+      .replace(/\\/\\/.*$/gm, '');
     assert.match(verifyCodeOnly, /MIN_CODE_LENGTH/);
     assert.doesNotMatch(verifyCodeOnly, /admission_number|email|phone|grades|exam_marks/i);
     assert.match(read('src/app/[tenant]/verify/page.tsx'), /verifyPublicCertificate/);
 
     const portalAction = read('src/lib/actions/portal-lifecycle.ts');
-    assert.match(portalAction, /supabase\.auth\.getUser\(\)/);
-    assert.match(portalAction, /s\.profile_id\s*=\s*\$2/);
-    assert.match(portalAction, /pa\.profile_id\s*=\s*\$2/);
+    assert.match(portalAction, /supabase\\.auth\\.getUser\\(\\)/);
+    assert.match(portalAction, /s\\.profile_id\\s*=\\s*\\$2/);
+    assert.match(portalAction, /pa\\.profile_id\\s*=\\s*\\$2/);
     assert.match(portalAction, /student_parents/);
 
-    assert.equal(fs.existsSync(path.join(ROOT, 'src/app/[tenant]/student/graduation/page.tsx')), true);
-    assert.equal(fs.existsSync(path.join(ROOT, 'src/app/[tenant]/parent/graduation/page.tsx')), true);
-    assert.match(read('src/components/tenant/student-sidebar.tsx'), /\/student\/graduation/);
-    assert.match(read('src/components/tenant/parent-sidebar.tsx'), /\/graduation/);
+    const tenantRoutes = [
+      'src/app/[tenant]/student/graduation/page.tsx',
+      'src/app/[tenant]/parent/graduation/page.tsx',
+      'src/app/[tenant]/verify/page.tsx',
+    ];
+    for (const route of tenantRoutes) {
+      assert.equal(fs.existsSync(path.join(ROOT, route)), true, `Missing tenant route: ${route}`);
+    }
+    const encodedRouteArtifacts = [
+      'src/app/%5Btenant%5D/student/graduation/page.tsx',
+      'src/app/%5Btenant%5D/parent/graduation/page.tsx',
+      'src/app/%5Btenant%5D/verify/page.tsx',
+      'src/app/%5Btenant%5D/admin/academics/graduation-rules/page.tsx',
+      'src/app/%5Btenant%5D/admin/students/graduation/page.tsx',
+      'src/app/%5Btenant%5D/admin/students/promotions/page.tsx',
+    ];
+    for (const route of encodedRouteArtifacts) {
+      assert.equal(fs.existsSync(path.join(ROOT, route)), false, `Unexpected encoded route artifact: ${route}`);
+    }
+
+    assert.match(read('src/components/tenant/student-sidebar.tsx'), /\\/student\\/graduation/);
+    assert.match(read('src/components/tenant/parent-sidebar.tsx'), /\\/graduation/);
     assert.match(read('src/app/globals.css'), /@media print/);
-    assert.match(read('src/app/globals.css'), /\.printable-certificate/);
+    assert.match(read('src/app/globals.css'), /\\.printable-certificate/);
 
     const metrics = read('src/lib/lifecycle/student-metrics.ts');
-    assert.match(metrics, /entry\.creditsEarned = approvedScoredSubjects\.length > 0 \? passedApprovedCount : null/);
+    assert.match(metrics, /entry\\.creditsEarned = approvedScoredSubjects\\.length > 0 \\? passedApprovedCount : null/);
 
     const notifs = read('src/lib/lifecycle/notifications.ts');
-    assert.match(notifs, /public\.notifications/);
-    assert.match(notifs, /public\.notification_recipients/);
+    assert.match(notifs, /public\\.notifications/);
+    assert.match(notifs, /public\\.notification_recipients/);
 
     const rulesPage = read('src/app/[tenant]/admin/academics/graduation-rules/page.tsx');
     assert.match(rulesPage, /Stage Progression Map/);
-    assert.doesNotMatch(rulesPage, /dangerouslySetInnerHTML|window\.open|window\.alert|window\.confirm/);
+    assert.doesNotMatch(rulesPage, /dangerouslySetInnerHTML|window\\.open|window\\.alert|window\\.confirm/);
   });
 });
