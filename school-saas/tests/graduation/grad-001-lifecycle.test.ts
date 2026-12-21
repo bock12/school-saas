@@ -186,6 +186,7 @@ describe('GRAD-001 — Hybrid Eligibility, Lifecycle Separation & Migration 055'
     const sql056 = read('supabase/migrations/056_alumni_network_module.sql');
     const sql057 = read('supabase/migrations/057_medical_health_module.sql');
     const sql058 = read('supabase/migrations/058_documents_module.sql');
+    const sql059 = read('supabase/migrations/059_calendar_events_permission.sql');
     const allSeeded = new Set([
       ...extractKeys(sql047),
       ...extractKeys(sql054),
@@ -193,11 +194,12 @@ describe('GRAD-001 — Hybrid Eligibility, Lifecycle Separation & Migration 055'
       ...extractKeys(sql056),
       ...extractKeys(sql057),
       ...extractKeys(sql058),
+      ...extractKeys(sql059),
     ]);
     assert.deepEqual(
       [...allSeeded].sort(),
       [...CANONICAL_PERMISSIONS].sort(),
-      '047 + 054 + 055 + 056 + 057 + 058 permissions_catalog seed must match all 67 CANONICAL_PERMISSIONS exactly',
+      '047 + 054 + 055 + 056 + 057 + 058 + 059 permissions_catalog seed must match all 68 CANONICAL_PERMISSIONS exactly',
     );
 
     // Alumni table is explicitly deferred
