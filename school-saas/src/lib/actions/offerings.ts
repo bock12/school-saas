@@ -735,7 +735,8 @@ export async function getAllocationMatrix(
 export async function getTeacherQualifications(
   tenantSlug: string,
   teacherId: string
-): Promise<{ success: boolean; data: { subject_id: string; subject_name: string; qualification_level?: string; is_primary: boolean }[]; error?: string }> {  const authorization = await requireServerActionAuthorization({
+): Promise<{ success: boolean; data: { subject_id: string; subject_name: string; qualification_level?: string; is_primary: boolean }[]; error?: string }> {
+  const authorization = await requireServerActionAuthorization({
     permission: 'staff.allocations.manage',
     requestedTenantSlug: tenantSlug,
   });
