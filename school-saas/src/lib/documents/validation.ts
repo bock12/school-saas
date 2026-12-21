@@ -183,11 +183,35 @@ export function getFileExtension(fileName: string): string {
   return cleaned.slice(idx).toLowerCase();
 }
 
+const EXTENSION_TO_CANONICAL_MIME: Record<string, string> = {
+  '.pdf': 'application/pdf',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.doc': 'application/msword',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.xls': 'application/vnd.ms-excel',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.txt': 'text/plain',
+  '.csv': 'text/csv',
+};
+
+const MIME_ALIASES: Record<string, string> = {
+  'image/jpg': 'image/jpeg',
+  'application/x-csv': 'text/csv',
+  'text/comma-separated-values': 'text/csv',
+  'application/csv': 'text/csv',
+  'text/x-csv': 'text/csv',
+};
+
 export function validateUploadFileMetadata(input: {
   name: string;
   mimeType: string;
   sizeBytes: number;
-}): { ok: true; safeName: string; extension: string } | { ok: false; error: string } {
+}):
+  | { ok: true; safeName: string; extension: string; canonicalMimeType: string }
+  | { ok: false; error: string } {
   const safeName = sanitizeFileName(input.name);
   const extension = getFileExtension(safeName);
 
@@ -197,7 +221,15 @@ export function validateUploadFileMetadata(input: {
       error: 'Unsupported file type. Allowed: PDF, PNG, JPG, WEBP, DOC, DOCX, XLS, XLSX, TXT, CSV.',
     };
   }
-  if (!ALLOWED_DOCUMENT_MIME_TYPES.has(input.mimeType.toLowerCase())) {
+
+  const rawMime = (input.mimeType || '').trim().toLowerCase();
+  const normalizedMime = MIME_ALIASES[rawMime] ?? rawMime;
+  const canonicalMimeType =
+    !normalizedMime || normalizedMime === 'application/octet-stream'
+      ? EXTENSION_TO_CANONICAL_MIME[extension]
+      : normalizedMime;
+
+  if (!canonicalMimeType || !ALLOWED_DOCUMENT_MIME_TYPES.has(canonicalMimeType)) {
     return {
       ok: false,
       error: 'Unsupported file MIME type. Allowed: PDF, images, Office documents, TXT, CSV.',
@@ -210,7 +242,7 @@ export function validateUploadFileMetadata(input: {
     return { ok: false, error: 'File exceeds the 10 MB maximum upload size.' };
   }
 
-  return { ok: true, safeName, extension };
+  return { ok: true, safeName, extension, canonicalMimeType };
 }
 
 export function buildTenantStoragePath(

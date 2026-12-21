@@ -1,1322 +1,1354 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useParams } from 'next/navigation';
+import Link from 'next/link';
 import {
-  TrendingUp,
-  CheckCircle2,
+  AlertCircle,
   AlertTriangle,
-  UserX,
+  ArrowRight,
+  CheckCircle2,
+  Clock,
+  Download,
+  Eye,
+  History,
+  Lock,
+  Play,
+  RefreshCw,
   RotateCcw,
+  Search,
   ShieldAlert,
   SlidersHorizontal,
-  Filter,
+  TrendingUp,
+  X,
 } from 'lucide-react';
+import {
+  executePromotionRun,
+  getPromotionWorkspace,
+  type PromotionCandidateRow,
+  type PromotionWorkspaceData,
+} from '@/lib/actions/promotions';
+import {
+  csvEscapeCell,
+  DEFAULT_PROMOTION_RULES,
+  evaluatePromotionCandidate,
+  validatePromotionDecisionOverride,
+  type LetterGrade,
+  type PromotionDecisionAction,
+  type PromotionEvaluation,
+  type PromotionOutcome,
+  type PromotionRulesConfig,
+  type PromotionThresholdMode,
+} from '@/lib/promotions/evaluator';
 
-type ThresholdMode = 'gpa' | 'percentage' | 'letter' | 'combined';
-type LetterGrade = 'A' | 'B' | 'C' | 'D' | 'E';
-type Outcome = 'promote' | 'repeat' | 'expel';
-type ExpelTriggerMode = 'any' | 'multiple';
-type ResultFilter = 'all' | Outcome;
+type ActiveTab = 'evaluate' | 'history';
+type OutcomeFilter = 'all' | PromotionOutcome;
 
-const THRESHOLD_MODES: { id: ThresholdMode; label: string; shortLabel: string }[] = [
-  { id: 'gpa', label: 'GPA (4.0)', shortLabel: 'GPA' },
-  { id: 'percentage', label: 'Percentage (%)', shortLabel: 'Percent' },
-  { id: 'letter', label: 'Letter Grade', shortLabel: 'Grade' },
-  { id: 'combined', label: 'GPA + %', shortLabel: 'Combined' },
-];
-
-const LETTER_GRADES: { grade: LetterGrade; minPct: number; approxGpa: string; desc: string }[] = [
-  { grade: 'A', minPct: 80, approxGpa: '3.5+', desc: '80% and above' },
-  { grade: 'B', minPct: 70, approxGpa: '3.0+', desc: '70% and above' },
-  { grade: 'C', minPct: 60, approxGpa: '2.5+', desc: '60% and above' },
-  { grade: 'D', minPct: 50, approxGpa: '2.0+', desc: '50% and above' },
-  { grade: 'E', minPct: 40, approxGpa: '1.5+', desc: '40% and above' },
-];
-
-const CORE_SUBJECTS = ['Mathematics', 'English', 'Science'] as const;
-type CoreSubject = (typeof CORE_SUBJECTS)[number];
-
-interface PromotionRunLog {
-  id: string;
-  year: string;
-  source: string;
-  target: string;
-  total: number;
-  approved: number;
-  repeated: number;
-  expelled: number;
+interface ManualOverrideState {
+  action: PromotionDecisionAction;
+  reason: string;
 }
 
-interface CandidateStudent {
-  id: string;
-  studentCode: string;
-  name: string;
-  sourceClass: string;
-  section: string;
-  gpa: number;
-  percentage: number;
-  attendance: number;
-  failedSubjects: number;
-  failedCoreSubjects: CoreSubject[];
-  consecutiveFailedTerms: number;
-  feesCleared: boolean;
-  hasActiveSuspension: boolean;
-}
-
-const INITIAL_PROMOTION_RUNS: PromotionRunLog[] = [
-  { id: '1', year: '2025-2026', source: 'Grade 9', target: 'Grade 10', total: 145, approved: 136, repeated: 7, expelled: 2 },
-  { id: '2', year: '2025-2026', source: 'Grade 10', target: 'Grade 11', total: 124, approved: 119, repeated: 4, expelled: 1 },
-];
-
-const SAMPLE_CANDIDATES: CandidateStudent[] = [
-  {
-    id: 'c1',
-    studentCode: 'STU-2026-014',
-    name: 'Amara Johnson',
-    sourceClass: 'Grade 9',
-    section: '9A',
-    gpa: 3.6,
-    percentage: 86,
-    attendance: 96,
-    failedSubjects: 0,
-    failedCoreSubjects: [],
-    consecutiveFailedTerms: 0,
-    feesCleared: true,
-    hasActiveSuspension: false,
-  },
-  {
-    id: 'c2',
-    studentCode: 'STU-2026-022',
-    name: 'David Okafor',
-    sourceClass: 'Grade 9',
-    section: '9A',
-    gpa: 2.7,
-    percentage: 68,
-    attendance: 89,
-    failedSubjects: 1,
-    failedCoreSubjects: [],
-    consecutiveFailedTerms: 0,
-    feesCleared: true,
-    hasActiveSuspension: false,
-  },
-  {
-    id: 'c3',
-    studentCode: 'STU-2026-031',
-    name: 'Fatima Sesay',
-    sourceClass: 'Grade 9',
-    section: '9B',
-    gpa: 2.2,
-    percentage: 56,
-    attendance: 82,
-    failedSubjects: 2,
-    failedCoreSubjects: ['Mathematics'],
-    consecutiveFailedTerms: 1,
-    feesCleared: true,
-    hasActiveSuspension: false,
-  },
-  {
-    id: 'c4',
-    studentCode: 'STU-2026-045',
-    name: 'Michael Koroma',
-    sourceClass: 'Grade 9',
-    section: '9B',
-    gpa: 1.5,
-    percentage: 42,
-    attendance: 76,
-    failedSubjects: 3,
-    failedCoreSubjects: ['English', 'Mathematics'],
-    consecutiveFailedTerms: 1,
-    feesCleared: false,
-    hasActiveSuspension: false,
-  },
-  {
-    id: 'c5',
-    studentCode: 'STU-2026-058',
-    name: 'Samuel Kamara',
-    sourceClass: 'Grade 9',
-    section: '9C',
-    gpa: 0.8,
-    percentage: 27,
-    attendance: 51,
-    failedSubjects: 5,
-    failedCoreSubjects: ['Mathematics', 'English', 'Science'],
-    consecutiveFailedTerms: 2,
-    feesCleared: true,
-    hasActiveSuspension: false,
-  },
-  {
-    id: 'c6',
-    studentCode: 'STU-2026-063',
-    name: 'Grace Mensah',
-    sourceClass: 'Grade 9',
-    section: '9C',
-    gpa: 1.0,
-    percentage: 31,
-    attendance: 64,
-    failedSubjects: 4,
-    failedCoreSubjects: ['Mathematics', 'Science'],
-    consecutiveFailedTerms: 2,
-    feesCleared: true,
-    hasActiveSuspension: true,
-  },
-  {
-    id: 'c7',
-    studentCode: 'STU-2026-071',
-    name: 'Ibrahim Conteh',
-    sourceClass: 'Grade 10',
-    section: '10A',
-    gpa: 3.2,
-    percentage: 77,
-    attendance: 93,
-    failedSubjects: 0,
-    failedCoreSubjects: [],
-    consecutiveFailedTerms: 0,
-    feesCleared: true,
-    hasActiveSuspension: false,
-  },
-  {
-    id: 'c8',
-    studentCode: 'STU-2026-084',
-    name: 'Esther Bangura',
-    sourceClass: 'Grade 10',
-    section: '10B',
-    gpa: 2.1,
-    percentage: 53,
-    attendance: 88,
-    failedSubjects: 1,
-    failedCoreSubjects: [],
-    consecutiveFailedTerms: 0,
-    feesCleared: false,
-    hasActiveSuspension: false,
-  },
-  {
-    id: 'c9',
-    studentCode: 'STU-2026-092',
-    name: 'Daniel Turay',
-    sourceClass: 'Grade 10',
-    section: '10B',
-    gpa: 0.7,
-    percentage: 24,
-    attendance: 48,
-    failedSubjects: 6,
-    failedCoreSubjects: ['Mathematics', 'English', 'Science'],
-    consecutiveFailedTerms: 3,
-    feesCleared: false,
-    hasActiveSuspension: false,
-  },
-  {
-    id: 'c10',
-    studentCode: 'STU-2026-105',
-    name: 'Mariama Jalloh',
-    sourceClass: 'Grade 11',
-    section: '11A',
-    gpa: 3.4,
-    percentage: 81,
-    attendance: 94,
-    failedSubjects: 0,
-    failedCoreSubjects: [],
-    consecutiveFailedTerms: 0,
-    feesCleared: true,
-    hasActiveSuspension: false,
-  },
-  {
-    id: 'c11',
-    studentCode: 'STU-2026-118',
-    name: 'Joseph Fofanah',
-    sourceClass: 'Grade 11',
-    section: '11B',
-    gpa: 0.9,
-    percentage: 29,
-    attendance: 58,
-    failedSubjects: 5,
-    failedCoreSubjects: ['Mathematics', 'English'],
-    consecutiveFailedTerms: 2,
-    feesCleared: true,
-    hasActiveSuspension: false,
-  },
-];
-
-function getLetterGrade(pct: number): string {
-  if (pct >= 80) return 'A';
-  if (pct >= 70) return 'B';
-  if (pct >= 60) return 'C';
-  if (pct >= 50) return 'D';
-  if (pct >= 40) return 'E';
-  return 'F';
-}
-
-const OUTCOME_META: Record<
-  Outcome,
-  { label: string; className: string; icon: typeof CheckCircle2 }
-> = {
+const OUTCOME_BADGE: Record<PromotionOutcome, { label: string; cls: string; icon: typeof CheckCircle2 }> = {
   promote: {
-    label: 'Promoted',
-    className: 'bg-emerald-500/12 text-emerald-400 border border-emerald-500/20',
+    label: 'Promote',
+    cls: 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/25',
     icon: CheckCircle2,
   },
   repeat: {
-    label: 'Repeat Year',
-    className: 'bg-amber-500/12 text-amber-400 border border-amber-500/20',
+    label: 'Repeat',
+    cls: 'bg-amber-500/15 text-amber-400 border border-amber-500/25',
     icon: RotateCcw,
   },
-  expel: {
-    label: 'Expulsion Flag',
-    className: 'bg-rose-500/12 text-rose-400 border border-rose-500/20',
-    icon: UserX,
+  hold_incomplete: {
+    label: 'Incomplete / Hold',
+    cls: 'bg-rose-500/15 text-rose-400 border border-rose-500/25',
+    icon: AlertTriangle,
+  },
+  defer: {
+    label: 'Defer',
+    cls: 'bg-violet-500/15 text-violet-300 border border-violet-500/25',
+    icon: Clock,
   },
 };
 
+const ACTION_BADGE: Record<PromotionDecisionAction, { label: string; cls: string }> = {
+  promote: { label: 'Promote', cls: 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/25' },
+  repeat: { label: 'Repeat', cls: 'bg-amber-500/15 text-amber-400 border border-amber-500/25' },
+  defer: { label: 'Defer', cls: 'bg-violet-500/15 text-violet-300 border border-violet-500/25' },
+};
+
+const INPUT_CLS =
+  'w-full px-3 py-2 rounded-lg text-xs bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]';
+const LABEL_CLS = 'block text-[11px] font-medium text-[hsl(var(--text-tertiary))] mb-1';
+const BTN_SECONDARY_CLS =
+  'inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] text-xs font-semibold text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors disabled:opacity-50';
+const BTN_PRIMARY_CLS =
+  'inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-xs font-semibold hover:opacity-90 transition-opacity disabled:opacity-50';
+
+function triggerCsvDownload(filename: string, csv: string) {
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
 export default function PromotionsPage() {
-  // Promotion eligibility rules
-  const [thresholdMode, setThresholdMode] = useState<ThresholdMode>('gpa');
-  const [minGPA, setMinGPA] = useState(2.0);
-  const [minPercentage, setMinPercentage] = useState(50);
-  const [minLetterGrade, setMinLetterGrade] = useState<LetterGrade>('D');
-  const [minAttendance, setMinAttendance] = useState(85);
-  const [maxFailedSubjects, setMaxFailedSubjects] = useState(2);
-  const [requireCompulsoryPass, setRequireCompulsoryPass] = useState(true);
-  const [compulsorySubjects, setCompulsorySubjects] = useState<CoreSubject[]>(['Mathematics', 'English']);
-  const [feeClearanceRequired, setFeeClearanceRequired] = useState(true);
-  const [excludeSuspended, setExcludeSuspended] = useState(true);
-  const [autoArchiveHistory, setAutoArchiveHistory] = useState(true);
+  const params = useParams();
+  const tenantSlug = typeof params?.tenant === 'string' ? params.tenant : '';
 
-  // Expulsion / Academic Dismissal rules
-  const [enableExpulsionRules, setEnableExpulsionRules] = useState(true);
-  const [expelTriggerMode, setExpelTriggerMode] = useState<ExpelTriggerMode>('any');
-  const [expelGPA, setExpelGPA] = useState(1.0);
-  const [expelPercentage, setExpelPercentage] = useState(30);
-  const [expelMaxFailedSubjects, setExpelMaxFailedSubjects] = useState(4);
-  const [expelConsecutiveFailed, setExpelConsecutiveFailed] = useState(2);
-  const [expelLowAttendanceEnabled, setExpelLowAttendanceEnabled] = useState(false);
-  const [expelMinAttendance, setExpelMinAttendance] = useState(55);
+  const [tab, setTab] = useState<ActiveTab>('evaluate');
+  const [workspace, setWorkspace] = useState<PromotionWorkspaceData>({
+    academicYears: [],
+    classes: [],
+    sections: [],
+    policies: [],
+    candidates: [],
+    runs: [],
+    permissions: { canManage: false, canManagePolicies: false },
+    migrationNotice: null,
+  });
 
-  // Runner & preview state
-  const [sourceClass, setSourceClass] = useState('Grade 9');
-  const [targetClass, setTargetClass] = useState('Grade 10');
-  const [showReviewPanel, setShowReviewPanel] = useState(true);
-  const [resultFilter, setResultFilter] = useState<ResultFilter>('all');
-  const [overrides, setOverrides] = useState<Record<string, Outcome>>({});
-  const [promotionRuns, setPromotionRuns] = useState<PromotionRunLog[]>(INITIAL_PROMOTION_RUNS);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [sourceYearId, setSourceYearId] = useState('');
+  const [sourceClassId, setSourceClassId] = useState('');
+  const [sourceSectionId, setSourceSectionId] = useState('');
+  const [targetYearId, setTargetYearId] = useState('');
+  const [targetClassId, setTargetClassId] = useState('');
+  const [targetSectionId, setTargetSectionId] = useState('');
+  const [selectedPolicyId, setSelectedPolicyId] = useState('');
 
-  const toggleCoreSubject = (subject: CoreSubject) => {
-    setCompulsorySubjects((prev) =>
-      prev.includes(subject) ? prev.filter((s) => s !== subject) : [...prev, subject]
-    );
+  const [rules, setRules] = useState<PromotionRulesConfig>(DEFAULT_PROMOTION_RULES);
+  const [compulsoryInput, setCompulsoryInput] = useState(DEFAULT_PROMOTION_RULES.compulsorySubjects.join(', '));
+  const [showRulePanel, setShowRulePanel] = useState(true);
+
+  const [search, setSearch] = useState('');
+  const [outcomeFilter, setOutcomeFilter] = useState<OutcomeFilter>('all');
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [overrides, setOverrides] = useState<Record<string, ManualOverrideState>>({});
+
+  const [loading, setLoading] = useState(true);
+  const [executing, setExecuting] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  const [detailTarget, setDetailTarget] = useState<{
+    row: PromotionCandidateRow;
+    evaluation: PromotionEvaluation;
+  } | null>(null);
+  const [overrideTarget, setOverrideTarget] = useState<{
+    row: PromotionCandidateRow;
+    evaluation: PromotionEvaluation;
+  } | null>(null);
+  const [overrideDraft, setOverrideDraft] = useState<ManualOverrideState>({ action: 'promote', reason: '' });
+  const [overrideError, setOverrideError] = useState<string | null>(null);
+
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
+
+  const loadWorkspace = useCallback(
+    async (opts?: { yearId?: string; classId?: string; sectionId?: string }) => {
+      if (!tenantSlug) return;
+      setLoading(true);
+      const res = await getPromotionWorkspace(tenantSlug, {
+        sourceYearId: opts?.yearId ?? (sourceYearId || undefined),
+        sourceClassId: opts?.classId ?? (sourceClassId || undefined),
+        sourceSectionId: opts?.sectionId ?? (sourceSectionId || undefined),
+      });
+
+      if (res.success) {
+        setWorkspace(res.data);
+
+        // Initialize default selectors on first load
+        const yrs = res.data.academicYears;
+        const cls = res.data.classes;
+        if (!opts?.yearId && !sourceYearId && yrs.length > 0) {
+          const currentYr = yrs.find((y) => y.is_current) || yrs[0];
+          setSourceYearId(currentYr.id);
+          const nextYr = yrs.find((y) => y.id !== currentYr.id) || currentYr;
+          setTargetYearId((prev) => prev || nextYr.id);
+        }
+        if (!opts?.classId && !sourceClassId && cls.length > 0) {
+          const firstClass = cls[0];
+          setSourceClassId(firstClass.id);
+          const nextClass = cls[1] || cls[0];
+          setTargetClassId((prev) => prev || nextClass.id);
+        }
+
+        // Apply latest active promotion policy automatically if none chosen yet
+        if (!selectedPolicyId && res.data.policies.length > 0) {
+          const pol = res.data.policies[0];
+          setSelectedPolicyId(pol.id);
+          const rp = pol.rule_payload;
+          const comp = rp.compulsorySubjects || [];
+          setRules((prev) => ({
+            ...prev,
+            thresholdMode: rp.thresholdMode === 'gpa' || rp.thresholdMode === 'combined' ? rp.thresholdMode : 'percentage',
+            minPercentage: rp.minPercentage ?? prev.minPercentage,
+            minGpa: rp.minGpa ?? prev.minGpa,
+            minAttendance: rp.minAttendance ?? prev.minAttendance,
+            maxFailedSubjects: rp.maxFailedSubjects ?? prev.maxFailedSubjects,
+            compulsorySubjects: comp,
+            requireFeeClearance: Boolean(rp.requireFeeClearance),
+            blockOnMalpracticeHold: rp.blockOnMalpracticeHold !== false,
+          }));
+          setCompulsoryInput(comp.join(', '));
+        }
+
+        setSelectedIds(new Set());
+        setOverrides({});
+      } else {
+        setFeedback({ type: 'error', message: res.error || 'Could not load promotion workspace.' });
+      }
+      setLoading(false);
+    },
+    [tenantSlug, sourceYearId, sourceClassId, sourceSectionId, selectedPolicyId],
+  );
+
+  useEffect(() => {
+    void loadWorkspace();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tenantSlug]);
+
+  const handleApplyPolicy = (policyId: string) => {
+    setSelectedPolicyId(policyId);
+    const pol = workspace.policies.find((p) => p.id === policyId);
+    if (!pol) return;
+    const rp = pol.rule_payload;
+    const comp = rp.compulsorySubjects || [];
+    setRules((prev) => ({
+      ...prev,
+      thresholdMode: rp.thresholdMode === 'gpa' || rp.thresholdMode === 'combined' ? rp.thresholdMode : 'percentage',
+      minPercentage: rp.minPercentage ?? prev.minPercentage,
+      minGpa: rp.minGpa ?? prev.minGpa,
+      minAttendance: rp.minAttendance ?? prev.minAttendance,
+      maxFailedSubjects: rp.maxFailedSubjects ?? prev.maxFailedSubjects,
+      compulsorySubjects: comp,
+      requireFeeClearance: Boolean(rp.requireFeeClearance),
+      blockOnMalpracticeHold: rp.blockOnMalpracticeHold !== false,
+    }));
+    setCompulsoryInput(comp.join(', '));
   };
 
-  const selectedLetterMinPct =
-    LETTER_GRADES.find((l) => l.grade === minLetterGrade)?.minPct ?? 50;
+  const sourceSections = useMemo(
+    () => workspace.sections.filter((s) => s.class_id === sourceClassId),
+    [workspace.sections, sourceClassId],
+  );
+  const targetSections = useMemo(
+    () => workspace.sections.filter((s) => s.class_id === targetClassId),
+    [workspace.sections, targetClassId],
+  );
 
-  const evaluatedCandidates = useMemo(() => {
-    const roster = SAMPLE_CANDIDATES.filter((c) => c.sourceClass === sourceClass);
-
-    return roster.map((student) => {
-      const expulsionReasons: string[] = [];
-      const holdReasons: string[] = [];
-
-      // 1. Evaluate poor-performance expulsion criteria
-      if (enableExpulsionRules) {
-        if ((thresholdMode === 'gpa' || thresholdMode === 'combined') && student.gpa < expelGPA) {
-          expulsionReasons.push(`GPA ${student.gpa.toFixed(1)} below ${expelGPA.toFixed(1)} dismissal cutoff`);
-        }
-        if (
-          (thresholdMode === 'percentage' || thresholdMode === 'letter' || thresholdMode === 'combined') &&
-          student.percentage < expelPercentage
-        ) {
-          expulsionReasons.push(`Score ${student.percentage}% below ${expelPercentage}% dismissal cutoff`);
-        }
-        if (student.failedSubjects >= expelMaxFailedSubjects) {
-          expulsionReasons.push(`${student.failedSubjects} failed subjects (limit ${expelMaxFailedSubjects})`);
-        }
-        if (student.consecutiveFailedTerms >= expelConsecutiveFailed) {
-          expulsionReasons.push(
-            `${student.consecutiveFailedTerms} consecutive failed terms (max ${expelConsecutiveFailed})`
-          );
-        }
-        if (expelLowAttendanceEnabled && student.attendance < expelMinAttendance) {
-          expulsionReasons.push(`Attendance ${student.attendance}% below ${expelMinAttendance}% cutoff`);
-        }
-      }
-
-      const requiredExpelTriggers = expelTriggerMode === 'multiple' ? 2 : 1;
-      const meetsExpulsion = enableExpulsionRules && expulsionReasons.length >= requiredExpelTriggers;
-
-      // 2. Evaluate promotion eligibility rules
-      if ((thresholdMode === 'gpa' || thresholdMode === 'combined') && student.gpa < minGPA) {
-        holdReasons.push(`GPA ${student.gpa.toFixed(1)} < ${minGPA.toFixed(1)} required`);
-      }
-      if (thresholdMode === 'percentage' || thresholdMode === 'combined') {
-        if (student.percentage < minPercentage) {
-          holdReasons.push(`Score ${student.percentage}% < ${minPercentage}% required`);
-        }
-      }
-      if (thresholdMode === 'letter' && student.percentage < selectedLetterMinPct) {
-        holdReasons.push(
-          `Grade ${getLetterGrade(student.percentage)} (${student.percentage}%) below ${minLetterGrade}`
-        );
-      }
-      if (student.attendance < minAttendance) {
-        holdReasons.push(`Attendance ${student.attendance}% < ${minAttendance}%`);
-      }
-      if (student.failedSubjects > maxFailedSubjects) {
-        holdReasons.push(`${student.failedSubjects} failed subjects > ${maxFailedSubjects} allowed`);
-      }
-      if (requireCompulsoryPass && compulsorySubjects.length > 0) {
-        const missedCore = student.failedCoreSubjects.filter((s) => compulsorySubjects.includes(s));
-        if (missedCore.length > 0) {
-          holdReasons.push(`Failed core: ${missedCore.join(', ')}`);
-        }
-      }
-      if (feeClearanceRequired && !student.feesCleared) {
-        holdReasons.push('Outstanding tuition balance');
-      }
-      if (excludeSuspended && student.hasActiveSuspension) {
-        holdReasons.push('Active disciplinary suspension');
-      }
-
-      const computedOutcome: Outcome = meetsExpulsion
-        ? 'expel'
-        : holdReasons.length > 0
-        ? 'repeat'
-        : 'promote';
-
-      const override = overrides[student.id];
-      const effectiveOutcome: Outcome = override ?? computedOutcome;
-
-      return {
-        student,
-        computedOutcome,
-        effectiveOutcome,
-        isOverridden: override !== undefined && override !== computedOutcome,
-        expulsionReasons,
-        holdReasons,
-      };
+  const evaluatedRows = useMemo(() => {
+    return workspace.candidates.map((row) => {
+      const evaluation = evaluatePromotionCandidate(row.metrics, rules);
+      const override = overrides[row.studentId] || null;
+      const effectiveAction: PromotionDecisionAction | null =
+        override?.action ||
+        (evaluation.outcome === 'promote'
+          ? 'promote'
+          : evaluation.outcome === 'repeat'
+            ? 'repeat'
+            : evaluation.outcome === 'defer'
+              ? 'defer'
+              : null);
+      return { row, evaluation, override, effectiveAction };
     });
-  }, [
-    sourceClass,
-    enableExpulsionRules,
-    expelTriggerMode,
-    thresholdMode,
-    expelGPA,
-    expelPercentage,
-    expelMaxFailedSubjects,
-    expelConsecutiveFailed,
-    expelLowAttendanceEnabled,
-    expelMinAttendance,
-    minGPA,
-    minPercentage,
-    minLetterGrade,
-    selectedLetterMinPct,
-    minAttendance,
-    maxFailedSubjects,
-    requireCompulsoryPass,
-    compulsorySubjects,
-    feeClearanceRequired,
-    excludeSuspended,
-    overrides,
-  ]);
+  }, [workspace.candidates, rules, overrides]);
 
   const counts = useMemo(() => {
-    const promoted = evaluatedCandidates.filter((r) => r.effectiveOutcome === 'promote').length;
-    const repeated = evaluatedCandidates.filter((r) => r.effectiveOutcome === 'repeat').length;
-    const expelled = evaluatedCandidates.filter((r) => r.effectiveOutcome === 'expel').length;
-    return { total: evaluatedCandidates.length, promoted, repeated, expelled };
-  }, [evaluatedCandidates]);
+    const c = { total: evaluatedRows.length, promote: 0, repeat: 0, hold_incomplete: 0, defer: 0 };
+    for (const item of evaluatedRows) {
+      c[item.evaluation.outcome] += 1;
+    }
+    return c;
+  }, [evaluatedRows]);
 
-  const filteredCandidates = useMemo(() => {
-    if (resultFilter === 'all') return evaluatedCandidates;
-    return evaluatedCandidates.filter((r) => r.effectiveOutcome === resultFilter);
-  }, [evaluatedCandidates, resultFilter]);
+  const filteredRows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return evaluatedRows.filter(({ row, evaluation }) => {
+      if (outcomeFilter !== 'all' && evaluation.outcome !== outcomeFilter) return false;
+      if (!q) return true;
+      return (
+        row.fullName.toLowerCase().includes(q) ||
+        (row.admissionNumber || '').toLowerCase().includes(q) ||
+        row.sectionName.toLowerCase().includes(q)
+      );
+    });
+  }, [evaluatedRows, outcomeFilter, search]);
 
-  const handleSourceChange = (nextSource: string) => {
-    setSourceClass(nextSource);
-    setOverrides({});
-    setNotice(null);
-    if (nextSource === 'Grade 9') setTargetClass('Grade 10');
-    else if (nextSource === 'Grade 10') setTargetClass('Grade 11');
-    else if (nextSource === 'Grade 11') setTargetClass('Grade 12');
+  const toggleSelect = (studentId: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(studentId)) next.delete(studentId);
+      else next.add(studentId);
+      return next;
+    });
   };
 
-  const handleFinalizeRun = () => {
-    const newRun: PromotionRunLog = {
-      id: `${Date.now()}`,
-      year: '2026-2027',
-      source: sourceClass,
-      target: targetClass,
-      total: counts.total,
-      approved: counts.promoted,
-      repeated: counts.repeated,
-      expelled: counts.expelled,
+  const selectAllReady = () => {
+    const ready = evaluatedRows
+      .filter((item) => item.effectiveAction !== null)
+      .map((item) => item.row.studentId);
+    setSelectedIds(new Set(ready));
+  };
+
+  const openOverrideModal = (row: PromotionCandidateRow, evaluation: PromotionEvaluation) => {
+    const current = overrides[row.studentId];
+    setOverrideTarget({ row, evaluation });
+    setOverrideDraft({
+      action:
+        current?.action ||
+        (evaluation.outcome === 'promote'
+          ? 'repeat'
+          : evaluation.outcome === 'repeat'
+            ? 'promote'
+            : 'promote'),
+      reason: current?.reason || '',
+    });
+    setOverrideError(null);
+  };
+
+  const handleSaveOverride = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!overrideTarget) return;
+    const check = validatePromotionDecisionOverride({
+      automatedOutcome: overrideTarget.evaluation.outcome,
+      finalAction: overrideDraft.action,
+      overrideReason: overrideDraft.reason,
+    });
+    if (!check.ok) {
+      setOverrideError(check.error || 'Reason is required.');
+      return;
+    }
+    setOverrides((prev) => ({
+      ...prev,
+      [overrideTarget.row.studentId]: {
+        action: overrideDraft.action,
+        reason: overrideDraft.reason.trim(),
+      },
+    }));
+    setSelectedIds((prev) => new Set(prev).add(overrideTarget.row.studentId));
+    setOverrideTarget(null);
+    setOverrideError(null);
+  };
+
+  const selectedDecisionSummary = useMemo(() => {
+    const readyDecisions: Array<{
+      studentId: string;
+      currentSectionId: string;
+      automatedOutcome: PromotionOutcome;
+      finalAction: PromotionDecisionAction;
+      overrideReason: string | null;
+    }> = [];
+    let blockedCount = 0;
+
+    for (const item of evaluatedRows) {
+      if (!selectedIds.has(item.row.studentId)) continue;
+      if (!item.effectiveAction) {
+        blockedCount += 1;
+        continue;
+      }
+      readyDecisions.push({
+        studentId: item.row.studentId,
+        currentSectionId: item.row.sectionId,
+        automatedOutcome: item.evaluation.outcome,
+        finalAction: item.effectiveAction,
+        overrideReason: item.override?.reason || null,
+      });
+    }
+
+    return {
+      readyDecisions,
+      blockedCount,
+      promoteCount: readyDecisions.filter((d) => d.finalAction === 'promote').length,
+      repeatCount: readyDecisions.filter((d) => d.finalAction === 'repeat').length,
+      deferCount: readyDecisions.filter((d) => d.finalAction === 'defer').length,
     };
-    setPromotionRuns((prev) => [newRun, ...prev]);
-    setNotice(
-      `Simulation logged for ${sourceClass} → ${targetClass}: ${counts.promoted} promoted, ${counts.repeated} repeating, ${counts.expelled} flagged for expulsion.`
-    );
+  }, [evaluatedRows, selectedIds]);
+
+  const handleExecuteRun = async () => {
+    setConfirmError(null);
+    if (selectedDecisionSummary.readyDecisions.length === 0) {
+      setConfirmError('No actionable students selected. Resolve incomplete holds or record a justified override first.');
+      return;
+    }
+    if (selectedDecisionSummary.blockedCount > 0) {
+      setConfirmError(
+        `${selectedDecisionSummary.blockedCount} selected student(s) are still Incomplete/Hold without a justified override. Deselect them or override with a reason first.`,
+      );
+      return;
+    }
+
+    setExecuting(true);
+    try {
+      const res = await executePromotionRun(tenantSlug, {
+        sourceYearId,
+        sourceClassId,
+        targetYearId,
+        targetClassId,
+        targetSectionId: targetSectionId || null,
+        decisions: selectedDecisionSummary.readyDecisions,
+      });
+
+      if (res.success) {
+        setConfirmOpen(false);
+        setFeedback({
+          type: 'success',
+          message: `Promotion run saved — ${res.summary?.promoted ?? 0} promoted, ${res.summary?.repeated ?? 0} repeating, ${res.summary?.deferred ?? 0} deferred. History permanently preserved.`,
+        });
+        await loadWorkspace({ yearId: sourceYearId, classId: sourceClassId, sectionId: sourceSectionId });
+      } else {
+        setConfirmError(res.error || 'Could not execute promotion run.');
+      }
+    } catch (err: unknown) {
+      setConfirmError(err instanceof Error ? err.message : 'Unexpected error while executing promotion run.');
+    } finally {
+      setExecuting(false);
+    }
+  };
+
+  const handleExportCsv = () => {
+    const headers = [
+      'Admission #',
+      'Student',
+      'Section',
+      'Average %',
+      'GPA',
+      'Grade',
+      'Attendance %',
+      'Fees Cleared',
+      'Auto Outcome',
+      'Final Decision',
+      'Reasons',
+      'Override Note',
+    ];
+    const rows = filteredRows.map(({ row, evaluation, override, effectiveAction }) => [
+      csvEscapeCell(row.admissionNumber || ''),
+      csvEscapeCell(row.fullName),
+      csvEscapeCell(row.sectionName),
+      csvEscapeCell(row.metrics.averagePercentage ?? ''),
+      csvEscapeCell(row.metrics.gpa ?? ''),
+      csvEscapeCell(evaluation.letterGrade ?? ''),
+      csvEscapeCell(row.metrics.attendanceRate ?? ''),
+      csvEscapeCell(row.metrics.feesCleared === null ? 'No Invoice' : row.metrics.feesCleared ? 'Yes' : 'No'),
+      csvEscapeCell(evaluation.outcome),
+      csvEscapeCell(effectiveAction || 'Hold'),
+      csvEscapeCell(evaluation.reasons.join(' ')),
+      csvEscapeCell(override?.reason || ''),
+    ]);
+    triggerCsvDownload(`promotion-evaluation-${tenantSlug}.csv`, [headers.map(csvEscapeCell).join(','), ...rows.map((r) => r.join(','))].join('\n'));
   };
 
   return (
-    <div className="space-y-4 sm:space-y-6 max-w-[1600px] animate-fade-in">
+    <div className="space-y-6 max-w-[1600px] animate-fade-in">
       {/* Header */}
-      <div className="min-w-0">
-        <h1 className="text-xl sm:text-2xl font-bold text-[hsl(var(--text-primary))]">
-          Class Promotion Engine
-        </h1>
-        <p className="text-sm text-[hsl(var(--text-secondary))] mt-1">
-          Configure passing thresholds, academic dismissal rules, and review student promotion outcomes.
-        </p>
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-[hsl(var(--text-primary))]">Promotion Engine</h1>
+          <p className="text-sm text-[hsl(var(--text-secondary))] mt-1">
+            Evaluate live enrolled students against approved examination marks, attendance, and fee clearance before committing next-year placements.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link href={`/${tenantSlug}/admin/academics/promotion-rules`} className={BTN_SECONDARY_CLS}>
+            <SlidersHorizontal className="w-3.5 h-3.5" /> Promotion Rules
+          </Link>
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={filteredRows.length === 0}
+            className={BTN_SECONDARY_CLS}
+          >
+            <Download className="w-3.5 h-3.5" /> Export CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => void loadWorkspace({ yearId: sourceYearId, classId: sourceClassId, sectionId: sourceSectionId })}
+            disabled={loading}
+            className={BTN_SECONDARY_CLS}
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
+          </button>
+          {workspace.permissions.canManage && tab === 'evaluate' && (
+            <button
+              type="button"
+              onClick={() => {
+                setConfirmError(null);
+                setConfirmOpen(true);
+              }}
+              disabled={selectedIds.size === 0 || executing}
+              className={BTN_PRIMARY_CLS}
+            >
+              <Play className="w-3.5 h-3.5" /> Execute Selected ({selectedIds.size})
+            </button>
+          )}
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
-        {/* Left column: Rules + Expulsion Policy + Runner */}
-        <div className="lg:col-span-2 space-y-4 sm:space-y-6 min-w-0">
-          {/* Promotion Eligibility Rules */}
-          <div className="glass-card p-4 sm:p-5 space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[hsl(var(--border))]">
-              <h2 className="text-base font-semibold text-[hsl(var(--text-primary))] flex items-center gap-2">
-                <TrendingUp className="w-5 h-5 text-[hsl(var(--accent))] shrink-0" />
-                Promotion Eligibility Rules
+      {/* Notices */}
+      {!workspace.permissions.canManage && !loading && (
+        <div className="flex items-center gap-2 px-4 py-2.5 rounded-lg border border-amber-500/25 bg-amber-500/10 text-amber-300 text-xs">
+          <Lock className="w-4 h-4 shrink-0" />
+          <span>Read-only view: managing promotions requires the <strong>students.records.manage</strong> permission.</span>
+        </div>
+      )}
+
+      {workspace.migrationNotice && (
+        <div className="flex items-center gap-2 px-4 py-2.5 rounded-lg border border-sky-500/25 bg-sky-500/10 text-sky-300 text-xs">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{workspace.migrationNotice}</span>
+        </div>
+      )}
+
+      {feedback && (
+        <div
+          role="alert"
+          className={`flex items-start justify-between gap-3 px-4 py-3 rounded-lg border text-xs font-medium ${
+            feedback.type === 'success'
+              ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
+              : 'bg-rose-500/10 border-rose-500/25 text-rose-300'
+          }`}
+        >
+          <span>{feedback.message}</span>
+          <button type="button" onClick={() => setFeedback(null)} aria-label="Dismiss">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Tabs */}
+      <div className="flex flex-wrap gap-2 border-b border-[hsl(var(--border))] pb-2">
+        {[
+          { id: 'evaluate' as ActiveTab, label: 'Candidate Evaluation', icon: TrendingUp },
+          { id: 'history' as ActiveTab, label: `Promotion History (${workspace.runs.length})`, icon: History },
+        ].map((item) => {
+          const Icon = item.icon;
+          const active = tab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id)}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-colors ${
+                active
+                  ? 'bg-[hsl(var(--accent))] text-white'
+                  : 'text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))]'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" /> {item.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {tab === 'evaluate' ? (
+        <>
+          {/* Source / Target Class Selector Bar */}
+          <div className="glass-card p-4 sm:p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-[hsl(var(--border))]">
+              <h2 className="text-sm font-semibold text-[hsl(var(--text-primary))]">
+                Cohort &amp; Destination
               </h2>
-              <span className="text-xs text-[hsl(var(--text-tertiary))] inline-flex items-center gap-1.5">
-                <SlidersHorizontal className="w-3.5 h-3.5" /> Live rules
-              </span>
+              <button
+                type="button"
+                onClick={() => setShowRulePanel((p) => !p)}
+                className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[hsl(var(--accent))] hover:underline"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                {showRulePanel ? 'Hide Criteria Controls' : 'Show Criteria Controls'}
+              </button>
             </div>
 
-            {/* Passing Threshold Mode Switcher */}
-            <div className="space-y-2">
-              <label className="block text-xs font-semibold text-[hsl(var(--text-secondary))]">
-                Passing Mark Threshold Type
-              </label>
-              <div
-                role="tablist"
-                aria-label="Passing mark threshold type"
-                className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))]"
-              >
-                {THRESHOLD_MODES.map((mode) => {
-                  const active = thresholdMode === mode.id;
-                  return (
-                    <button
-                      key={mode.id}
-                      role="tab"
-                      type="button"
-                      aria-selected={active}
-                      onClick={() => setThresholdMode(mode.id)}
-                      className={`min-h-[40px] sm:min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap flex items-center justify-center ${
-                        active
-                          ? 'bg-[hsl(var(--bg-primary))] text-[hsl(var(--text-primary))] shadow-sm border border-[hsl(var(--border))]'
-                          : 'text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-secondary))] border border-transparent'
-                      }`}
-                    >
-                      <span className="sm:hidden">{mode.shortLabel}</span>
-                      <span className="hidden sm:inline">{mode.label}</span>
-                    </button>
-                  );
-                })}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+              <div>
+                <label className={LABEL_CLS}>Source Academic Year</label>
+                <select
+                  value={sourceYearId}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setSourceYearId(v);
+                    void loadWorkspace({ yearId: v, classId: sourceClassId, sectionId: '' });
+                    setSourceSectionId('');
+                  }}
+                  className={INPUT_CLS}
+                >
+                  <option value="">Select year…</option>
+                  {workspace.academicYears.map((y) => (
+                    <option key={y.id} value={y.id}>
+                      {y.name}
+                      {y.is_current ? ' (Current)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className={LABEL_CLS}>Source Class</label>
+                <select
+                  value={sourceClassId}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setSourceClassId(v);
+                    setSourceSectionId('');
+                    void loadWorkspace({ yearId: sourceYearId, classId: v, sectionId: '' });
+                  }}
+                  className={INPUT_CLS}
+                >
+                  <option value="">Select class…</option>
+                  {workspace.classes.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className={LABEL_CLS}>Source Section (optional)</label>
+                <select
+                  value={sourceSectionId}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setSourceSectionId(v);
+                    void loadWorkspace({ yearId: sourceYearId, classId: sourceClassId, sectionId: v });
+                  }}
+                  className={INPUT_CLS}
+                >
+                  <option value="">All sections</option>
+                  {sourceSections.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className={LABEL_CLS}>Target Academic Year</label>
+                <select
+                  value={targetYearId}
+                  onChange={(e) => setTargetYearId(e.target.value)}
+                  className={INPUT_CLS}
+                >
+                  <option value="">Select year…</option>
+                  {workspace.academicYears.map((y) => (
+                    <option key={y.id} value={y.id}>
+                      {y.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className={LABEL_CLS}>Target Class (Promoted)</label>
+                <select
+                  value={targetClassId}
+                  onChange={(e) => {
+                    setTargetClassId(e.target.value);
+                    setTargetSectionId('');
+                  }}
+                  className={INPUT_CLS}
+                >
+                  <option value="">Select class…</option>
+                  {workspace.classes.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className={LABEL_CLS}>Target Section</label>
+                <select
+                  value={targetSectionId}
+                  onChange={(e) => setTargetSectionId(e.target.value)}
+                  className={INPUT_CLS}
+                >
+                  <option value="">First available section</option>
+                  {targetSections.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
 
-            {/* Dynamic Threshold Controls */}
-            <div className="space-y-4">
-              {(thresholdMode === 'gpa' || thresholdMode === 'combined') && (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2 text-xs font-semibold">
-                    <label htmlFor="min-gpa-range" className="text-[hsl(var(--text-secondary))]">
-                      Minimum GPA Required
-                    </label>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="number"
-                        min={0}
-                        max={4}
-                        step={0.1}
-                        aria-label="Minimum GPA value"
-                        value={minGPA}
-                        onChange={(e) => {
-                          const v = parseFloat(e.target.value);
-                          if (Number.isFinite(v)) setMinGPA(Math.min(4, Math.max(0, v)));
-                        }}
-                        className="w-16 h-8 px-2 rounded-md bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-primary))] text-right tabular-nums"
-                      />
-                      <span className="text-[hsl(var(--accent))] tabular-nums">/ 4.0</span>
-                    </div>
+            {showRulePanel && (
+              <div className="pt-3 border-t border-[hsl(var(--border))] space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+                  <div>
+                    <label className={LABEL_CLS}>Saved Policy Preset</label>
+                    <select
+                      value={selectedPolicyId}
+                      onChange={(e) => handleApplyPolicy(e.target.value)}
+                      className={INPUT_CLS}
+                    >
+                      <option value="">Custom criteria</option>
+                      {workspace.policies.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} (v{p.version})
+                        </option>
+                      ))}
+                    </select>
                   </div>
-                  <input
-                    id="min-gpa-range"
-                    type="range"
-                    min="0.5"
-                    max="4.0"
-                    step="0.1"
-                    value={minGPA}
-                    onChange={(e) => setMinGPA(parseFloat(e.target.value))}
-                    className="w-full h-1.5 bg-[hsl(var(--bg-tertiary))] rounded-lg appearance-none cursor-pointer accent-[hsl(var(--accent))]"
-                  />
-                </div>
-              )}
-
-              {(thresholdMode === 'percentage' || thresholdMode === 'combined') && (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2 text-xs font-semibold">
-                    <label htmlFor="min-pct-range" className="text-[hsl(var(--text-secondary))]">
-                      Minimum Overall Percentage Required
-                    </label>
-                    <div className="flex items-center gap-2">
+                  <div>
+                    <label className={LABEL_CLS}>Threshold Mode</label>
+                    <select
+                      value={rules.thresholdMode}
+                      onChange={(e) =>
+                        setRules((prev) => ({
+                          ...prev,
+                          thresholdMode: e.target.value as PromotionThresholdMode,
+                        }))
+                      }
+                      className={INPUT_CLS}
+                    >
+                      <option value="percentage">Percentage (%)</option>
+                      <option value="gpa">GPA (4.0)</option>
+                      <option value="letter">Letter Grade</option>
+                      <option value="combined">GPA + Percentage</option>
+                    </select>
+                  </div>
+                  {(rules.thresholdMode === 'percentage' || rules.thresholdMode === 'combined') && (
+                    <div>
+                      <label className={LABEL_CLS}>Min Average (%)</label>
                       <input
                         type="number"
                         min={0}
                         max={100}
-                        step={1}
-                        aria-label="Minimum percentage value"
-                        value={minPercentage}
-                        onChange={(e) => {
-                          const v = parseInt(e.target.value, 10);
-                          if (Number.isFinite(v)) setMinPercentage(Math.min(100, Math.max(0, v)));
-                        }}
-                        className="w-16 h-8 px-2 rounded-md bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-primary))] text-right tabular-nums"
+                        value={rules.minPercentage}
+                        onChange={(e) =>
+                          setRules((prev) => ({ ...prev, minPercentage: Number(e.target.value) || 0 }))
+                        }
+                        className={INPUT_CLS}
                       />
-                      <span className="text-[hsl(var(--accent))]">%</span>
                     </div>
-                  </div>
-                  <input
-                    id="min-pct-range"
-                    type="range"
-                    min="30"
-                    max="95"
-                    step="1"
-                    value={minPercentage}
-                    onChange={(e) => setMinPercentage(parseInt(e.target.value, 10))}
-                    className="w-full h-1.5 bg-[hsl(var(--bg-tertiary))] rounded-lg appearance-none cursor-pointer accent-[hsl(var(--accent))]"
-                  />
-                </div>
-              )}
-
-              {thresholdMode === 'letter' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label
-                      htmlFor="min-letter-grade"
-                      className="block text-xs font-semibold text-[hsl(var(--text-secondary))] mb-1.5"
-                    >
-                      Minimum Passing Letter Grade
-                    </label>
-                    <select
-                      id="min-letter-grade"
-                      value={minLetterGrade}
-                      onChange={(e) => setMinLetterGrade(e.target.value as LetterGrade)}
-                      className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
-                    >
-                      {LETTER_GRADES.map((item) => (
-                        <option key={item.grade} value={item.grade}>
-                          Grade {item.grade} ({item.desc} · GPA {item.approxGpa})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="rounded-lg bg-[hsl(var(--bg-tertiary)/0.6)] border border-[hsl(var(--border))] p-3 flex flex-col justify-center">
-                    <span className="text-xs text-[hsl(var(--text-tertiary))]">Equivalent Cutoff</span>
-                    <span className="text-sm font-semibold text-[hsl(var(--text-primary))] tabular-nums mt-0.5">
-                      ≥ {selectedLetterMinPct}% average (Grade {minLetterGrade})
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {/* Attendance & Max Failed Subjects */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-[hsl(var(--border)/0.7)]">
-                <div className="space-y-2">
-                  <div className="flex justify-between text-xs font-semibold">
-                    <label htmlFor="min-attendance-range" className="text-[hsl(var(--text-secondary))]">
-                      Minimum Attendance
-                    </label>
-                    <span className="text-[hsl(var(--accent))] tabular-nums">{minAttendance}%</span>
-                  </div>
-                  <input
-                    id="min-attendance-range"
-                    type="range"
-                    min="50"
-                    max="100"
-                    step="5"
-                    value={minAttendance}
-                    onChange={(e) => setMinAttendance(parseInt(e.target.value, 10))}
-                    className="w-full h-1.5 bg-[hsl(var(--bg-tertiary))] rounded-lg appearance-none cursor-pointer accent-[hsl(var(--accent))]"
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="max-failed-subjects"
-                    className="block text-xs font-semibold text-[hsl(var(--text-secondary))] mb-1.5"
-                  >
-                    Max Failed Subjects Allowed
-                  </label>
-                  <select
-                    id="max-failed-subjects"
-                    value={maxFailedSubjects}
-                    onChange={(e) => setMaxFailedSubjects(parseInt(e.target.value, 10))}
-                    className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] tabular-nums focus:outline-none focus:border-[hsl(var(--accent))]"
-                  >
-                    <option value={0}>0 failed (pass all subjects)</option>
-                    <option value={1}>Up to 1 failed subject</option>
-                    <option value={2}>Up to 2 failed subjects</option>
-                    <option value={3}>Up to 3 failed subjects</option>
-                    <option value={4}>Up to 4 failed subjects</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Core / Compulsory subjects */}
-              <div className="pt-3 border-t border-[hsl(var(--border)/0.7)] space-y-2.5">
-                <label className="flex items-center gap-2.5 min-h-[36px] text-xs text-[hsl(var(--text-secondary))] cursor-pointer font-semibold">
-                  <input
-                    type="checkbox"
-                    checked={requireCompulsoryPass}
-                    onChange={(e) => setRequireCompulsoryPass(e.target.checked)}
-                    className="w-4 h-4 shrink-0 accent-[hsl(var(--accent))]"
-                  />
-                  <span>Require passing grade in compulsory core subjects</span>
-                </label>
-                {requireCompulsoryPass && (
-                  <div className="flex flex-wrap gap-2 pl-6">
-                    {CORE_SUBJECTS.map((subj) => {
-                      const active = compulsorySubjects.includes(subj);
-                      return (
-                        <button
-                          key={subj}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => toggleCoreSubject(subj)}
-                          className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
-                            active
-                              ? 'bg-[hsl(var(--accent)/0.14)] border-[hsl(var(--accent)/0.4)] text-[hsl(var(--accent))]'
-                              : 'bg-[hsl(var(--bg-tertiary)/0.6)] border-[hsl(var(--border))] text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-secondary))]'
-                          }`}
-                        >
-                          {subj}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {/* Additional policy checkboxes */}
-              <div className="pt-3 border-t border-[hsl(var(--border)/0.7)] space-y-2">
-                <label className="flex items-center gap-2.5 min-h-[38px] text-xs text-[hsl(var(--text-secondary))] cursor-pointer font-semibold">
-                  <input
-                    type="checkbox"
-                    checked={feeClearanceRequired}
-                    onChange={(e) => setFeeClearanceRequired(e.target.checked)}
-                    className="w-4 h-4 shrink-0 accent-[hsl(var(--accent))]"
-                  />
-                  <span>Force tuition outstanding balance check (Zero fees due rule)</span>
-                </label>
-                <label className="flex items-center gap-2.5 min-h-[38px] text-xs text-[hsl(var(--text-secondary))] cursor-pointer font-semibold">
-                  <input
-                    type="checkbox"
-                    checked={excludeSuspended}
-                    onChange={(e) => setExcludeSuspended(e.target.checked)}
-                    className="w-4 h-4 shrink-0 accent-[hsl(var(--accent))]"
-                  />
-                  <span>Exclude students with active disciplinary suspensions</span>
-                </label>
-                <label className="flex items-center gap-2.5 min-h-[38px] text-xs text-[hsl(var(--text-secondary))] cursor-pointer font-semibold">
-                  <input
-                    type="checkbox"
-                    checked={autoArchiveHistory}
-                    onChange={(e) => setAutoArchiveHistory(e.target.checked)}
-                    className="w-4 h-4 shrink-0 accent-[hsl(var(--accent))]"
-                  />
-                  <span>Automatically archive previous academic year enrollment histories</span>
-                </label>
-              </div>
-            </div>
-          </div>
-
-          {/* Academic Dismissal / Expulsion Rules */}
-          <div className="glass-card p-4 sm:p-5 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[hsl(var(--border))]">
-              <div>
-                <h2 className="text-base font-semibold text-[hsl(var(--text-primary))] flex items-center gap-2">
-                  <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0" />
-                  Academic Dismissal &amp; Expulsion Rules
-                </h2>
-                <p className="text-xs text-[hsl(var(--text-tertiary))] mt-0.5">
-                  Flag students with severely low performance for review and potential expulsion.
-                </p>
-              </div>
-              <label className="flex items-center gap-2 min-h-[38px] cursor-pointer text-xs font-semibold text-[hsl(var(--text-primary))] shrink-0">
-                <input
-                  type="checkbox"
-                  checked={enableExpulsionRules}
-                  onChange={(e) => setEnableExpulsionRules(e.target.checked)}
-                  className="w-4 h-4 accent-rose-500"
-                />
-                <span>{enableExpulsionRules ? 'Enabled' : 'Disabled'}</span>
-              </label>
-            </div>
-
-            {enableExpulsionRules ? (
-              <div className="space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4">
-                  {(thresholdMode === 'gpa' || thresholdMode === 'combined') && (
+                  )}
+                  {(rules.thresholdMode === 'gpa' || rules.thresholdMode === 'combined') && (
                     <div>
-                      <label
-                        htmlFor="expel-gpa"
-                        className="block text-xs font-semibold text-[hsl(var(--text-secondary))] mb-1.5"
-                      >
-                        Expulsion GPA Cutoff (below)
-                      </label>
+                      <label className={LABEL_CLS}>Min GPA</label>
                       <input
-                        id="expel-gpa"
                         type="number"
+                        step="0.1"
                         min={0}
-                        max={3.5}
-                        step={0.1}
-                        value={expelGPA}
-                        onChange={(e) => {
-                          const v = parseFloat(e.target.value);
-                          if (Number.isFinite(v)) setExpelGPA(Math.min(3.5, Math.max(0, v)));
-                        }}
-                        className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] tabular-nums focus:outline-none focus:border-rose-500"
+                        max={4}
+                        value={rules.minGpa}
+                        onChange={(e) =>
+                          setRules((prev) => ({ ...prev, minGpa: Number(e.target.value) || 0 }))
+                        }
+                        className={INPUT_CLS}
                       />
                     </div>
                   )}
-
-                  {(thresholdMode === 'percentage' ||
-                    thresholdMode === 'letter' ||
-                    thresholdMode === 'combined') && (
+                  {rules.thresholdMode === 'letter' && (
                     <div>
-                      <label
-                        htmlFor="expel-pct"
-                        className="block text-xs font-semibold text-[hsl(var(--text-secondary))] mb-1.5"
-                      >
-                        Expulsion Percentage Cutoff (below %)
-                      </label>
-                      <input
-                        id="expel-pct"
-                        type="number"
-                        min={0}
-                        max={75}
-                        step={1}
-                        value={expelPercentage}
-                        onChange={(e) => {
-                          const v = parseInt(e.target.value, 10);
-                          if (Number.isFinite(v)) setExpelPercentage(Math.min(75, Math.max(0, v)));
-                        }}
-                        className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] tabular-nums focus:outline-none focus:border-rose-500"
-                      />
-                    </div>
-                  )}
-
-                  <div>
-                    <label
-                      htmlFor="expel-failed"
-                      className="block text-xs font-semibold text-[hsl(var(--text-secondary))] mb-1.5"
-                    >
-                      Failed Subjects Threshold (or more)
-                    </label>
-                    <select
-                      id="expel-failed"
-                      value={expelMaxFailedSubjects}
-                      onChange={(e) => setExpelMaxFailedSubjects(parseInt(e.target.value, 10))}
-                      className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] tabular-nums focus:outline-none focus:border-rose-500"
-                    >
-                      {[2, 3, 4, 5, 6].map((n) => (
-                        <option key={n} value={n}>
-                          {n}+ failed subjects
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="expel-consecutive"
-                      className="block text-xs font-semibold text-[hsl(var(--text-secondary))] mb-1.5"
-                    >
-                      Consecutive Failed Terms / Years
-                    </label>
-                    <select
-                      id="expel-consecutive"
-                      value={expelConsecutiveFailed}
-                      onChange={(e) => setExpelConsecutiveFailed(parseInt(e.target.value, 10))}
-                      className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] tabular-nums focus:outline-none focus:border-rose-500"
-                    >
-                      <option value={1}>1 failed term / year</option>
-                      <option value={2}>2 consecutive failed terms</option>
-                      <option value={3}>3 consecutive failed terms</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="expel-trigger-mode"
-                      className="block text-xs font-semibold text-[hsl(var(--text-secondary))] mb-1.5"
-                    >
-                      Flag Trigger Condition
-                    </label>
-                    <select
-                      id="expel-trigger-mode"
-                      value={expelTriggerMode}
-                      onChange={(e) => setExpelTriggerMode(e.target.value as ExpelTriggerMode)}
-                      className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-rose-500"
-                    >
-                      <option value="any">Flag if ANY dismissal rule is breached</option>
-                      <option value="multiple">Flag if 2 or more rules are breached</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="pt-2 border-t border-[hsl(var(--border)/0.7)] space-y-2.5">
-                  <label className="flex items-center gap-2.5 min-h-[38px] text-xs font-semibold text-[hsl(var(--text-secondary))] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={expelLowAttendanceEnabled}
-                      onChange={(e) => setExpelLowAttendanceEnabled(e.target.checked)}
-                      className="w-4 h-4 shrink-0 accent-rose-500"
-                    />
-                    <span>Include critical low-attendance cutoff in dismissal review</span>
-                  </label>
-                  {expelLowAttendanceEnabled && (
-                    <div className="pl-6 space-y-1.5 max-w-sm">
-                      <div className="flex justify-between text-xs font-semibold">
-                        <span className="text-[hsl(var(--text-secondary))]">Critical attendance below</span>
-                        <span className="text-rose-400 tabular-nums">{expelMinAttendance}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={20}
-                        max={80}
-                        step={5}
-                        value={expelMinAttendance}
-                        onChange={(e) => setExpelMinAttendance(parseInt(e.target.value, 10))}
-                        className="w-full h-1.5 bg-[hsl(var(--bg-tertiary))] rounded-lg appearance-none cursor-pointer accent-rose-500"
-                      />
-                    </div>
-                  )}
-                </div>
-
-                <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/20 text-xs text-[hsl(var(--text-secondary))] flex items-start gap-2 leading-relaxed">
-                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-                  <span>
-                    Students matching these thresholds are marked as <strong className="text-rose-400">Expulsion Flag</strong> for manual review. Administrators can override any student&apos;s decision before finalizing.
-                  </span>
-                </div>
-              </div>
-            ) : (
-              <p className="text-xs text-[hsl(var(--text-tertiary))]">
-                Turn on academic dismissal rules to identify students at risk of expulsion due to poor performance.
-              </p>
-            )}
-          </div>
-
-          {/* Quick promotion runner */}
-          <div className="glass-card p-4 sm:p-5 space-y-4">
-            <h2 className="text-base font-semibold text-[hsl(var(--text-primary))] pb-2 border-b border-[hsl(var(--border))]">
-              Trigger Bulk Class Promotion
-            </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4">
-              <div>
-                <label
-                  htmlFor="source-class"
-                  className="block text-xs font-semibold text-[hsl(var(--text-secondary))] mb-1.5"
-                >
-                  Source Class (Current Year)
-                </label>
-                <select
-                  id="source-class"
-                  value={sourceClass}
-                  onChange={(e) => handleSourceChange(e.target.value)}
-                  className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
-                >
-                  <option value="Grade 9">Grade 9 (All sections)</option>
-                  <option value="Grade 10">Grade 10 (All sections)</option>
-                  <option value="Grade 11">Grade 11 (All sections)</option>
-                </select>
-              </div>
-              <div>
-                <label
-                  htmlFor="target-class"
-                  className="block text-xs font-semibold text-[hsl(var(--text-secondary))] mb-1.5"
-                >
-                  Target Class (Next Year)
-                </label>
-                <select
-                  id="target-class"
-                  value={targetClass}
-                  onChange={(e) => setTargetClass(e.target.value)}
-                  className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
-                >
-                  <option value="Grade 10">Grade 10</option>
-                  <option value="Grade 11">Grade 11</option>
-                  <option value="Grade 12">Grade 12</option>
-                </select>
-              </div>
-            </div>
-            <div className="flex flex-col sm:flex-row gap-2.5">
-              <button
-                type="button"
-                onClick={() => setShowReviewPanel(true)}
-                className="flex-1 min-h-[44px] px-4 py-2.5 rounded-lg bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-sm font-semibold hover:opacity-95 transition-opacity"
-              >
-                Review Eligible Candidates ({counts.total})
-              </button>
-              <button
-                type="button"
-                onClick={handleFinalizeRun}
-                className="sm:w-auto min-h-[44px] px-4 py-2.5 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm font-semibold text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--border))] transition-colors whitespace-nowrap"
-              >
-                Log Promotion Run
-              </button>
-            </div>
-            {notice && (
-              <div
-                role="status"
-                className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-400 flex items-center gap-2"
-              >
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span>{notice}</span>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Right column: Summary + Promotion log records */}
-        <div className="space-y-4 sm:space-y-6 h-fit min-w-0">
-          {/* Live Evaluation Summary */}
-          <div className="glass-card p-4 sm:p-5 space-y-3.5">
-            <div className="flex items-center justify-between gap-2 pb-2 border-b border-[hsl(var(--border))]">
-              <h2 className="text-base font-semibold text-[hsl(var(--text-primary))]">
-                {sourceClass} Summary
-              </h2>
-              <span className="text-xs text-[hsl(var(--text-tertiary))] tabular-nums">
-                {counts.total} students
-              </span>
-            </div>
-            <div className="grid grid-cols-3 gap-2 text-center">
-              <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/20 p-2.5">
-                <p className="text-xs font-medium text-emerald-400">Promote</p>
-                <p className="text-lg font-bold text-emerald-400 tabular-nums mt-0.5">{counts.promoted}</p>
-              </div>
-              <div className="rounded-lg bg-amber-500/10 border border-amber-500/20 p-2.5">
-                <p className="text-xs font-medium text-amber-400">Repeat</p>
-                <p className="text-lg font-bold text-amber-400 tabular-nums mt-0.5">{counts.repeated}</p>
-              </div>
-              <div className="rounded-lg bg-rose-500/10 border border-rose-500/20 p-2.5">
-                <p className="text-xs font-medium text-rose-400">Expel Flag</p>
-                <p className="text-lg font-bold text-rose-400 tabular-nums mt-0.5">{counts.expelled}</p>
-              </div>
-            </div>
-            {counts.expelled > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setShowReviewPanel(true);
-                  setResultFilter('expel');
-                }}
-                className="w-full min-h-[40px] px-3 py-2 rounded-lg bg-rose-500/10 border border-rose-500/25 text-rose-400 hover:bg-rose-500 hover:text-white transition-colors text-xs font-semibold flex items-center justify-center gap-1.5"
-              >
-                <UserX className="w-4 h-4" />
-                Review {counts.expelled} Expulsion {counts.expelled === 1 ? 'Flag' : 'Flags'}
-              </button>
-            )}
-          </div>
-
-          {/* Promotion log records */}
-          <div className="glass-card p-4 sm:p-5 space-y-4">
-            <h2 className="text-base font-semibold text-[hsl(var(--text-primary))] pb-2 border-b border-[hsl(var(--border))]">
-              Promotion Logs (YTD)
-            </h2>
-            <div className="space-y-3">
-              {promotionRuns.map((run) => (
-                <div
-                  key={run.id}
-                  className="p-3.5 rounded-xl bg-[hsl(var(--bg-tertiary)/0.6)] border border-[hsl(var(--border))] space-y-2.5"
-                >
-                  <div className="flex items-center justify-between gap-2 text-xs font-semibold">
-                    <span className="text-[hsl(var(--text-primary))]">
-                      {run.source} → {run.target}
-                    </span>
-                    <span className="text-[hsl(var(--text-tertiary))] tabular-nums">{run.year}</span>
-                  </div>
-                  <div className="grid grid-cols-4 gap-1.5 text-center text-xs">
-                    <div>
-                      <span className="text-[hsl(var(--text-tertiary))] block">Total</span>
-                      <p className="font-bold text-[hsl(var(--text-primary))] tabular-nums mt-0.5">
-                        {run.total}
-                      </p>
-                    </div>
-                    <div>
-                      <span className="text-emerald-400 block font-medium">Promoted</span>
-                      <p className="font-bold text-emerald-400 tabular-nums mt-0.5">
-                        {run.approved}
-                      </p>
-                    </div>
-                    <div>
-                      <span className="text-amber-400 block font-medium">Repeat</span>
-                      <p className="font-bold text-amber-400 tabular-nums mt-0.5">
-                        {run.repeated}
-                      </p>
-                    </div>
-                    <div>
-                      <span className="text-rose-400 block font-medium">Expelled</span>
-                      <p className="font-bold text-rose-400 tabular-nums mt-0.5">
-                        {run.expelled}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Candidate Eligibility & Expulsion Review Panel */}
-      {showReviewPanel && (
-        <div className="glass-card overflow-hidden">
-          <div className="px-4 sm:px-5 py-4 border-b border-[hsl(var(--border))] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-semibold text-[hsl(var(--text-primary))]">
-                Candidate Eligibility Preview — {sourceClass}
-              </h2>
-              <p className="text-xs text-[hsl(var(--text-tertiary))] mt-0.5">
-                Outcomes update live as you change promotion or expulsion rules above.
-              </p>
-            </div>
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 -mx-1 px-1">
-              <Filter className="w-3.5 h-3.5 text-[hsl(var(--text-tertiary))] shrink-0 mr-0.5" />
-              {(
-                [
-                  { id: 'all', label: `All (${counts.total})` },
-                  { id: 'promote', label: `Promoted (${counts.promoted})` },
-                  { id: 'repeat', label: `Repeat (${counts.repeated})` },
-                  { id: 'expel', label: `Expulsion (${counts.expelled})` },
-                ] as const
-              ).map((tab) => {
-                const active = resultFilter === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setResultFilter(tab.id)}
-                    className={`min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 tabular-nums transition-colors ${
-                      active
-                        ? 'bg-[hsl(var(--accent)/0.14)] text-[hsl(var(--accent))] border border-[hsl(var(--accent)/0.3)]'
-                        : 'bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-secondary))] border border-[hsl(var(--border))] hover:text-[hsl(var(--text-primary))]'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Mobile & Tablet Card Grid */}
-          <div className="lg:hidden grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 p-3 sm:p-4">
-            {filteredCandidates.length === 0 ? (
-              <div className="col-span-full py-10 text-center text-sm text-[hsl(var(--text-tertiary))]">
-                No students match this outcome filter.
-              </div>
-            ) : (
-              filteredCandidates.map(({ student, computedOutcome, effectiveOutcome, isOverridden, expulsionReasons, holdReasons }) => {
-                const meta = OUTCOME_META[effectiveOutcome];
-                const Icon = meta.icon;
-                const reasons = computedOutcome === 'expel' ? expulsionReasons : holdReasons;
-                return (
-                  <div
-                    key={student.id}
-                    className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary)/0.5)] p-4 flex flex-col gap-3 min-w-0"
-                  >
-                    <div className="flex items-start justify-between gap-2 min-w-0">
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-[hsl(var(--text-primary))] truncate">
-                          {student.name}
-                        </p>
-                        <p className="text-xs text-[hsl(var(--text-tertiary))] font-mono tabular-nums">
-                          {student.studentCode} · {student.section}
-                        </p>
-                      </div>
-                      <span
-                        className={`inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-md whitespace-nowrap shrink-0 ${meta.className}`}
-                      >
-                        <Icon className="w-3.5 h-3.5" />
-                        {meta.label}
-                        {isOverridden ? ' *' : ''}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-2 pt-2.5 border-t border-[hsl(var(--border)/0.6)] text-xs">
-                      <div>
-                        <p className="text-[hsl(var(--text-tertiary))]">GPA</p>
-                        <p className="font-semibold text-[hsl(var(--text-primary))] tabular-nums">
-                          {student.gpa.toFixed(1)}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-[hsl(var(--text-tertiary))]">Score</p>
-                        <p className="font-semibold text-[hsl(var(--text-primary))] tabular-nums">
-                          {student.percentage}% ({getLetterGrade(student.percentage)})
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-[hsl(var(--text-tertiary))]">Attend.</p>
-                        <p className="font-semibold text-[hsl(var(--text-primary))] tabular-nums">
-                          {student.attendance}%
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="text-xs space-y-1">
-                      <p className="text-[hsl(var(--text-tertiary))] tabular-nums">
-                        Failed: <strong className="text-[hsl(var(--text-secondary))]">{student.failedSubjects}</strong>
-                        {' · '}
-                        Consecutive failed: <strong className="text-[hsl(var(--text-secondary))]">{student.consecutiveFailedTerms}</strong>
-                      </p>
-                      {reasons.length > 0 && (
-                        <p className="text-[hsl(var(--text-secondary))] leading-relaxed">
-                          {reasons.slice(0, 2).join(' · ')}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="mt-auto pt-2.5 border-t border-[hsl(var(--border)/0.6)]">
-                      <label className="sr-only" htmlFor={`override-mobile-${student.id}`}>
-                        Override decision for {student.name}
-                      </label>
+                      <label className={LABEL_CLS}>Min Letter Grade</label>
                       <select
-                        id={`override-mobile-${student.id}`}
-                        value={overrides[student.id] ?? 'auto'}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setOverrides((prev) => {
-                            const next = { ...prev };
-                            if (val === 'auto') delete next[student.id];
-                            else next[student.id] = val as Outcome;
-                            return next;
-                          });
-                        }}
-                        className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-medium text-[hsl(var(--text-primary))]"
+                        value={rules.minLetterGrade}
+                        onChange={(e) =>
+                          setRules((prev) => ({ ...prev, minLetterGrade: e.target.value as LetterGrade }))
+                        }
+                        className={INPUT_CLS}
                       >
-                        <option value="auto">Decision: Automatic ({OUTCOME_META[effectiveOutcome].label})</option>
-                        <option value="promote">Manual: Promote</option>
-                        <option value="repeat">Manual: Repeat Year</option>
-                        <option value="expel">Manual: Flag for Expulsion</option>
+                        {(['A', 'B', 'C', 'D', 'E'] as LetterGrade[]).map((g) => (
+                          <option key={g} value={g}>
+                            {g}
+                          </option>
+                        ))}
                       </select>
                     </div>
+                  )}
+                  <div>
+                    <label className={LABEL_CLS}>Min Attendance (%)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={rules.minAttendance}
+                      onChange={(e) =>
+                        setRules((prev) => ({ ...prev, minAttendance: Number(e.target.value) || 0 }))
+                      }
+                      className={INPUT_CLS}
+                    />
                   </div>
-                );
-              })
+                  <div>
+                    <label className={LABEL_CLS}>Max Failed Subjects</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={20}
+                      value={rules.maxFailedSubjects}
+                      onChange={(e) =>
+                        setRules((prev) => ({ ...prev, maxFailedSubjects: Number(e.target.value) || 0 }))
+                      }
+                      className={INPUT_CLS}
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-col md:flex-row md:items-center gap-3">
+                  <div className="flex-1">
+                    <label className={LABEL_CLS}>Compulsory Subjects (comma-separated)</label>
+                    <input
+                      value={compulsoryInput}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setCompulsoryInput(raw);
+                        setRules((prev) => ({
+                          ...prev,
+                          compulsorySubjects: raw
+                            .split(',')
+                            .map((s) => s.trim())
+                            .filter(Boolean),
+                        }));
+                      }}
+                      placeholder="English, Mathematics"
+                      className={INPUT_CLS}
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-4 pt-2 md:pt-4 text-xs text-[hsl(var(--text-secondary))]">
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={rules.requireFeeClearance}
+                        onChange={(e) => setRules((prev) => ({ ...prev, requireFeeClearance: e.target.checked }))}
+                      />
+                      Require Fee Clearance
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={rules.blockOnMalpracticeHold}
+                        onChange={(e) => setRules((prev) => ({ ...prev, blockOnMalpracticeHold: e.target.checked }))}
+                      />
+                      Hold on Malpractice
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={rules.blockOnSuspension}
+                        onChange={(e) => setRules((prev) => ({ ...prev, blockOnSuspension: e.target.checked }))}
+                      />
+                      Hold on Suspension
+                    </label>
+                  </div>
+                </div>
+              </div>
             )}
           </div>
 
-          {/* Desktop Table */}
-          <div className="hidden lg:block overflow-x-auto">
-            <table className="w-full">
-              <thead>
-                <tr className="border-b border-[hsl(var(--border))]">
-                  {[
-                    'Student',
-                    'GPA / Score',
-                    'Attendance',
-                    'Failed',
-                    'Reason / Notes',
-                    'Outcome',
-                    'Override',
-                  ].map((h) => (
-                    <th
-                      key={h}
-                      className="text-left text-xs font-medium text-[hsl(var(--text-tertiary))] px-5 py-3 whitespace-nowrap"
-                    >
-                      {h}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {filteredCandidates.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={7}
-                      className="px-5 py-10 text-center text-sm text-[hsl(var(--text-tertiary))]"
-                    >
-                      No students match this outcome filter.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredCandidates.map(({ student, computedOutcome, effectiveOutcome, isOverridden, expulsionReasons, holdReasons }) => {
-                    const meta = OUTCOME_META[effectiveOutcome];
-                    const Icon = meta.icon;
-                    const notes =
-                      computedOutcome === 'expel'
-                        ? expulsionReasons
-                        : holdReasons;
-                    return (
-                      <tr
-                        key={student.id}
-                        className="border-b border-[hsl(var(--border)/0.5)] table-row-hover transition-colors"
+          {/* KPI Summary Cards */}
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+            <div className="glass-card p-4">
+              <p className="text-[11px] text-[hsl(var(--text-tertiary))]">Total Enrolled</p>
+              <p className="text-2xl font-bold text-[hsl(var(--text-primary))] mt-1">{counts.total}</p>
+            </div>
+            <div className="glass-card p-4">
+              <p className="text-[11px] text-[hsl(var(--text-tertiary))]">Ready to Promote</p>
+              <p className="text-2xl font-bold text-emerald-400 mt-1">{counts.promote}</p>
+            </div>
+            <div className="glass-card p-4">
+              <p className="text-[11px] text-[hsl(var(--text-tertiary))]">Recommended Repeat</p>
+              <p className="text-2xl font-bold text-amber-400 mt-1">{counts.repeat}</p>
+            </div>
+            <div className="glass-card p-4">
+              <p className="text-[11px] text-[hsl(var(--text-tertiary))]">Incomplete / Hold</p>
+              <p className="text-2xl font-bold text-rose-400 mt-1">{counts.hold_incomplete}</p>
+            </div>
+            <div className="glass-card p-4">
+              <p className="text-[11px] text-[hsl(var(--text-tertiary))]">Selected for Run</p>
+              <p className="text-2xl font-bold text-[hsl(var(--accent))] mt-1">{selectedIds.size}</p>
+            </div>
+          </div>
+
+          {/* Filter & Table */}
+          <div className="glass-card p-4 sm:p-5 space-y-4">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    { id: 'all', label: `All (${counts.total})` },
+                    { id: 'promote', label: `Promote (${counts.promote})` },
+                    { id: 'repeat', label: `Repeat (${counts.repeat})` },
+                    { id: 'hold_incomplete', label: `Incomplete (${counts.hold_incomplete})` },
+                  ] as Array<{ id: OutcomeFilter; label: string }>
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setOutcomeFilter(f.id)}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-colors ${
+                      outcomeFilter === f.id
+                        ? 'bg-[hsl(var(--accent))] text-white'
+                        : 'bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))]'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative flex-1 sm:w-56">
+                  <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[hsl(var(--text-tertiary))]" />
+                  <input
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search student…"
+                    className="w-full pl-8 pr-3 py-1.5 rounded-lg text-xs bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-primary))]"
+                  />
+                </div>
+                {workspace.permissions.canManage && (
+                  <>
+                    <button type="button" onClick={selectAllReady} className={BTN_SECONDARY_CLS}>
+                      Select Ready
+                    </button>
+                    {selectedIds.size > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedIds(new Set())}
+                        className={BTN_SECONDARY_CLS}
                       >
-                        <td className="px-5 py-3.5">
-                          <p className="text-sm font-semibold text-[hsl(var(--text-primary))]">
-                            {student.name}
-                          </p>
-                          <p className="text-xs text-[hsl(var(--text-tertiary))] font-mono tabular-nums">
-                            {student.studentCode} · {student.section}
-                          </p>
-                        </td>
-                        <td className="px-5 py-3.5 text-sm tabular-nums whitespace-nowrap">
-                          <span className="font-semibold text-[hsl(var(--text-primary))]">
-                            {student.gpa.toFixed(1)}
-                          </span>
-                          <span className="text-xs text-[hsl(var(--text-tertiary))] ml-1.5">
-                            ({student.percentage}% · {getLetterGrade(student.percentage)})
-                          </span>
-                        </td>
-                        <td className="px-5 py-3.5 text-sm text-[hsl(var(--text-secondary))] tabular-nums whitespace-nowrap">
-                          {student.attendance}%
-                        </td>
-                        <td className="px-5 py-3.5 text-xs text-[hsl(var(--text-secondary))] tabular-nums whitespace-nowrap">
-                          {student.failedSubjects} subj. / {student.consecutiveFailedTerms} term(s)
-                        </td>
-                        <td className="px-5 py-3.5 text-xs text-[hsl(var(--text-secondary))] max-w-[280px]">
-                          {notes.length > 0 ? notes.join(' · ') : 'Meets all promotion criteria'}
-                        </td>
-                        <td className="px-5 py-3.5 whitespace-nowrap">
-                          <span
-                            className={`inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-md ${meta.className}`}
-                          >
-                            <Icon className="w-3.5 h-3.5" />
-                            {meta.label}
-                            {isOverridden ? ' (Override)' : ''}
-                          </span>
-                        </td>
-                        <td className="px-5 py-3.5 whitespace-nowrap">
-                          <select
-                            aria-label={`Override decision for ${student.name}`}
-                            value={overrides[student.id] ?? 'auto'}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setOverrides((prev) => {
-                                const next = { ...prev };
-                                if (val === 'auto') delete next[student.id];
-                                else next[student.id] = val as Outcome;
-                                return next;
-                              });
-                            }}
-                            className="h-9 px-2.5 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs text-[hsl(var(--text-primary))]"
-                          >
-                            <option value="auto">Auto</option>
-                            <option value="promote">Promote</option>
-                            <option value="repeat">Repeat</option>
-                            <option value="expel">Expel Flag</option>
-                          </select>
-                        </td>
-                      </tr>
-                    );
-                  })
+                        Clear
+                      </button>
+                    )}
+                  </>
                 )}
-              </tbody>
-            </table>
+              </div>
+            </div>
+
+            {loading ? (
+              <div className="py-12 text-center text-xs text-[hsl(var(--text-tertiary))]">
+                Loading live class roster and examination metrics…
+              </div>
+            ) : filteredRows.length === 0 ? (
+              <div className="py-12 text-center space-y-2">
+                <TrendingUp className="w-8 h-8 mx-auto text-[hsl(var(--text-tertiary))]" />
+                <p className="text-sm font-semibold text-[hsl(var(--text-primary))]">
+                  No enrolled students match this cohort
+                </p>
+                <p className="text-xs text-[hsl(var(--text-secondary))] max-w-md mx-auto">
+                  Select an academic year and class with active enrollments, or clear the search/outcome filters.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[920px]">
+                  <thead>
+                    <tr className="border-b border-[hsl(var(--border))]">
+                      {workspace.permissions.canManage && (
+                        <th className="w-10 px-3 py-2.5 text-left" />
+                      )}
+                      {['Student', 'Section', 'Average / GPA', 'Attendance', 'Fees', 'Automated', 'Final Decision', 'Actions'].map(
+                        (h) => (
+                          <th
+                            key={h}
+                            className="text-left text-[11px] font-medium text-[hsl(var(--text-tertiary))] uppercase tracking-wider px-3 py-2.5 whitespace-nowrap"
+                          >
+                            {h}
+                          </th>
+                        ),
+                      )}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredRows.map(({ row, evaluation, override, effectiveAction }) => {
+                      const autoMeta = OUTCOME_BADGE[evaluation.outcome];
+                      const AutoIcon = autoMeta.icon;
+                      const isSelected = selectedIds.has(row.studentId);
+                      return (
+                        <tr
+                          key={row.studentId}
+                          className="border-b border-[hsl(var(--border)/0.5)] last:border-0 hover:bg-[hsl(var(--bg-tertiary)/0.3)]"
+                        >
+                          {workspace.permissions.canManage && (
+                            <td className="px-3 py-3">
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={() => toggleSelect(row.studentId)}
+                                aria-label={`Select ${row.fullName}`}
+                              />
+                            </td>
+                          )}
+                          <td className="px-3 py-3">
+                            <div className="text-sm font-semibold text-[hsl(var(--text-primary))]">
+                              {row.fullName}
+                            </div>
+                            <div className="text-[11px] text-[hsl(var(--text-tertiary))]">
+                              {row.admissionNumber || 'No admission #'}
+                              {row.metrics.hasMalpracticeHold && (
+                                <span className="ml-2 text-rose-400 font-semibold">• Malpractice Hold</span>
+                              )}
+                              {row.metrics.isSuspended && (
+                                <span className="ml-2 text-rose-400 font-semibold">• Suspended</span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-3 py-3 text-xs text-[hsl(var(--text-secondary))]">
+                            {row.sectionName}
+                          </td>
+                          <td className="px-3 py-3 text-xs">
+                            {row.metrics.averagePercentage === null ? (
+                              <span className="text-amber-400 font-medium">No approved marks</span>
+                            ) : (
+                              <div>
+                                <span className="font-semibold text-[hsl(var(--text-primary))]">
+                                  {row.metrics.averagePercentage.toFixed(1)}% ({evaluation.letterGrade})
+                                </span>
+                                <span className="block text-[11px] text-[hsl(var(--text-tertiary))]">
+                                  GPA {row.metrics.gpa?.toFixed(2) ?? '—'} · {row.metrics.subjects.length} subj
+                                  {evaluation.failedSubjects.length > 0 && ` · ${evaluation.failedSubjects.length} failed`}
+                                </span>
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3 py-3 text-xs text-[hsl(var(--text-secondary))]">
+                            {row.metrics.attendanceRate === null
+                              ? 'N/A'
+                              : `${row.metrics.attendanceRate.toFixed(1)}%`}
+                          </td>
+                          <td className="px-3 py-3 text-xs">
+                            {row.metrics.feesCleared === null ? (
+                              <span className="text-[hsl(var(--text-tertiary))]">No invoice</span>
+                            ) : row.metrics.feesCleared ? (
+                              <span className="text-emerald-400 font-medium">Cleared</span>
+                            ) : (
+                              <span className="text-rose-400 font-medium">
+                                Due {row.metrics.outstandingFeeBalance.toFixed(2)}
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-3">
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap ${autoMeta.cls}`}>
+                              <AutoIcon className="w-3 h-3" /> {autoMeta.label}
+                            </span>
+                          </td>
+                          <td className="px-3 py-3">
+                            {effectiveAction ? (
+                              <div className="space-y-0.5">
+                                <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold ${ACTION_BADGE[effectiveAction].cls}`}>
+                                  {ACTION_BADGE[effectiveAction].label}
+                                  {override ? ' (Override)' : ''}
+                                </span>
+                                {override?.reason && (
+                                  <p className="text-[10px] text-[hsl(var(--text-tertiary))] max-w-[180px] truncate" title={override.reason}>
+                                    {override.reason}
+                                  </p>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-rose-400">Needs review</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-3">
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setDetailTarget({ row, evaluation })}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))]"
+                              >
+                                <Eye className="w-3 h-3" /> Details
+                              </button>
+                              {workspace.permissions.canManage && (
+                                <button
+                                  type="button"
+                                  onClick={() => openOverrideModal(row, evaluation)}
+                                  className="px-2 py-1 rounded text-[11px] font-semibold bg-[hsl(var(--accent)/0.15)] text-[hsl(var(--accent))] hover:opacity-90"
+                                >
+                                  Override
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </>
+      ) : (
+        <div className="glass-card p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[hsl(var(--border))]">
+            <div>
+              <h2 className="text-base font-semibold text-[hsl(var(--text-primary))]">
+                Executed Promotion Runs
+              </h2>
+              <p className="text-xs text-[hsl(var(--text-secondary))] mt-0.5">
+                Audit log sourced directly from immutable student lifecycle events.
+              </p>
+            </div>
+            <Link
+              href={`/${tenantSlug}/admin/academics/examinations/promotion`}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[hsl(var(--accent))] hover:underline"
+            >
+              Exam Readiness Check <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
+          </div>
+          {workspace.runs.length === 0 ? (
+            <div className="py-12 text-center space-y-2">
+              <History className="w-8 h-8 mx-auto text-[hsl(var(--text-tertiary))]" />
+              <p className="text-sm font-semibold text-[hsl(var(--text-primary))]">
+                No promotion runs recorded yet
+              </p>
+              <p className="text-xs text-[hsl(var(--text-secondary))]">
+                Once you execute a promotion batch, the full audit breakdown will appear here.
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[680px]">
+                <thead>
+                  <tr className="border-b border-[hsl(var(--border))]">
+                    {['Executed', 'Target Year', 'Route', 'Total', 'Promoted', 'Repeated', 'Deferred', 'Executed By'].map((h) => (
+                      <th key={h} className="text-left text-[11px] font-medium text-[hsl(var(--text-tertiary))] uppercase tracking-wider px-3 py-2.5 whitespace-nowrap">
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {workspace.runs.map((run) => (
+                    <tr key={run.runId} className="border-b border-[hsl(var(--border)/0.5)] last:border-0">
+                      <td className="px-3 py-3 text-xs text-[hsl(var(--text-secondary))] whitespace-nowrap">
+                        {new Date(run.executedAt).toLocaleString()}
+                      </td>
+                      <td className="px-3 py-3 text-xs font-medium text-[hsl(var(--text-primary))]">
+                        {run.targetYear}
+                      </td>
+                      <td className="px-3 py-3 text-xs text-[hsl(var(--text-primary))]">
+                        {run.sourceClass} → {run.targetClass}
+                      </td>
+                      <td className="px-3 py-3 text-xs font-semibold text-[hsl(var(--text-primary))]">
+                        {run.total}
+                      </td>
+                      <td className="px-3 py-3 text-xs font-semibold text-emerald-400">
+                        {run.promoted}
+                      </td>
+                      <td className="px-3 py-3 text-xs font-semibold text-amber-400">
+                        {run.repeated}
+                      </td>
+                      <td className="px-3 py-3 text-xs font-semibold text-violet-300">
+                        {run.deferred}
+                      </td>
+                      <td className="px-3 py-3 text-xs text-[hsl(var(--text-tertiary))]">
+                        {run.actorName || 'Administrator'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Details Modal */}
+      {detailTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-2 sm:p-4"
+          onClick={() => setDetailTarget(null)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            className="glass-card w-full max-w-xl max-h-[calc(100dvh-1rem)] sm:max-h-[85dvh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-4 border-b border-[hsl(var(--border))] shrink-0">
+              <div>
+                <h3 className="text-sm font-bold text-[hsl(var(--text-primary))]">
+                  {detailTarget.row.fullName}
+                </h3>
+                <p className="text-[11px] text-[hsl(var(--text-tertiary))]">
+                  {detailTarget.row.className} · Section {detailTarget.row.sectionName}
+                </p>
+              </div>
+              <button type="button" onClick={() => setDetailTarget(null)}>
+                <X className="w-4 h-4 text-[hsl(var(--text-tertiary))]" />
+              </button>
+            </div>
+            <div className="p-5 overflow-y-auto space-y-4 text-xs">
+              <div className="space-y-1.5">
+                <p className="font-semibold text-[hsl(var(--text-primary))]">Evaluation Summary</p>
+                <ul className="space-y-1 text-[hsl(var(--text-secondary))] list-disc pl-4">
+                  {detailTarget.evaluation.reasons.map((r, i) => (
+                    <li key={i}>{r}</li>
+                  ))}
+                </ul>
+              </div>
+              <div className="space-y-1.5">
+                <p className="font-semibold text-[hsl(var(--text-primary))]">Subject Results</p>
+                {detailTarget.row.metrics.subjects.length === 0 ? (
+                  <p className="text-[hsl(var(--text-tertiary))]">No exam marks recorded for this student yet.</p>
+                ) : (
+                  <div className="border border-[hsl(var(--border))] rounded-lg overflow-hidden">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="bg-[hsl(var(--bg-tertiary))] border-b border-[hsl(var(--border))]">
+                          <th className="text-left px-3 py-2 text-[10px] uppercase text-[hsl(var(--text-tertiary))]">Subject</th>
+                          <th className="text-left px-3 py-2 text-[10px] uppercase text-[hsl(var(--text-tertiary))]">Score</th>
+                          <th className="text-left px-3 py-2 text-[10px] uppercase text-[hsl(var(--text-tertiary))]">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {detailTarget.row.metrics.subjects.map((subj) => (
+                          <tr key={subj.subjectName} className="border-b border-[hsl(var(--border)/0.5)] last:border-0">
+                            <td className="px-3 py-2 text-[hsl(var(--text-primary))]">{subj.subjectName}</td>
+                            <td className="px-3 py-2 text-[hsl(var(--text-secondary))]">
+                              {subj.score === null ? 'Missing' : `${subj.score}/${subj.maxScore}`}
+                            </td>
+                            <td className="px-3 py-2">
+                              <span className={subj.isApproved ? 'text-emerald-400 font-medium' : 'text-amber-400 font-medium'}>
+                                {subj.isApproved ? 'Approved' : 'Unapproved'}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Override Modal */}
+      {overrideTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-2 sm:p-4"
+          onClick={() => setOverrideTarget(null)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            className="glass-card w-full max-w-md max-h-[calc(100dvh-1rem)] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-4 border-b border-[hsl(var(--border))]">
+              <div>
+                <h3 className="text-sm font-bold text-[hsl(var(--text-primary))]">
+                  Manual Override — {overrideTarget.row.fullName}
+                </h3>
+                <p className="text-[11px] text-[hsl(var(--text-tertiary))]">
+                  Automated outcome: {OUTCOME_BADGE[overrideTarget.evaluation.outcome].label}
+                </p>
+              </div>
+              <button type="button" onClick={() => setOverrideTarget(null)}>
+                <X className="w-4 h-4 text-[hsl(var(--text-tertiary))]" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveOverride} className="p-5 space-y-4 overflow-y-auto">
+              {overrideError && (
+                <div role="alert" className="flex items-start gap-2 px-3 py-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
+                  <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{overrideError}</span>
+                </div>
+              )}
+              <div>
+                <label className={LABEL_CLS}>Final Decision *</label>
+                <select
+                  value={overrideDraft.action}
+                  onChange={(e) => setOverrideDraft((p) => ({ ...p, action: e.target.value as PromotionDecisionAction }))}
+                  className={INPUT_CLS}
+                >
+                  <option value="promote">Promote to target class</option>
+                  <option value="repeat">Repeat current class</option>
+                  <option value="defer">Defer enrollment</option>
+                </select>
+              </div>
+              <div>
+                <label className={LABEL_CLS}>Justification Reason *</label>
+                <textarea
+                  rows={3}
+                  required
+                  value={overrideDraft.reason}
+                  onChange={(e) => setOverrideDraft((p) => ({ ...p, reason: e.target.value }))}
+                  placeholder="Document why this override is approved (saved to permanent lifecycle audit log)."
+                  className={INPUT_CLS}
+                />
+              </div>
+              <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2 border-t border-[hsl(var(--border))]">
+                <button type="button" onClick={() => setOverrideTarget(null)} className={BTN_SECONDARY_CLS}>
+                  Cancel
+                </button>
+                <button type="submit" className={BTN_PRIMARY_CLS}>
+                  Save Override
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Execute Modal */}
+      {confirmOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-2 sm:p-4"
+          onClick={() => !executing && setConfirmOpen(false)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            className="glass-card w-full max-w-md max-h-[calc(100dvh-1rem)] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-4 border-b border-[hsl(var(--border))]">
+              <h3 className="text-sm font-bold text-[hsl(var(--text-primary))]">
+                Confirm Promotion Run
+              </h3>
+              <button type="button" disabled={executing} onClick={() => setConfirmOpen(false)}>
+                <X className="w-4 h-4 text-[hsl(var(--text-tertiary))]" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4 overflow-y-auto text-xs">
+              {confirmError && (
+                <div role="alert" className="flex items-start gap-2 px-3 py-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{confirmError}</span>
+                </div>
+              )}
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
+                  <p className="text-[10px] text-emerald-300">Promote</p>
+                  <p className="text-lg font-bold text-emerald-400">{selectedDecisionSummary.promoteCount}</p>
+                </div>
+                <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20">
+                  <p className="text-[10px] text-amber-300">Repeat</p>
+                  <p className="text-lg font-bold text-amber-400">{selectedDecisionSummary.repeatCount}</p>
+                </div>
+                <div className="p-3 rounded-lg bg-violet-500/10 border border-violet-500/20">
+                  <p className="text-[10px] text-violet-300">Defer</p>
+                  <p className="text-lg font-bold text-violet-300">{selectedDecisionSummary.deferCount}</p>
+                </div>
+              </div>
+              {selectedDecisionSummary.blockedCount > 0 && (
+                <p className="text-rose-400">
+                  {selectedDecisionSummary.blockedCount} selected student(s) are Incomplete/Hold without an override reason and must be resolved before execution.
+                </p>
+              )}
+              <p className="text-[hsl(var(--text-secondary))]">
+                Previous class enrollments and marks are permanently retained. All transitions are logged in the append-only student lifecycle audit trail.
+              </p>
+              <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2 border-t border-[hsl(var(--border))]">
+                <button type="button" disabled={executing} onClick={() => setConfirmOpen(false)} className={BTN_SECONDARY_CLS}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={executing || selectedDecisionSummary.readyDecisions.length === 0}
+                  onClick={() => void handleExecuteRun()}
+                  className={BTN_PRIMARY_CLS}
+                >
+                  {executing ? 'Executing…' : 'Commit Promotion Run'}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

@@ -56,6 +56,23 @@ describe('Digital Document Vault Module — Schema, Security, RBAC & Workflows',
       validateUploadFileMetadata({ name: 'photo.png', mimeType: 'image/png', sizeBytes: 2048 }).ok,
       true,
     );
+    // Normalize empty/generic/alias MIME types for allowlisted extensions
+    const emptyMimePdf = validateUploadFileMetadata({ name: 'scan.pdf', mimeType: '', sizeBytes: 1024 });
+    assert.equal(emptyMimePdf.ok, true);
+    assert.equal(emptyMimePdf.canonicalMimeType, 'application/pdf');
+    const octetMimeDocx = validateUploadFileMetadata({
+      name: 'letter.docx',
+      mimeType: 'application/octet-stream',
+      sizeBytes: 2048,
+    });
+    assert.equal(octetMimeDocx.ok, true);
+    assert.equal(
+      octetMimeDocx.canonicalMimeType,
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    );
+    const aliasCsv = validateUploadFileMetadata({ name: 'roster.csv', mimeType: 'application/x-csv', sizeBytes: 512 });
+    assert.equal(aliasCsv.ok, true);
+    assert.equal(aliasCsv.canonicalMimeType, 'text/csv');
     // Reject dangerous XSS / executable formats
     assert.equal(
       validateUploadFileMetadata({ name: 'payload.svg', mimeType: 'image/svg+xml', sizeBytes: 512 }).ok,

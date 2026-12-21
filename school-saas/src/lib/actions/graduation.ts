@@ -7,6 +7,7 @@ import {
 import { getPgPool } from '@/lib/db/pg-fallback';
 import { createAdminClient } from '@/lib/supabase/admin';
 import {
+  assessStudentEligibility,
   canTransitionSessionStatus,
   getNextStudentLifecycleStatus,
   summarizeClearances,
@@ -17,6 +18,7 @@ import {
   type LifecyclePolicyRules,
   type LifecyclePolicyType,
 } from '@/lib/graduation/eligibility-engine';
+import { loadStudentMetricsBatch } from '@/lib/lifecycle/student-metrics';
 import { revalidatePath } from 'next/cache';
 import crypto from 'node:crypto';
 
@@ -106,14 +108,47 @@ export interface GraduationCertificateRecord {
   tenant_id: string;
   candidate_id: string;
   student_id: string;
+  student_name?: string;
+  admission_number?: string | null;
   certificate_number: string;
   verification_code: string;
   template_key: string;
   programme_name: string;
   graduation_date: string;
   status: 'issued' | 'reissued' | 'revoked';
+  reissued_from_id?: string | null;
   issued_at: string;
   revocation_reason: string | null;
+}
+
+export interface GraduationClearanceRecord {
+  id: string;
+  tenant_id: string;
+  candidate_id: string;
+  category: 'financial' | 'library' | 'laboratory' | 'administrative' | 'custom';
+  label: string;
+  status: ClearanceStatus;
+  notes: string | null;
+  cleared_by: string | null;
+  cleared_at: string | null;
+}
+
+export interface GraduationWorkspaceMeta {
+  actorId: string | null;
+  academicYears: Array<{ id: string; name: string; is_current: boolean }>;
+  classes: Array<{ id: string; name: string; sort_order: number }>;
+  formalPolicies: LifecyclePolicyRecord[];
+  stagePolicies: LifecyclePolicyRecord[];
+  alumniStudentIds: string[];
+  permissions: {
+    canManagePolicies: boolean;
+    canManageSessions: boolean;
+    canVerifyEligibility: boolean;
+    canManageClearance: boolean;
+    canApproveDecisions: boolean;
+    canIssueCertificates: boolean;
+    canManageAlumni: boolean;
+  };
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -975,7 +1010,14 @@ export async function getGraduationCertificates(
     const pool = getPgPool();
     if (pool) {
       const res = await pool.query(
-        'SELECT * FROM public.graduation_certificates WHERE tenant_id = $1 ORDER BY issued_at DESC',
+        `SELECT gc.*,
+                COALESCE(p.full_name, TRIM(s.first_name || ' ' || s.last_name)) AS student_name,
+                s.admission_number
+           FROM public.graduation_certificates gc
+           JOIN public.students s ON s.id = gc.student_id AND s.tenant_id = gc.tenant_id
+           LEFT JOIN public.profiles p ON p.id = s.profile_id
+          WHERE gc.tenant_id = $1
+          ORDER BY gc.issued_at DESC`,
         [tenantId],
       );
       return { success: true, data: res.rows as GraduationCertificateRecord[] };
@@ -1066,3 +1108,755 @@ export async function issueGraduationCertificate(
     return { success: false, error: err.message };
   }
 }
+
+// ─────────────────────────────────────────────────────────────
+// WORKSPACE METADATA, LIVE ENROLLMENT/ASSESSMENT, CLEARANCE READS
+// & CERTIFICATE REISSUE / REVOKE / VERIFY
+// ─────────────────────────────────────────────────────────────
+
+export async function getGraduationWorkspaceMeta(
+  tenantSlug: string,
+): Promise<{ success: boolean; data: GraduationWorkspaceMeta; error?: string }> {
+  const emptyPermissions = {
+    canManagePolicies: false,
+    canManageSessions: false,
+    canVerifyEligibility: false,
+    canManageClearance: false,
+    canApproveDecisions: false,
+    canIssueCertificates: false,
+    canManageAlumni: false,
+  };
+  const empty: GraduationWorkspaceMeta = {
+    actorId: null,
+    academicYears: [],
+    classes: [],
+    formalPolicies: [],
+    stagePolicies: [],
+    alumniStudentIds: [],
+    permissions: emptyPermissions,
+  };
+
+  const authorization = await authorizeServerAction({
+    permission: 'graduation.records.view',
+    requestedTenantSlug: tenantSlug,
+  });
+
+  if (!authorization.ok) {
+    return { success: false, data: empty, error: authorization.error };
+  }
+
+  const tenantId = authorization.target.tenantId;
+  if (!tenantId) {
+    return { success: false, data: empty, error: 'Tenant not found.' };
+  }
+
+  const [
+    polAuth,
+    sessAuth,
+    verAuth,
+    clrAuth,
+    appAuth,
+    certAuth,
+    alumAuth,
+  ] = await Promise.all([
+    authorizeServerAction({ permission: 'graduation.policies.manage', requestedTenantSlug: tenantSlug }),
+    authorizeServerAction({ permission: 'graduation.sessions.manage', requestedTenantSlug: tenantSlug }),
+    authorizeServerAction({ permission: 'graduation.eligibility.verify', requestedTenantSlug: tenantSlug }),
+    authorizeServerAction({ permission: 'graduation.clearance.manage', requestedTenantSlug: tenantSlug }),
+    authorizeServerAction({ permission: 'graduation.decisions.approve', requestedTenantSlug: tenantSlug }),
+    authorizeServerAction({ permission: 'graduation.certificates.issue', requestedTenantSlug: tenantSlug }),
+    authorizeServerAction({ permission: 'alumni.records.manage', requestedTenantSlug: tenantSlug }),
+  ]);
+
+  const permissions = {
+    canManagePolicies: polAuth.ok,
+    canManageSessions: sessAuth.ok,
+    canVerifyEligibility: verAuth.ok,
+    canManageClearance: clrAuth.ok,
+    canApproveDecisions: appAuth.ok,
+    canIssueCertificates: certAuth.ok,
+    canManageAlumni: alumAuth.ok,
+  };
+
+  try {
+    const pool = getPgPool();
+    if (!pool) {
+      return {
+        success: false,
+        data: { ...empty, actorId: authorization.authContext.actorId, permissions },
+        error: 'Database connection unavailable.',
+      };
+    }
+
+    const [yearsRes, classesRes] = await Promise.all([
+      pool.query(
+        `SELECT id, name, COALESCE(is_current, false) AS is_current
+           FROM public.academic_years
+          WHERE tenant_id = $1
+          ORDER BY is_current DESC, start_date DESC, name DESC`,
+        [tenantId],
+      ),
+      pool.query(
+        `SELECT id, name, COALESCE(sort_order, 0) AS sort_order
+           FROM public.classes
+          WHERE tenant_id = $1
+          ORDER BY sort_order ASC, name ASC`,
+        [tenantId],
+      ),
+    ]);
+
+    let formalPolicies: LifecyclePolicyRecord[] = [];
+    let stagePolicies: LifecyclePolicyRecord[] = [];
+    try {
+      const polRes = await pool.query(
+        `SELECT * FROM public.lifecycle_policies
+          WHERE tenant_id = $1 AND is_active = true
+            AND policy_type IN ('formal_graduation', 'stage_completion')
+          ORDER BY policy_type ASC, name ASC, version DESC`,
+        [tenantId],
+      );
+      const all = polRes.rows as LifecyclePolicyRecord[];
+      formalPolicies = all.filter((p) => p.policy_type === 'formal_graduation');
+      stagePolicies = all.filter((p) => p.policy_type === 'stage_completion');
+    } catch {
+      // Migration 055 not applied yet.
+    }
+
+    let alumniStudentIds: string[] = [];
+    try {
+      const alumRes = await pool.query(
+        `SELECT student_id FROM public.alumni_profiles
+          WHERE tenant_id = $1 AND student_id IS NOT NULL`,
+        [tenantId],
+      );
+      alumniStudentIds = alumRes.rows.map((r: { student_id: string }) => r.student_id);
+    } catch {
+      // Migration 056 (alumni_profiles) is optional.
+    }
+
+    return {
+      success: true,
+      data: {
+        actorId: authorization.authContext.actorId,
+        academicYears: yearsRes.rows,
+        classes: classesRes.rows,
+        formalPolicies,
+        stagePolicies,
+        alumniStudentIds,
+        permissions,
+      },
+    };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      data: { ...empty, actorId: authorization.authContext.actorId, permissions },
+      error: err instanceof Error ? err.message : 'Could not load graduation metadata.',
+    };
+  }
+}
+
+export async function enrollAndAssessGraduationCandidates(
+  tenantSlug: string,
+  sessionId: string,
+  classIdsOverride?: string[],
+): Promise<{
+  success: boolean;
+  assessed?: number;
+  eligible?: number;
+  incomplete?: number;
+  ineligible?: number;
+  error?: string;
+}> {
+  const authorization = await requireServerActionAuthorization({
+    permission: 'graduation.sessions.manage',
+    requestedTenantSlug: tenantSlug,
+  });
+
+  const tenantId = authorization.target.tenantId;
+  if (!UUID_PATTERN.test(sessionId)) {
+    return { success: false, error: 'Invalid graduation session identifier.' };
+  }
+
+  try {
+    const pool = getPgPool();
+    if (!pool) return { success: false, error: 'Database connection unavailable.' };
+
+    const sessionRes = await pool.query(
+      `SELECT gs.*, lp.version AS policy_version, lp.rule_payload, lp.policy_type
+         FROM public.graduation_sessions gs
+         JOIN public.lifecycle_policies lp ON lp.id = gs.policy_id AND lp.tenant_id = gs.tenant_id
+        WHERE gs.id = $1 AND gs.tenant_id = $2
+        LIMIT 1`,
+      [sessionId, tenantId],
+    );
+    if (sessionRes.rows.length === 0) {
+      return { success: false, error: 'Graduation session or linked policy not found for this school.' };
+    }
+
+    const session = sessionRes.rows[0];
+    if (session.status === 'finalized' || session.status === 'completed' || session.status === 'cancelled') {
+      return { success: false, error: `Cannot assess candidates while session is "${session.status}".` };
+    }
+
+    const classIds = (
+      classIdsOverride && classIdsOverride.length > 0
+        ? classIdsOverride
+        : (session.eligible_class_ids || [])
+    ).filter((id: string) => UUID_PATTERN.test(id));
+
+    if (classIds.length === 0) {
+      return {
+        success: false,
+        error: 'Select at least one eligible class to enroll and assess graduation candidates.',
+      };
+    }
+
+    const enrolledRes = await pool.query(
+      `SELECT DISTINCT ON (s.id)
+              s.id AS student_id,
+              s.admission_number,
+              COALESCE(s.lifecycle_status::text, 'active') AS lifecycle_status,
+              c.id AS class_id,
+              c.name AS class_name
+         FROM public.class_enrollments ce
+         JOIN public.students s ON s.id = ce.student_id AND s.tenant_id = ce.tenant_id
+         JOIN public.sections sec ON sec.id = ce.section_id AND sec.tenant_id = ce.tenant_id
+         JOIN public.classes c ON c.id = sec.class_id AND c.tenant_id = ce.tenant_id
+        WHERE ce.tenant_id = $1
+          AND ce.academic_year_id = $2
+          AND c.id = ANY($3::uuid[])
+          AND COALESCE(ce.is_current, true) = true
+          AND COALESCE(s.lifecycle_status::text, 'active') IN ('active', 'repeating', 'deferred', 'suspended')
+        ORDER BY s.id`,
+      [tenantId, session.academic_year_id, classIds],
+    );
+
+    if (enrolledRes.rows.length === 0) {
+      return {
+        success: false,
+        error: 'No active enrolled students were found in the selected class(es) for this academic year.',
+      };
+    }
+
+    const studentIds = enrolledRes.rows.map((r: { student_id: string }) => r.student_id);
+    const admMap = new Map<string, string | null>();
+    const lifecycleMap = new Map<string, string>();
+    for (const r of enrolledRes.rows) {
+      admMap.set(r.student_id, r.admission_number || null);
+      lifecycleMap.set(r.student_id, r.lifecycle_status || 'active');
+    }
+
+    const metricsMap = await loadStudentMetricsBatch(pool, {
+      tenantId,
+      studentIds,
+      admissionNumbersByStudentId: admMap,
+      lifecycleByStudentId: lifecycleMap,
+      academicYearId: session.academic_year_id,
+    });
+
+    const rules = (session.rule_payload || { thresholdMode: 'combined' }) as LifecyclePolicyRules;
+    let eligible = 0;
+    let incomplete = 0;
+    let ineligible = 0;
+
+    for (const row of enrolledRes.rows) {
+      const m = metricsMap.get(row.student_id)!;
+      const assessment = assessStudentEligibility(
+        {
+          studentId: row.student_id,
+          averagePercentage: m.averagePercentage,
+          gpa: m.gpa,
+          attendanceRate: m.attendanceRate,
+          creditsEarned: null,
+          hasUnapprovedResults: m.hasUnapprovedResults,
+          hasMissingResults: m.hasMissingResults,
+          hasMalpracticeHold: m.hasMalpracticeHold,
+          subjects: m.subjects.map((s) => ({
+            subjectName: s.subjectName,
+            score: s.score,
+            maxScore: s.maxScore,
+            isApproved: s.isApproved,
+          })),
+        },
+        rules,
+        {
+          policyId: session.policy_id,
+          version: Number(session.policy_version || 1),
+          policyType: 'formal_graduation',
+        },
+      );
+
+      if (assessment.academicEligibility === 'eligible') eligible += 1;
+      else if (assessment.academicEligibility === 'ineligible') ineligible += 1;
+      else incomplete += 1;
+
+      await pool.query(
+        `INSERT INTO public.graduation_candidates (
+           tenant_id, graduation_session_id, student_id, academic_year_id, class_id, stage_code, policy_id,
+           academic_eligibility, clearance_summary, approval_status,
+           eligibility_reasons, policy_snapshot, results_snapshot
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending', 'pending', $9::jsonb, $10::jsonb, $11::jsonb)
+         ON CONFLICT (tenant_id, student_id, graduation_session_id)
+         DO UPDATE SET
+           academic_eligibility = EXCLUDED.academic_eligibility,
+           eligibility_reasons = EXCLUDED.eligibility_reasons,
+           policy_snapshot = EXCLUDED.policy_snapshot,
+           results_snapshot = EXCLUDED.results_snapshot,
+           updated_at = NOW()
+         WHERE public.graduation_candidates.is_finalized = false`,
+        [
+          tenantId,
+          sessionId,
+          row.student_id,
+          session.academic_year_id,
+          row.class_id,
+          session.stage_code || row.class_name,
+          session.policy_id,
+          assessment.academicEligibility,
+          JSON.stringify(assessment.reasons),
+          JSON.stringify(assessment.policySnapshot),
+          JSON.stringify(assessment.resultsSnapshot),
+        ],
+      );
+    }
+
+    revalidatePath(`/${tenantSlug}/admin/students/graduation`);
+    return {
+      success: true,
+      assessed: enrolledRes.rows.length,
+      eligible,
+      incomplete,
+      ineligible,
+    };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to assess graduation candidates.',
+    };
+  }
+}
+
+export async function runStageCompletionAssessment(
+  tenantSlug: string,
+  payload: {
+    academic_year_id: string;
+    class_id: string;
+    policy_id: string;
+    stage_code: string;
+  },
+): Promise<{
+  success: boolean;
+  assessed?: number;
+  completed?: number;
+  incomplete?: number;
+  repeating?: number;
+  error?: string;
+}> {
+  const authorization = await requireServerActionAuthorization({
+    permission: 'graduation.sessions.manage',
+    requestedTenantSlug: tenantSlug,
+  });
+
+  const tenantId = authorization.target.tenantId;
+  if (
+    !UUID_PATTERN.test(payload.academic_year_id) ||
+    !UUID_PATTERN.test(payload.class_id) ||
+    !UUID_PATTERN.test(payload.policy_id)
+  ) {
+    return { success: false, error: 'Please choose a valid academic year, class, and stage completion policy.' };
+  }
+
+  const trimmedStage = payload.stage_code.trim();
+  if (!trimmedStage) {
+    return { success: false, error: 'Stage code (e.g., P6, JSS3) is required.' };
+  }
+
+  try {
+    const pool = getPgPool();
+    if (!pool) return { success: false, error: 'Database connection unavailable.' };
+
+    const polRes = await pool.query(
+      `SELECT id, version, rule_payload
+         FROM public.lifecycle_policies
+        WHERE id = $1 AND tenant_id = $2 AND policy_type = 'stage_completion'
+        LIMIT 1`,
+      [payload.policy_id, tenantId],
+    );
+    if (polRes.rows.length === 0) {
+      return { success: false, error: 'Stage completion policy not found for this school.' };
+    }
+
+    const clsRes = await pool.query(
+      'SELECT id, name FROM public.classes WHERE id = $1 AND tenant_id = $2 LIMIT 1',
+      [payload.class_id, tenantId],
+    );
+    if (clsRes.rows.length === 0) {
+      return { success: false, error: 'Selected class not found for this school.' };
+    }
+
+    const enrolledRes = await pool.query(
+      `SELECT DISTINCT ON (s.id)
+              s.id AS student_id,
+              s.admission_number,
+              COALESCE(s.lifecycle_status::text, 'active') AS lifecycle_status
+         FROM public.class_enrollments ce
+         JOIN public.students s ON s.id = ce.student_id AND s.tenant_id = ce.tenant_id
+         JOIN public.sections sec ON sec.id = ce.section_id AND sec.tenant_id = ce.tenant_id
+        WHERE ce.tenant_id = $1
+          AND ce.academic_year_id = $2
+          AND sec.class_id = $3
+          AND COALESCE(ce.is_current, true) = true
+          AND COALESCE(s.lifecycle_status::text, 'active') IN ('active', 'repeating', 'deferred', 'suspended')
+        ORDER BY s.id`,
+      [tenantId, payload.academic_year_id, payload.class_id],
+    );
+
+    if (enrolledRes.rows.length === 0) {
+      return { success: false, error: 'No active enrolled students found in that class and academic year.' };
+    }
+
+    const studentIds = enrolledRes.rows.map((r: { student_id: string }) => r.student_id);
+    const admMap = new Map<string, string | null>();
+    const lifecycleMap = new Map<string, string>();
+    for (const r of enrolledRes.rows) {
+      admMap.set(r.student_id, r.admission_number || null);
+      lifecycleMap.set(r.student_id, r.lifecycle_status || 'active');
+    }
+
+    const metricsMap = await loadStudentMetricsBatch(pool, {
+      tenantId,
+      studentIds,
+      admissionNumbersByStudentId: admMap,
+      lifecycleByStudentId: lifecycleMap,
+      academicYearId: payload.academic_year_id,
+      className: String(clsRes.rows[0].name),
+    });
+
+    const rules = (polRes.rows[0].rule_payload || { thresholdMode: 'percentage' }) as LifecyclePolicyRules;
+    let completed = 0;
+    let incomplete = 0;
+    let repeating = 0;
+
+    for (const row of enrolledRes.rows) {
+      const m = metricsMap.get(row.student_id)!;
+      const assessment = assessStudentEligibility(
+        {
+          studentId: row.student_id,
+          averagePercentage: m.averagePercentage,
+          gpa: m.gpa,
+          attendanceRate: m.attendanceRate,
+          creditsEarned: null,
+          hasUnapprovedResults: m.hasUnapprovedResults,
+          hasMissingResults: m.hasMissingResults,
+          hasMalpracticeHold: m.hasMalpracticeHold,
+          subjects: m.subjects.map((s) => ({
+            subjectName: s.subjectName,
+            score: s.score,
+            maxScore: s.maxScore,
+            isApproved: s.isApproved,
+          })),
+        },
+        rules,
+        {
+          policyId: payload.policy_id,
+          version: Number(polRes.rows[0].version || 1),
+          policyType: 'stage_completion',
+        },
+      );
+
+      if (assessment.completionOutcome === 'completed') completed += 1;
+      else if (assessment.completionOutcome === 'repeating') repeating += 1;
+      else incomplete += 1;
+
+      // Avoid duplicating an existing finalized record or stacking duplicates for unfinalized runs
+      const existing = await pool.query(
+        `SELECT id, is_finalized FROM public.academic_cycle_completions
+          WHERE tenant_id = $1 AND student_id = $2 AND academic_year_id = $3 AND class_id = $4
+          ORDER BY created_at DESC LIMIT 1`,
+        [tenantId, row.student_id, payload.academic_year_id, payload.class_id],
+      );
+
+      if (existing.rows.length > 0 && existing.rows[0].is_finalized) {
+        continue;
+      }
+
+      if (existing.rows.length > 0) {
+        await pool.query(
+          `UPDATE public.academic_cycle_completions
+              SET stage_code = $2,
+                  policy_id = $3,
+                  automated_outcome = $4,
+                  final_outcome = $4,
+                  eligibility_reasons = $5::jsonb,
+                  policy_snapshot = $6::jsonb,
+                  results_snapshot = $7::jsonb,
+                  updated_at = NOW()
+            WHERE id = $1 AND is_finalized = false`,
+          [
+            existing.rows[0].id,
+            trimmedStage,
+            payload.policy_id,
+            assessment.completionOutcome,
+            JSON.stringify(assessment.reasons),
+            JSON.stringify(assessment.policySnapshot),
+            JSON.stringify(assessment.resultsSnapshot),
+          ],
+        );
+      } else {
+        await pool.query(
+          `INSERT INTO public.academic_cycle_completions (
+             tenant_id, student_id, academic_year_id, class_id, stage_code, policy_id,
+             automated_outcome, final_outcome, eligibility_reasons, policy_snapshot, results_snapshot
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8::jsonb, $9::jsonb, $10::jsonb)`,
+          [
+            tenantId,
+            row.student_id,
+            payload.academic_year_id,
+            payload.class_id,
+            trimmedStage,
+            payload.policy_id,
+            assessment.completionOutcome,
+            JSON.stringify(assessment.reasons),
+            JSON.stringify(assessment.policySnapshot),
+            JSON.stringify(assessment.resultsSnapshot),
+          ],
+        );
+      }
+    }
+
+    revalidatePath(`/${tenantSlug}/admin/students/graduation`);
+    return {
+      success: true,
+      assessed: enrolledRes.rows.length,
+      completed,
+      incomplete,
+      repeating,
+    };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to run stage completion assessment.',
+    };
+  }
+}
+
+export async function getCandidateClearances(
+  tenantSlug: string,
+  candidateId: string,
+): Promise<{ success: boolean; data: GraduationClearanceRecord[]; error?: string }> {
+  const authorization = await authorizeServerAction({
+    permission: 'graduation.records.view',
+    requestedTenantSlug: tenantSlug,
+  });
+
+  if (!authorization.ok) {
+    return { success: false, data: [], error: authorization.error };
+  }
+
+  if (!UUID_PATTERN.test(candidateId)) {
+    return { success: false, data: [], error: 'Invalid candidate identifier.' };
+  }
+
+  try {
+    const pool = getPgPool();
+    if (!pool) return { success: false, data: [], error: 'Database connection unavailable.' };
+    const res = await pool.query(
+      `SELECT * FROM public.graduation_clearances
+        WHERE tenant_id = $1 AND candidate_id = $2
+        ORDER BY category ASC, label ASC`,
+      [authorization.target.tenantId, candidateId],
+    );
+    return { success: true, data: res.rows as GraduationClearanceRecord[] };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      data: [],
+      error: err instanceof Error ? err.message : 'Could not load clearances.',
+    };
+  }
+}
+
+export async function revokeGraduationCertificate(
+  tenantSlug: string,
+  certificateId: string,
+  reason: string,
+): Promise<{ success: boolean; error?: string }> {
+  const authorization = await requireServerActionAuthorization({
+    permission: 'graduation.certificates.issue',
+    requestedTenantSlug: tenantSlug,
+  });
+
+  const tenantId = authorization.target.tenantId;
+  const trimmedReason = reason.trim();
+  if (!UUID_PATTERN.test(certificateId)) {
+    return { success: false, error: 'Invalid certificate identifier.' };
+  }
+  if (!trimmedReason) {
+    return { success: false, error: 'A revocation reason is required.' };
+  }
+
+  try {
+    const pool = getPgPool();
+    if (!pool) return { success: false, error: 'Database connection unavailable.' };
+
+    const res = await pool.query(
+      `UPDATE public.graduation_certificates
+          SET status = 'revoked',
+              revocation_reason = $3,
+              revoked_by = $4,
+              revoked_at = NOW()
+        WHERE id = $1 AND tenant_id = $2 AND status <> 'revoked'
+        RETURNING id`,
+      [certificateId, tenantId, trimmedReason, authorization.authContext.actorId],
+    );
+
+    if (res.rows.length === 0) {
+      return { success: false, error: 'Certificate not found or already revoked.' };
+    }
+
+    revalidatePath(`/${tenantSlug}/admin/students/graduation`);
+    return { success: true };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Could not revoke certificate.',
+    };
+  }
+}
+
+export async function reissueGraduationCertificate(
+  tenantSlug: string,
+  certificateId: string,
+  reason: string,
+): Promise<{ success: boolean; certificate?: GraduationCertificateRecord; error?: string }> {
+  const authorization = await requireServerActionAuthorization({
+    permission: 'graduation.certificates.issue',
+    requestedTenantSlug: tenantSlug,
+  });
+
+  const tenantId = authorization.target.tenantId;
+  const actorId = authorization.authContext.actorId;
+  const trimmedReason = reason.trim();
+  if (!UUID_PATTERN.test(certificateId)) {
+    return { success: false, error: 'Invalid certificate identifier.' };
+  }
+  if (!trimmedReason) {
+    return { success: false, error: 'A reason is required to reissue a certificate.' };
+  }
+
+  const pool = getPgPool();
+  if (!pool) return { success: false, error: 'Database connection unavailable.' };
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const prevRes = await client.query(
+      'SELECT * FROM public.graduation_certificates WHERE id = $1 AND tenant_id = $2 FOR UPDATE',
+      [certificateId, tenantId],
+    );
+    if (prevRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return { success: false, error: 'Original certificate not found for this school.' };
+    }
+
+    const prev = prevRes.rows[0];
+    if (prev.status !== 'revoked') {
+      await client.query(
+        `UPDATE public.graduation_certificates
+            SET status = 'revoked',
+                revocation_reason = $3,
+                revoked_by = $4,
+                revoked_at = NOW()
+          WHERE id = $1 AND tenant_id = $2`,
+        [certificateId, tenantId, `Superseded by reissue: ${trimmedReason}`, actorId],
+      );
+    }
+
+    const year = new Date(prev.graduation_date).getFullYear() || new Date().getFullYear();
+    const certificateNumber = `CERT-${year}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+    const verificationCode = crypto.randomBytes(12).toString('hex');
+
+    const insertRes = await client.query(
+      `INSERT INTO public.graduation_certificates (
+         tenant_id, candidate_id, student_id, certificate_number, verification_code,
+         template_key, programme_name, graduation_date, signatories, status,
+         reissued_from_id, issued_by
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, 'reissued', $10, $11)
+       RETURNING *`,
+      [
+        tenantId,
+        prev.candidate_id,
+        prev.student_id,
+        certificateNumber,
+        verificationCode,
+        prev.template_key || 'standard_graduation',
+        prev.programme_name,
+        prev.graduation_date,
+        JSON.stringify(prev.signatories || []),
+        certificateId,
+        actorId,
+      ],
+    );
+
+    await client.query('COMMIT');
+    revalidatePath(`/${tenantSlug}/admin/students/graduation`);
+    return { success: true, certificate: insertRes.rows[0] as GraduationCertificateRecord };
+  } catch (err: unknown) {
+    await client.query('ROLLBACK');
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Could not reissue certificate.',
+    };
+  } finally {
+    client.release();
+  }
+}
+
+export async function verifyGraduationCertificateCode(
+  tenantSlug: string,
+  codeOrNumber: string,
+): Promise<{ success: boolean; found?: boolean; certificate?: GraduationCertificateRecord; error?: string }> {
+  const authorization = await authorizeServerAction({
+    permission: 'graduation.records.view',
+    requestedTenantSlug: tenantSlug,
+  });
+
+  if (!authorization.ok) {
+    return { success: false, error: authorization.error };
+  }
+
+  const needle = codeOrNumber.trim();
+  if (!needle) {
+    return { success: false, error: 'Enter a certificate number or verification code.' };
+  }
+
+  try {
+    const pool = getPgPool();
+    if (!pool) return { success: false, error: 'Database connection unavailable.' };
+
+    const res = await pool.query(
+      `SELECT gc.*,
+              COALESCE(p.full_name, TRIM(s.first_name || ' ' || s.last_name)) AS student_name,
+              s.admission_number
+         FROM public.graduation_certificates gc
+         JOIN public.students s ON s.id = gc.student_id AND s.tenant_id = gc.tenant_id
+         LEFT JOIN public.profiles p ON p.id = s.profile_id
+        WHERE gc.tenant_id = $1
+          AND (LOWER(gc.verification_code) = LOWER($2) OR LOWER(gc.certificate_number) = LOWER($2))
+        LIMIT 1`,
+      [authorization.target.tenantId, needle],
+    );
+
+    if (res.rows.length === 0) {
+      return { success: true, found: false };
+    }
+    return { success: true, found: true, certificate: res.rows[0] as GraduationCertificateRecord };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Verification lookup failed.',
+    };
+  }
+}
+

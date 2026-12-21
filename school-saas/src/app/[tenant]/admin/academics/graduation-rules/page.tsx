@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { GraduationCap, Layers, Loader2, Pencil, Plus, RefreshCw, ShieldCheck, Trash2, TrendingUp, X } from 'lucide-react';
 import {
@@ -53,9 +53,15 @@ const EMPTY_POLICY_FORM: PolicyForm = {
 
 export default function GraduationRulesPage() {
   const params = useParams();
+  const searchParams = useSearchParams();
   const tenantSlug = typeof params?.tenant === 'string' ? params.tenant : '';
+  const queryType = searchParams.get('type');
+  const initialType: LifecyclePolicyType | 'all' =
+    queryType === 'promotion' || queryType === 'stage_completion' || queryType === 'formal_graduation'
+      ? queryType
+      : 'all';
 
-  const [activeType, setActiveType] = useState<LifecyclePolicyType | 'all'>('all');
+  const [activeType, setActiveType] = useState<LifecyclePolicyType | 'all'>(initialType);
   const [policies, setPolicies] = useState<LifecyclePolicyRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -130,7 +136,10 @@ export default function GraduationRulesPage() {
 
   const openCreate = () => {
     setEditingPolicy(null);
-    setForm(EMPTY_POLICY_FORM);
+    setForm({
+      ...EMPTY_POLICY_FORM,
+      policy_type: activeType === 'all' ? 'formal_graduation' : activeType,
+    });
     setShowModal(true);
   };
 

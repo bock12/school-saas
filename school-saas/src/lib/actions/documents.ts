@@ -7,9 +7,11 @@ import { authorizeServerAction } from '@/lib/auth/server-action-guard';
 import { getPgPool } from '@/lib/db/pg-fallback';
 import { createAdminClient } from '@/lib/supabase/admin';
 import {
+  ALLOWED_DOCUMENT_MIME_TYPES,
   buildTenantStoragePath,
   canTransitionDocumentStatus,
   isValidStoragePathForTenant,
+  MAX_DOCUMENT_FILE_BYTES,
   parseTagsList,
   sanitizeSafeHttpUrl,
   SCHOOL_DOCUMENTS_BUCKET,
@@ -635,17 +637,35 @@ export async function uploadDocumentFile(
 
   try {
     const buffer = Buffer.from(await file.arrayBuffer());
-    const { error: uploadError } = await admin.storage
+    let { error: uploadError } = await admin.storage
       .from(SCHOOL_DOCUMENTS_BUCKET)
       .upload(storagePath, buffer, {
-        contentType: file.type,
+        contentType: validation.canonicalMimeType,
         upsert: false,
       });
+
+    // If migration 058 ran without storage schema permissions, lazily create the private bucket once.
+    if (uploadError && /bucket not found/i.test(uploadError.message)) {
+      const { error: bucketErr } = await admin.storage.createBucket(SCHOOL_DOCUMENTS_BUCKET, {
+        public: false,
+        fileSizeLimit: MAX_DOCUMENT_FILE_BYTES,
+        allowedMimeTypes: [...ALLOWED_DOCUMENT_MIME_TYPES],
+      });
+      if (!bucketErr || /already exists/i.test(bucketErr.message)) {
+        const retry = await admin.storage
+          .from(SCHOOL_DOCUMENTS_BUCKET)
+          .upload(storagePath, buffer, {
+            contentType: validation.canonicalMimeType,
+            upsert: false,
+          });
+        uploadError = retry.error;
+      }
+    }
 
     if (uploadError) {
       return {
         success: false,
-        error: `File upload failed: ${uploadError.message}. Ensure migration 058 has created the private '${SCHOOL_DOCUMENTS_BUCKET}' bucket, or register an https:// document link instead.`,
+        error: `File upload failed: ${uploadError.message}. Ensure Supabase Storage is configured or switch to External Link mode.`,
       };
     }
     uploadedToStorage = true;
@@ -679,7 +699,7 @@ export async function uploadDocumentFile(
           validation.safeName,
           SCHOOL_DOCUMENTS_BUCKET,
           storagePath,
-          file.type.toLowerCase(),
+          validation.canonicalMimeType,
           file.size,
           visibility,
           isConfidential,
@@ -706,7 +726,7 @@ export async function uploadDocumentFile(
           file_name: validation.safeName,
           storage_bucket: SCHOOL_DOCUMENTS_BUCKET,
           storage_path: storagePath,
-          mime_type: file.type.toLowerCase(),
+          mime_type: validation.canonicalMimeType,
           file_size_bytes: file.size,
           visibility,
           is_confidential: isConfidential,

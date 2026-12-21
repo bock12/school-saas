@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from 'react';
 import { useParams } from 'next/navigation';
 import {
   AlertCircle,
@@ -43,6 +43,7 @@ import {
   isDateExpiringSoon,
   sanitizeSafeHttpUrl,
   VALID_DOCUMENT_VISIBILITIES,
+  validateUploadFileMetadata,
   type DocumentCategory,
   type DocumentEntityType,
   type DocumentStatus,
@@ -104,26 +105,49 @@ function Modal({
   onClose: () => void;
   children: ReactNode;
 }) {
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-      <div className="glass-card w-full max-w-xl max-h-[90vh] overflow-y-auto p-6 space-y-4 border border-[hsl(var(--border))]">
-        <div className="flex items-start justify-between gap-4 pb-3 border-b border-[hsl(var(--border))]">
-          <div>
-            <h3 className="text-base font-bold text-[hsl(var(--text-primary))]">{title}</h3>
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-2 sm:p-4 bg-black/65 backdrop-blur-sm"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        className="glass-card w-full max-w-2xl max-h-[calc(100dvh-1rem)] sm:max-h-[90dvh] flex flex-col border border-[hsl(var(--border))] rounded-2xl overflow-hidden shadow-2xl"
+      >
+        <div className="flex items-start justify-between gap-3 px-4 py-3.5 sm:px-6 sm:py-4 border-b border-[hsl(var(--border))] shrink-0 bg-[hsl(var(--bg-secondary)/0.95)]">
+          <div className="min-w-0">
+            <h3 className="text-sm sm:text-base font-bold text-[hsl(var(--text-primary))] truncate">
+              {title}
+            </h3>
             {subtitle && (
-              <p className="text-xs text-[hsl(var(--text-secondary))] mt-0.5">{subtitle}</p>
+              <p className="text-[11px] sm:text-xs text-[hsl(var(--text-secondary))] mt-0.5">
+                {subtitle}
+              </p>
             )}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))]"
+            className="p-1.5 rounded-lg text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] shrink-0"
             aria-label="Close modal"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
-        {children}
+        <div className="overflow-y-auto px-4 py-4 sm:px-6 sm:py-5 space-y-4">
+          {children}
+        </div>
       </div>
     </div>
   );
@@ -185,6 +209,9 @@ export function DocumentVaultView({
   const [addMode, setAddMode] = useState<'upload' | 'link'>('upload');
   const [saving, setSaving] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [dragActive, setDragActive] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [form, setForm] = useState({
     title: '',
     description: '',
@@ -328,63 +355,120 @@ export function DocumentVaultView({
       tags: '',
     });
     setSelectedFile(null);
+    setModalError(null);
+    setDragActive(false);
     setAddMode('upload');
     setAddOpen(true);
   };
 
+  const applySelectedFile = (file: File | null) => {
+    setModalError(null);
+    if (!file) {
+      setSelectedFile(null);
+      return;
+    }
+    const check = validateUploadFileMetadata({
+      name: file.name,
+      mimeType: file.type,
+      sizeBytes: file.size,
+    });
+    if (!check.ok) {
+      setSelectedFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      setModalError(check.error);
+      return;
+    }
+    setSelectedFile(file);
+    if (!form.title.trim()) {
+      const baseTitle = check.safeName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+      if (baseTitle) setForm((prev) => ({ ...prev, title: baseTitle }));
+    }
+  };
+
+  const handleFileDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragActive(false);
+    const dropped = e.dataTransfer.files?.[0] ?? null;
+    applySelectedFile(dropped);
+  };
+
   const handleSaveNew = async (e: FormEvent) => {
     e.preventDefault();
-    setSaving(true);
+    setModalError(null);
     setFeedback(null);
 
-    let res: { success: boolean; error?: string };
-    if (addMode === 'upload') {
-      if (!selectedFile) {
-        setSaving(false);
-        setFeedback({ type: 'error', message: 'Please choose a file to upload, or switch to External Link mode.' });
-        return;
-      }
-      const fd = new FormData();
-      fd.set('file', selectedFile);
-      fd.set('title', form.title);
-      fd.set('description', form.description);
-      fd.set('entity_type', form.entity_type);
-      fd.set('owner_id', form.owner_id);
-      fd.set('category', form.category);
-      fd.set('visibility', form.visibility);
-      fd.set('is_confidential', String(form.is_confidential));
-      fd.set('issued_on', form.issued_on);
-      fd.set('expires_on', form.expires_on);
-      fd.set('tags', form.tags);
-      res = await uploadDocumentFile(tenantSlug, fd);
-    } else {
-      res = await createDocumentRecord(tenantSlug, {
-        title: form.title,
-        description: form.description || null,
-        entity_type: form.entity_type,
-        owner_id: form.entity_type === 'school' ? null : form.owner_id || null,
-        category: form.category,
-        file_name: form.file_name || null,
-        file_url: form.file_url || null,
-        visibility: form.visibility,
-        is_confidential: form.is_confidential,
-        issued_on: form.issued_on || null,
-        expires_on: form.expires_on || null,
-        tags: form.tags,
-      });
+    if (form.entity_type !== 'school' && !form.owner_id) {
+      setModalError(`Please select a ${formatEnumLabel(form.entity_type).toLowerCase()} record.`);
+      return;
     }
 
-    setSaving(false);
-    if (res.success) {
-      setAddOpen(false);
-      setFeedback({ type: 'success', message: 'Document saved to the vault.' });
-      await loadOverview(true);
-    } else {
-      setFeedback({ type: 'error', message: res.error || 'Could not save document.' });
+    if (addMode === 'upload') {
+      if (!selectedFile) {
+        setModalError('Please choose a file to upload, or switch to External Link mode.');
+        return;
+      }
+    } else if (form.file_url.trim() && !sanitizeSafeHttpUrl(form.file_url)) {
+      setModalError('Document URL must start with http:// or https://.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      let res: { success: boolean; error?: string };
+      if (addMode === 'upload' && selectedFile) {
+        const fd = new FormData();
+        fd.set('file', selectedFile);
+        fd.set('title', form.title);
+        fd.set('description', form.description);
+        fd.set('entity_type', form.entity_type);
+        fd.set('owner_id', form.owner_id);
+        fd.set('category', form.category);
+        fd.set('visibility', form.visibility);
+        fd.set('is_confidential', String(form.is_confidential));
+        fd.set('issued_on', form.issued_on);
+        fd.set('expires_on', form.expires_on);
+        fd.set('tags', form.tags);
+        res = await uploadDocumentFile(tenantSlug, fd);
+      } else {
+        res = await createDocumentRecord(tenantSlug, {
+          title: form.title,
+          description: form.description || null,
+          entity_type: form.entity_type,
+          owner_id: form.entity_type === 'school' ? null : form.owner_id || null,
+          category: form.category,
+          file_name: form.file_name || null,
+          file_url: form.file_url || null,
+          visibility: form.visibility,
+          is_confidential: form.is_confidential,
+          issued_on: form.issued_on || null,
+          expires_on: form.expires_on || null,
+          tags: form.tags,
+        });
+      }
+
+      if (res.success) {
+        setAddOpen(false);
+        setSelectedFile(null);
+        setModalError(null);
+        setFeedback({ type: 'success', message: 'Document saved to the vault.' });
+        await loadOverview(true);
+      } else {
+        setModalError(res.error || 'Could not save document.');
+      }
+    } catch (err: unknown) {
+      setModalError(
+        err instanceof Error
+          ? err.message
+          : 'Upload failed unexpectedly. Please check file size (max 10 MB) and connection.',
+      );
+    } finally {
+      setSaving(false);
     }
   };
 
   const openEdit = (doc: SchoolDocumentRecord) => {
+    setModalError(null);
     setEditTarget(doc);
     setEditForm({
       title: doc.title,
@@ -402,25 +486,31 @@ export function DocumentVaultView({
   const handleSaveEdit = async (e: FormEvent) => {
     e.preventDefault();
     if (!editTarget) return;
+    setModalError(null);
     setSaving(true);
-    const res = await updateDocumentMetadata(tenantSlug, editTarget.id, {
-      title: editForm.title,
-      description: editForm.description || null,
-      category: editForm.category,
-      file_url: editForm.file_url || null,
-      visibility: editForm.visibility,
-      is_confidential: editForm.is_confidential,
-      issued_on: editForm.issued_on || null,
-      expires_on: editForm.expires_on || null,
-      tags: editForm.tags,
-    });
-    setSaving(false);
-    if (res.success) {
-      setEditTarget(null);
-      setFeedback({ type: 'success', message: 'Document metadata updated.' });
-      await loadOverview(true);
-    } else {
-      setFeedback({ type: 'error', message: res.error || 'Could not update document.' });
+    try {
+      const res = await updateDocumentMetadata(tenantSlug, editTarget.id, {
+        title: editForm.title,
+        description: editForm.description || null,
+        category: editForm.category,
+        file_url: editForm.file_url || null,
+        visibility: editForm.visibility,
+        is_confidential: editForm.is_confidential,
+        issued_on: editForm.issued_on || null,
+        expires_on: editForm.expires_on || null,
+        tags: editForm.tags,
+      });
+      if (res.success) {
+        setEditTarget(null);
+        setFeedback({ type: 'success', message: 'Document metadata updated.' });
+        await loadOverview(true);
+      } else {
+        setModalError(res.error || 'Could not update document.');
+      }
+    } catch (err: unknown) {
+      setModalError(err instanceof Error ? err.message : 'Could not update document.');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -441,16 +531,23 @@ export function DocumentVaultView({
     if (!rejectTarget) return;
     const trimmed = rejectReason.trim();
     if (!trimmed) return;
+    setModalError(null);
     setSaving(true);
-    const res = await transitionDocumentStatus(tenantSlug, rejectTarget.id, 'rejected', trimmed);
-    setSaving(false);
-    if (res.success) {
-      setRejectTarget(null);
-      setRejectReason('');
-      setFeedback({ type: 'success', message: 'Document marked rejected.' });
-      await loadOverview(true);
-    } else {
-      setFeedback({ type: 'error', message: res.error || 'Could not reject document.' });
+    try {
+      const res = await transitionDocumentStatus(tenantSlug, rejectTarget.id, 'rejected', trimmed);
+      if (res.success) {
+        setRejectTarget(null);
+        setRejectReason('');
+        setModalError(null);
+        setFeedback({ type: 'success', message: 'Document marked rejected.' });
+        await loadOverview(true);
+      } else {
+        setModalError(res.error || 'Could not reject document.');
+      }
+    } catch (err: unknown) {
+      setModalError(err instanceof Error ? err.message : 'Could not reject document.');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -953,34 +1050,180 @@ export function DocumentVaultView({
         <Modal
           title="Add Document to Vault"
           subtitle="Upload a file to private storage (max 10 MB) or register a verified https:// link."
-          onClose={() => setAddOpen(false)}
+          onClose={() => {
+            if (!saving) {
+              setAddOpen(false);
+              setModalError(null);
+            }
+          }}
         >
-          <div className="flex gap-2">
+          <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              onClick={() => setAddMode('upload')}
-              className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border transition-colors ${
+              onClick={() => {
+                setAddMode('upload');
+                setModalError(null);
+              }}
+              className={`inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg text-xs font-semibold border transition-colors ${
                 addMode === 'upload'
                   ? 'border-[hsl(var(--accent))] bg-[hsl(var(--accent)/0.14)] text-[hsl(var(--accent))]'
-                  : 'border-[hsl(var(--border))] text-[hsl(var(--text-secondary))]'
+                  : 'border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))]'
               }`}
             >
-              <Upload className="w-3.5 h-3.5" /> Upload File
+              <Upload className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Upload File</span>
             </button>
             <button
               type="button"
-              onClick={() => setAddMode('link')}
-              className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border transition-colors ${
+              onClick={() => {
+                setAddMode('link');
+                setModalError(null);
+              }}
+              className={`inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg text-xs font-semibold border transition-colors ${
                 addMode === 'link'
                   ? 'border-[hsl(var(--accent))] bg-[hsl(var(--accent)/0.14)] text-[hsl(var(--accent))]'
-                  : 'border-[hsl(var(--border))] text-[hsl(var(--text-secondary))]'
+                  : 'border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))]'
               }`}
             >
-              <Link2 className="w-3.5 h-3.5" /> External Link
+              <Link2 className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">External Link</span>
             </button>
           </div>
 
-          <form onSubmit={(e) => void handleSaveNew(e)} className="space-y-3">
+          {modalError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 px-3.5 py-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span className="break-words">{modalError}</span>
+            </div>
+          )}
+
+          <form onSubmit={(e) => void handleSaveNew(e)} className="space-y-4">
+            {addMode === 'upload' ? (
+              <div className="space-y-1.5">
+                <label className={LABEL_CLS}>
+                  File (PDF, PNG, JPG, WEBP, DOC/X, XLS/X, TXT, CSV — max 10 MB) *
+                </label>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx,.txt,.csv"
+                  onChange={(e) => applySelectedFile(e.target.files?.[0] ?? null)}
+                  className="sr-only"
+                />
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDragActive(true);
+                  }}
+                  onDragLeave={() => setDragActive(false)}
+                  onDrop={handleFileDrop}
+                  onClick={() => fileInputRef.current?.click()}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      fileInputRef.current?.click();
+                    }
+                  }}
+                  className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl border-2 border-dashed cursor-pointer transition-colors ${
+                    dragActive
+                      ? 'border-[hsl(var(--accent))] bg-[hsl(var(--accent)/0.12)]'
+                      : selectedFile
+                        ? 'border-emerald-500/40 bg-emerald-500/5'
+                        : 'border-[hsl(var(--border))] bg-[hsl(var(--bg-tertiary)/0.45)] hover:border-[hsl(var(--accent)/0.6)]'
+                  }`}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 ${
+                        selectedFile
+                          ? 'bg-emerald-500/15 text-emerald-400'
+                          : 'bg-[hsl(var(--accent)/0.12)] text-[hsl(var(--accent))]'
+                      }`}
+                    >
+                      {selectedFile ? (
+                        <FileText className="w-5 h-5" />
+                      ) : (
+                        <Upload className="w-5 h-5" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      {selectedFile ? (
+                        <>
+                          <p className="text-xs font-semibold text-[hsl(var(--text-primary))] truncate">
+                            {selectedFile.name}
+                          </p>
+                          <p className="text-[11px] text-[hsl(var(--text-secondary))]">
+                            {formatFileSize(selectedFile.size)} · Ready to upload
+                          </p>
+                        </>
+                      ) : (
+                        <>
+                          <p className="text-xs font-semibold text-[hsl(var(--text-primary))]">
+                            Click to choose a file or drag and drop
+                          </p>
+                          <p className="text-[11px] text-[hsl(var(--text-tertiary))]">
+                            Max size 10 MB · Stored privately
+                          </p>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {selectedFile && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          applySelectedFile(null);
+                          if (fileInputRef.current) fileInputRef.current.value = '';
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))]"
+                      >
+                        Remove
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        fileInputRef.current?.click();
+                      }}
+                      className={BTN_SECONDARY_CLS}
+                    >
+                      {selectedFile ? 'Replace File' : 'Choose File'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className={LABEL_CLS}>Document URL (http/https)</label>
+                  <input
+                    type="url"
+                    value={form.file_url}
+                    onChange={(e) => setForm({ ...form, file_url: e.target.value })}
+                    className={INPUT_CLS}
+                    placeholder="https://..."
+                  />
+                </div>
+                <div>
+                  <label className={LABEL_CLS}>Display File Name</label>
+                  <input
+                    value={form.file_name}
+                    onChange={(e) => setForm({ ...form, file_name: e.target.value })}
+                    className={INPUT_CLS}
+                    placeholder="e.g., certificate.pdf"
+                  />
+                </div>
+              </div>
+            )}
+
             <div>
               <label className={LABEL_CLS}>Document Title *</label>
               <input
@@ -1047,45 +1290,15 @@ export function DocumentVaultView({
                     </option>
                   ))}
                 </select>
+                {ownerOptions.length === 0 && (
+                  <p className="text-[11px] text-amber-400 mt-1">
+                    No {form.entity_type} records found yet — add a {form.entity_type} first or switch Owner Type to School-Wide.
+                  </p>
+                )}
               </div>
             )}
 
-            {addMode === 'upload' ? (
-              <div>
-                <label className={LABEL_CLS}>File (PDF, PNG, JPG, WEBP, DOC/X, XLS/X, TXT, CSV — max 10 MB) *</label>
-                <input
-                  type="file"
-                  required
-                  accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx,.txt,.csv"
-                  onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
-                  className={INPUT_CLS}
-                />
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className={LABEL_CLS}>Document URL (http/https)</label>
-                  <input
-                    type="url"
-                    value={form.file_url}
-                    onChange={(e) => setForm({ ...form, file_url: e.target.value })}
-                    className={INPUT_CLS}
-                    placeholder="https://..."
-                  />
-                </div>
-                <div>
-                  <label className={LABEL_CLS}>Display File Name</label>
-                  <input
-                    value={form.file_name}
-                    onChange={(e) => setForm({ ...form, file_name: e.target.value })}
-                    className={INPUT_CLS}
-                    placeholder="e.g., certificate.pdf"
-                  />
-                </div>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className={LABEL_CLS}>Visibility</label>
                 <select
@@ -1099,6 +1312,15 @@ export function DocumentVaultView({
                     </option>
                   ))}
                 </select>
+              </div>
+              <div>
+                <label className={LABEL_CLS}>Tags (comma-separated)</label>
+                <input
+                  value={form.tags}
+                  onChange={(e) => setForm({ ...form, tags: e.target.value })}
+                  className={INPUT_CLS}
+                  placeholder="e.g., onboarding, verified, 2026"
+                />
               </div>
               <div>
                 <label className={LABEL_CLS}>Issued On</label>
@@ -1121,16 +1343,6 @@ export function DocumentVaultView({
             </div>
 
             <div>
-              <label className={LABEL_CLS}>Tags (comma-separated)</label>
-              <input
-                value={form.tags}
-                onChange={(e) => setForm({ ...form, tags: e.target.value })}
-                className={INPUT_CLS}
-                placeholder="e.g., onboarding, verified, 2026"
-              />
-            </div>
-
-            <div>
               <label className={LABEL_CLS}>Notes / Description</label>
               <textarea
                 rows={2}
@@ -1149,13 +1361,29 @@ export function DocumentVaultView({
               Mark as confidential
             </label>
 
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setAddOpen(false)} className={BTN_SECONDARY_CLS}>
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-3 border-t border-[hsl(var(--border))]">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  setAddOpen(false);
+                  setModalError(null);
+                }}
+                className={`${BTN_SECONDARY_CLS} w-full sm:w-auto`}
+              >
                 Cancel
               </button>
-              <button type="submit" disabled={saving} className={BTN_PRIMARY_CLS}>
-                <Plus className="w-3.5 h-3.5" />
-                {saving ? 'Saving…' : addMode === 'upload' ? 'Upload & Save' : 'Save Record'}
+              <button
+                type="submit"
+                disabled={saving}
+                className={`${BTN_PRIMARY_CLS} w-full sm:w-auto`}
+              >
+                {addMode === 'upload' ? (
+                  <Upload className="w-3.5 h-3.5" />
+                ) : (
+                  <Plus className="w-3.5 h-3.5" />
+                )}
+                {saving ? 'Uploading…' : addMode === 'upload' ? 'Upload & Save' : 'Save Record'}
               </button>
             </div>
           </form>
@@ -1166,8 +1394,20 @@ export function DocumentVaultView({
       {editTarget && (
         <Modal
           title={`Edit Document — ${editTarget.document_number}`}
-          onClose={() => setEditTarget(null)}
+          onClose={() => {
+            setEditTarget(null);
+            setModalError(null);
+          }}
         >
+          {modalError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 px-3.5 py-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span className="break-words">{modalError}</span>
+            </div>
+          )}
           <form onSubmit={(e) => void handleSaveEdit(e)} className="space-y-3">
             <div>
               <label className={LABEL_CLS}>Document Title *</label>
@@ -1280,8 +1520,20 @@ export function DocumentVaultView({
         <Modal
           title={`Reject Document — ${rejectTarget.document_number}`}
           subtitle="Provide a clear reason so the document can be resubmitted."
-          onClose={() => setRejectTarget(null)}
+          onClose={() => {
+            setRejectTarget(null);
+            setModalError(null);
+          }}
         >
+          {modalError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 px-3.5 py-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span className="break-words">{modalError}</span>
+            </div>
+          )}
           <form onSubmit={(e) => void handleConfirmReject(e)} className="space-y-3">
             <div>
               <label className={LABEL_CLS}>Rejection Reason *</label>
