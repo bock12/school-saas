@@ -41,6 +41,7 @@ interface Props {
   profiles: StudentHealthProfileRecord[];
   allergies: StudentAllergyRecord[];
   studentsWithoutProfileCount: number;
+  canManage: boolean;
   onRefresh: () => Promise<void>;
   onFeedback: (type: 'success' | 'error', message: string) => void;
 }
@@ -83,6 +84,7 @@ export function HealthProfilesTab({
   profiles,
   allergies,
   studentsWithoutProfileCount,
+  canManage,
   onRefresh,
   onFeedback,
 }: Props) {
@@ -283,9 +285,11 @@ export function HealthProfilesTab({
               {studentsWithoutProfileCount === 1 ? '' : 's'} do not yet have a dedicated health profile.
             </span>
           </div>
-          <button type="button" onClick={openNewProfile} className={BTN_SECONDARY_CLS}>
-            <Plus className="w-3.5 h-3.5" /> Add Health Profile
-          </button>
+          {canManage && (
+            <button type="button" onClick={openNewProfile} className={BTN_SECONDARY_CLS}>
+              <Plus className="w-3.5 h-3.5" /> Add Health Profile
+            </button>
+          )}
         </div>
       )}
 
@@ -321,25 +325,29 @@ export function HealthProfilesTab({
             >
               <Download className="w-3.5 h-3.5" /> Export CSV
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setAllergyForm(DEFAULT_ALLERGY_FORM);
-                setAllergyOpen(true);
-              }}
-              disabled={students.length === 0}
-              className={BTN_SECONDARY_CLS}
-            >
-              <ShieldAlert className="w-3.5 h-3.5" /> Add Allergy
-            </button>
-            <button
-              type="button"
-              onClick={openNewProfile}
-              disabled={students.length === 0}
-              className={BTN_PRIMARY_CLS}
-            >
-              <Plus className="w-3.5 h-3.5" /> New Profile
-            </button>
+            {canManage && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAllergyForm(DEFAULT_ALLERGY_FORM);
+                    setAllergyOpen(true);
+                  }}
+                  disabled={students.length === 0}
+                  className={BTN_SECONDARY_CLS}
+                >
+                  <ShieldAlert className="w-3.5 h-3.5" /> Add Allergy
+                </button>
+                <button
+                  type="button"
+                  onClick={openNewProfile}
+                  disabled={students.length === 0}
+                  className={BTN_PRIMARY_CLS}
+                >
+                  <Plus className="w-3.5 h-3.5" /> New Profile
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -460,13 +468,15 @@ export function HealthProfilesTab({
                       </td>
                       <td className="px-3 py-3">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <button
-                            type="button"
-                            onClick={() => openEditProfile(p)}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))]"
-                          >
-                            <Pencil className="w-3 h-3" /> Edit
-                          </button>
+                          {canManage && (
+                            <button
+                              type="button"
+                              onClick={() => openEditProfile(p)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))]"
+                            >
+                              <Pencil className="w-3 h-3" /> Edit
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => setSummaryTarget(p)}
@@ -882,13 +892,15 @@ export function HealthProfilesTab({
                             </span>
                           )}
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => void handleToggleAllergy(a)}
-                          className="text-[10px] text-[hsl(var(--accent))] hover:underline print:hidden"
-                        >
-                          {a.is_active ? 'Deactivate' : 'Reactivate'}
-                        </button>
+                        {canManage && (
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleAllergy(a)}
+                            className="text-[10px] text-[hsl(var(--accent))] hover:underline print:hidden"
+                          >
+                            {a.is_active ? 'Deactivate' : 'Reactivate'}
+                          </button>
+                        )}
                       </div>
                     ))}
                   </div>

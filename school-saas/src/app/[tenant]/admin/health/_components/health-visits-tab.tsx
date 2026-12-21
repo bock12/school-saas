@@ -29,6 +29,7 @@ interface Props {
   tenantSlug: string;
   students: HealthStudentOption[];
   visits: ClinicVisitRecord[];
+  canManage: boolean;
   onRefresh: () => Promise<void>;
   onFeedback: (type: 'success' | 'error', message: string) => void;
 }
@@ -57,6 +58,7 @@ export function HealthVisitsTab({
   tenantSlug,
   students,
   visits,
+  canManage,
   onRefresh,
   onFeedback,
 }: Props) {
@@ -226,14 +228,16 @@ export function HealthVisitsTab({
           >
             <Download className="w-3.5 h-3.5" /> Export CSV
           </button>
-          <button
-            type="button"
-            onClick={() => setCreateOpen(true)}
-            disabled={students.length === 0}
-            className={BTN_PRIMARY_CLS}
-          >
-            <Plus className="w-3.5 h-3.5" /> Record Visit
-          </button>
+          {canManage && (
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              disabled={students.length === 0}
+              className={BTN_PRIMARY_CLS}
+            >
+              <Plus className="w-3.5 h-3.5" /> Record Visit
+            </button>
+          )}
         </div>
       </div>
 
@@ -327,6 +331,8 @@ export function HealthVisitsTab({
                     <td className="px-3 py-3">
                       {isClosed ? (
                         <span className="text-[11px] text-[hsl(var(--text-tertiary))]">Closed</span>
+                      ) : !canManage ? (
+                        <span className="text-[11px] text-[hsl(var(--text-tertiary))]">View only</span>
                       ) : (
                         <div className="flex flex-wrap gap-1">
                           {v.disposition === 'observation' && (

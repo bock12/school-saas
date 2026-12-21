@@ -182,7 +182,6 @@ export function TenantSidebar({ tenantSlug, tenantName, primaryColor }: TenantSi
             { label: 'Transfers', href: `${basePath}/students/transfers`, icon: Bus },
             { label: 'Graduation', href: `${basePath}/students/graduation`, icon: GraduationCap },
             { label: 'Alumni', href: `${basePath}/students/alumni`, icon: UsersRound },
-            { label: 'Medical', href: `${basePath}/students/medical`, icon: Stethoscope },
             { label: 'Discipline', href: `${basePath}/students/discipline`, icon: Scale },
             { label: 'Documents', href: `${basePath}/students/documents`, icon: FileText },
             { label: 'Bulk Operations', href: `${basePath}/students/bulk`, icon: LayoutGrid },

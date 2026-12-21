@@ -29,6 +29,7 @@ interface Props {
   students: HealthStudentOption[];
   medications: StudentMedicationRecord[];
   administrationLogs: MedicationAdminLogRecord[];
+  canManage: boolean;
   onRefresh: () => Promise<void>;
   onFeedback: (type: 'success' | 'error', message: string) => void;
 }
@@ -62,6 +63,7 @@ export function HealthMedicationsTab({
   students,
   medications,
   administrationLogs,
+  canManage,
   onRefresh,
   onFeedback,
 }: Props) {
@@ -158,14 +160,16 @@ export function HealthMedicationsTab({
               Show inactive
             </label>
           </div>
-          <button
-            type="button"
-            onClick={() => setAddOpen(true)}
-            disabled={students.length === 0}
-            className={BTN_PRIMARY_CLS}
-          >
-            <Plus className="w-3.5 h-3.5" /> Add Medication
-          </button>
+          {canManage && (
+            <button
+              type="button"
+              onClick={() => setAddOpen(true)}
+              disabled={students.length === 0}
+              className={BTN_PRIMARY_CLS}
+            >
+              <Plus className="w-3.5 h-3.5" /> Add Medication
+            </button>
+          )}
         </div>
 
         {visibleMeds.length === 0 ? (
@@ -238,30 +242,32 @@ export function HealthMedicationsTab({
                       </span>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {m.is_active && (
+                  {canManage && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      {m.is_active && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLogForm({
+                              ...DEFAULT_LOG_FORM,
+                              dose_given: m.dosage,
+                            });
+                            setLogTarget(m);
+                          }}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" /> Log Dose
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => {
-                          setLogForm({
-                            ...DEFAULT_LOG_FORM,
-                            dose_given: m.dosage,
-                          });
-                          setLogTarget(m);
-                        }}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+                        onClick={() => void handleToggleActive(m)}
+                        className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))]"
                       >
-                        <CheckCircle2 className="w-3.5 h-3.5" /> Log Dose
+                        {m.is_active ? 'Deactivate' : 'Reactivate'}
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => void handleToggleActive(m)}
-                      className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))]"
-                    >
-                      {m.is_active ? 'Deactivate' : 'Reactivate'}
-                    </button>
-                  </div>
+                    </div>
+                  )}
                 </div>
               );
             })}

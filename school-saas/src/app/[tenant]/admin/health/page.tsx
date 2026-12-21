@@ -35,6 +35,11 @@ const EMPTY_OVERVIEW: HealthOverviewData = {
   administrationLogs: [],
   immunizations: [],
   studentsWithoutProfileCount: 0,
+  permissions: {
+    canManageRecords: false,
+    canManageVisits: false,
+    canManageMedications: false,
+  },
 };
 
 export default function HealthCenterPage() {
@@ -100,6 +105,13 @@ export default function HealthCenterPage() {
       overdueImm,
     };
   }, [data]);
+
+  const isReadOnly =
+    !loading &&
+    !loadError &&
+    !data.permissions.canManageRecords &&
+    !data.permissions.canManageVisits &&
+    !data.permissions.canManageMedications;
 
   const tabs: Array<{
     id: HealthTab;
@@ -230,6 +242,16 @@ export default function HealthCenterPage() {
         </div>
       </div>
 
+      {/* Read-Only Banner for View-Only Roles */}
+      {isReadOnly && (
+        <div className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-sky-500/10 border border-sky-500/25 text-xs text-sky-300">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>
+            You have <strong>view-only</strong> access to confidential health records. Creating or updating records requires a health management role.
+          </span>
+        </div>
+      )}
+
       {/* Navigation Tabs */}
       <div className="flex items-center gap-2 overflow-x-auto pb-1 border-b border-[hsl(var(--border))]">
         {tabs.map((tab) => {
@@ -292,6 +314,7 @@ export default function HealthCenterPage() {
           profiles={data.profiles}
           allergies={data.allergies}
           studentsWithoutProfileCount={data.studentsWithoutProfileCount}
+          canManage={data.permissions.canManageRecords}
           onRefresh={() => loadOverview(true)}
           onFeedback={handleFeedback}
         />
@@ -300,6 +323,7 @@ export default function HealthCenterPage() {
           tenantSlug={tenantSlug}
           students={data.students}
           visits={data.visits}
+          canManage={data.permissions.canManageVisits}
           onRefresh={() => loadOverview(true)}
           onFeedback={handleFeedback}
         />
@@ -309,6 +333,7 @@ export default function HealthCenterPage() {
           students={data.students}
           medications={data.medications}
           administrationLogs={data.administrationLogs}
+          canManage={data.permissions.canManageMedications}
           onRefresh={() => loadOverview(true)}
           onFeedback={handleFeedback}
         />
@@ -317,6 +342,7 @@ export default function HealthCenterPage() {
           tenantSlug={tenantSlug}
           students={data.students}
           immunizations={data.immunizations}
+          canManage={data.permissions.canManageRecords}
           onRefresh={() => loadOverview(true)}
           onFeedback={handleFeedback}
         />

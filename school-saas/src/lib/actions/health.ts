@@ -1,5 +1,6 @@
 'use server';
 
+import { evaluateAuthorization } from '@/lib/auth/authorization-engine';
 import {
   authorizeServerAction,
   requireServerActionAuthorization,
@@ -235,6 +236,12 @@ export interface StudentImmunizationRecord {
   updated_at: string;
 }
 
+export interface HealthPermissionsSummary {
+  canManageRecords: boolean;
+  canManageVisits: boolean;
+  canManageMedications: boolean;
+}
+
 export interface HealthOverviewData {
   students: HealthStudentOption[];
   profiles: StudentHealthProfileRecord[];
@@ -244,6 +251,7 @@ export interface HealthOverviewData {
   administrationLogs: MedicationAdminLogRecord[];
   immunizations: StudentImmunizationRecord[];
   studentsWithoutProfileCount: number;
+  permissions: HealthPermissionsSummary;
 }
 
 function generateVisitNumber(visitAt?: string): string {
@@ -280,6 +288,24 @@ export async function getHealthOverview(
   }
   const tenantId = authorization.target.tenantId;
   if (!tenantId) return { success: false, error: 'Tenant not found.' };
+
+  const permissions: HealthPermissionsSummary = {
+    canManageRecords: evaluateAuthorization(
+      authorization.authContext,
+      'health.records.manage',
+      authorization.target,
+    ).allowed,
+    canManageVisits: evaluateAuthorization(
+      authorization.authContext,
+      'health.visits.manage',
+      authorization.target,
+    ).allowed,
+    canManageMedications: evaluateAuthorization(
+      authorization.authContext,
+      'health.medications.manage',
+      authorization.target,
+    ).allowed,
+  };
 
   try {
     const pool = getPgPool();
@@ -421,6 +447,7 @@ export async function getHealthOverview(
           administrationLogs: logsRes.rows,
           immunizations: immRes.rows,
           studentsWithoutProfileCount: students.filter((s) => !s.has_profile).length,
+          permissions,
         },
       };
     }
@@ -557,6 +584,7 @@ export async function getHealthOverview(
         administrationLogs,
         immunizations,
         studentsWithoutProfileCount: students.filter((s) => !s.has_profile).length,
+        permissions,
       },
     };
   } catch (err: unknown) {

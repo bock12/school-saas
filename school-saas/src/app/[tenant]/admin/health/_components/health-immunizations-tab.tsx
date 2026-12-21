@@ -25,6 +25,7 @@ interface Props {
   tenantSlug: string;
   students: HealthStudentOption[];
   immunizations: StudentImmunizationRecord[];
+  canManage: boolean;
   onRefresh: () => Promise<void>;
   onFeedback: (type: 'success' | 'error', message: string) => void;
 }
@@ -46,6 +47,7 @@ export function HealthImmunizationsTab({
   tenantSlug,
   students,
   immunizations,
+  canManage,
   onRefresh,
   onFeedback,
 }: Props) {
@@ -116,14 +118,16 @@ export function HealthImmunizationsTab({
             <option value="declined">Declined</option>
           </select>
         </div>
-        <button
-          type="button"
-          onClick={() => setAddOpen(true)}
-          disabled={students.length === 0}
-          className={BTN_PRIMARY_CLS}
-        >
-          <Plus className="w-3.5 h-3.5" /> Record Immunization
-        </button>
+        {canManage && (
+          <button
+            type="button"
+            onClick={() => setAddOpen(true)}
+            disabled={students.length === 0}
+            className={BTN_PRIMARY_CLS}
+          >
+            <Plus className="w-3.5 h-3.5" /> Record Immunization
+          </button>
+        )}
       </div>
 
       {filtered.length === 0 ? (
@@ -197,7 +201,7 @@ export function HealthImmunizationsTab({
                       <HealthStatusBadge value={rec.status} />
                     </td>
                     <td className="px-3 py-3">
-                      {rec.status === 'due' || rec.status === 'overdue' ? (
+                      {canManage && (rec.status === 'due' || rec.status === 'overdue') ? (
                         <button
                           type="button"
                           onClick={() => void handleMarkCompleted(rec)}
