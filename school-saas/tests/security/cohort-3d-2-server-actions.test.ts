@@ -250,7 +250,7 @@ test('migrations 047, 054 and 060 reconcile the canonical pre-GRAD permission ca
 
   assert.equal(keys047.length, 33, '047 must remain untouched with its original 33 permissions');
   assert.equal(keys054.length, 14, '054 must add the 14 post-047 canonical permissions');
-  assert.equal(keys060.length, 1, '055 must add the dedicated calendar management permission');
+  assert.equal(keys060.length, 1, '060 must add the dedicated calendar management permission');
   assert.deepEqual(
     [...unionKeys].sort(),
     [...expectedKeys].sort(),
