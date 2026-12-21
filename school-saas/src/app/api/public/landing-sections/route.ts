@@ -10,12 +10,20 @@ export async function GET() {
       getCmsPages(),
     ]);
 
-    return NextResponse.json({
-      sections: secRes.data || [],
-      plugins: plugRes.data || [],
-      settings: setRes.data,
-      pages: pageRes.data || [],
-    });
+    return NextResponse.json(
+      {
+        sections: secRes.data || [],
+        plugins: plugRes.data || [],
+        settings: setRes.data,
+        pages: pageRes.data || [],
+      },
+      {
+        status: 200,
+        headers: {
+          'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300',
+        },
+      }
+    );
   } catch (err: any) {
     console.error('[API landing-sections] Error:', err);
     return NextResponse.json({ error: err.message || 'Internal error' }, { status: 500 });

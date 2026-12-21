@@ -20,13 +20,17 @@ export type PublicTenant = {
 export async function getPublicTenant(slug: string): Promise<PublicTenant | null> {
   const pool = getPgPool();
   if (pool) {
-    const result = await pool.query(
-      `SELECT id, name, slug, type, logo_url, primary_color, contact_email, contact_phone,
-              address, city, country, school_type, parent_id
-       FROM tenants WHERE slug = $1 AND (status IS NULL OR status <> 'suspended') LIMIT 1`,
-      [slug]
-    );
-    return result.rows[0] ?? null;
+    try {
+      const result = await pool.query(
+        `SELECT id, name, slug, type, logo_url, primary_color, contact_email, contact_phone,
+                address, city, country, school_type, parent_id
+         FROM tenants WHERE slug = $1 AND (status IS NULL OR status <> 'suspended') LIMIT 1`,
+        [slug]
+      );
+      return result.rows[0] ?? null;
+    } catch {
+      // Fall through to Supabase REST client when direct PG pool is unavailable or saturated.
+    }
   }
 
   const supabase = await createClient();
@@ -42,15 +46,19 @@ export async function getPublicTenant(slug: string): Promise<PublicTenant | null
 export async function getPublicTenantChildren(parentId: string): Promise<PublicTenant[]> {
   const pool = getPgPool();
   if (pool) {
-    const result = await pool.query(
-      `SELECT id, name, slug, type, logo_url, primary_color, contact_email, contact_phone,
-              address, city, country, school_type, parent_id
-       FROM tenants
-       WHERE parent_id = $1 AND slug IS NOT NULL AND (status IS NULL OR status <> 'suspended')
-       ORDER BY name ASC`,
-      [parentId]
-    );
-    return result.rows as PublicTenant[];
+    try {
+      const result = await pool.query(
+        `SELECT id, name, slug, type, logo_url, primary_color, contact_email, contact_phone,
+                address, city, country, school_type, parent_id
+         FROM tenants
+         WHERE parent_id = $1 AND slug IS NOT NULL AND (status IS NULL OR status <> 'suspended')
+         ORDER BY name ASC`,
+        [parentId]
+      );
+      return result.rows as PublicTenant[];
+    } catch {
+      // Fall through to Supabase REST client when direct PG pool is unavailable or saturated.
+    }
   }
 
   const supabase = await createClient();

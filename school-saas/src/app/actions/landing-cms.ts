@@ -1,6 +1,6 @@
 'use server';
 
-import { getPgPool } from '@/lib/db/pg-fallback';
+import { getPgPool, isPgPoolExhaustedError } from '@/lib/db/pg-fallback';
 import { revalidatePath } from 'next/cache';
 import type {
   LandingPageItem,
@@ -22,114 +22,168 @@ import {
   CMS_THEME_PRESETS,
 } from '@/lib/types/landing-cms';
 
-// Helper to ensure all CMS database tables exist
-async function ensureCmsAllTablesExist() {
-  try {
-    const pool = getPgPool();
-    if (!pool) return;
+const globalForCms = globalThis as typeof globalThis & {
+  __schoolSaasCmsSchemaReady?: boolean;
+  __schoolSaasCmsSchemaPromise?: Promise<boolean>;
+  __schoolSaasCmsSchemaRetryAfter?: number;
+};
 
-    // 1. Sections table
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS landing_page_sections (
-        id VARCHAR(100) PRIMARY KEY,
-        section_key VARCHAR(100) UNIQUE NOT NULL,
-        page_slug VARCHAR(100) DEFAULT 'home',
-        block_type VARCHAR(50) DEFAULT 'hero',
-        badge TEXT,
-        title TEXT NOT NULL,
-        subtitle TEXT,
-        description TEXT,
-        primary_cta_text TEXT,
-        primary_cta_url TEXT,
-        secondary_cta_text TEXT,
-        secondary_cta_url TEXT,
-        is_published BOOLEAN DEFAULT true,
-        sort_order INT DEFAULT 0,
-        items JSONB DEFAULT '[]'::jsonb,
-        style_options JSONB DEFAULT '{}'::jsonb,
-        created_at TIMESTAMPTZ DEFAULT NOW(),
-        updated_at TIMESTAMPTZ DEFAULT NOW()
-      );
-    `);
+// Single-flight helper that checks table existence before issuing DDL
+// and avoids hammering Supabase session-mode pools on every request.
+async function ensureCmsAllTablesExist(): Promise<boolean> {
+  const pool = getPgPool();
+  if (!pool) return false;
 
-    // Add any missing columns to existing landing_page_sections
-    await pool.query(`
-      ALTER TABLE landing_page_sections ADD COLUMN IF NOT EXISTS page_slug VARCHAR(100) DEFAULT 'home';
-      ALTER TABLE landing_page_sections ADD COLUMN IF NOT EXISTS block_type VARCHAR(50) DEFAULT 'hero';
-      ALTER TABLE landing_page_sections ADD COLUMN IF NOT EXISTS style_options JSONB DEFAULT '{}'::jsonb;
-    `).catch(() => {});
-
-    // 2. Pages table
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS cms_pages (
-        id VARCHAR(100) PRIMARY KEY,
-        title VARCHAR(255) NOT NULL,
-        slug VARCHAR(100) UNIQUE NOT NULL,
-        description TEXT,
-        seo_title VARCHAR(255),
-        seo_description TEXT,
-        seo_keywords TEXT,
-        og_image_url TEXT,
-        is_published BOOLEAN DEFAULT true,
-        is_home BOOLEAN DEFAULT false,
-        nav_order INT DEFAULT 0,
-        show_in_header BOOLEAN DEFAULT true,
-        show_in_footer BOOLEAN DEFAULT true,
-        created_at TIMESTAMPTZ DEFAULT NOW(),
-        updated_at TIMESTAMPTZ DEFAULT NOW()
-      );
-    `);
-
-    // 3. Plugins table
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS cms_plugins (
-        id VARCHAR(100) PRIMARY KEY,
-        plugin_key VARCHAR(100) UNIQUE NOT NULL,
-        name VARCHAR(255) NOT NULL,
-        description TEXT,
-        icon VARCHAR(100),
-        category VARCHAR(50),
-        is_enabled BOOLEAN DEFAULT false,
-        config JSONB DEFAULT '{}'::jsonb,
-        updated_at TIMESTAMPTZ DEFAULT NOW()
-      );
-    `);
-
-    // 4. Media table
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS cms_media (
-        id VARCHAR(100) PRIMARY KEY,
-        filename VARCHAR(255) NOT NULL,
-        title VARCHAR(255),
-        url TEXT NOT NULL,
-        file_type VARCHAR(50) DEFAULT 'image',
-        category VARCHAR(50) DEFAULT 'campuses',
-        size_bytes BIGINT DEFAULT 0,
-        alt_text TEXT,
-        created_at TIMESTAMPTZ DEFAULT NOW()
-      );
-    `);
-
-    // 5. Global Settings table
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS cms_settings (
-        id VARCHAR(50) PRIMARY KEY,
-        site_name VARCHAR(255) DEFAULT 'SchoolSaaS',
-        site_tagline TEXT,
-        logo_url TEXT,
-        favicon_url TEXT,
-        primary_color VARCHAR(50) DEFAULT '#4f46e5',
-        accent_color VARCHAR(50) DEFAULT '#3b82f6',
-        font_family VARCHAR(100) DEFAULT 'Plus Jakarta Sans',
-        custom_css TEXT,
-        custom_head_scripts TEXT,
-        custom_body_scripts TEXT,
-        updated_at TIMESTAMPTZ DEFAULT NOW()
-      );
-    `);
-  } catch (err) {
-    console.warn('[LandingCMS] Could not run CREATE TABLE for CMS suite:', err);
+  if (globalForCms.__schoolSaasCmsSchemaReady) {
+    return true;
   }
+
+  if (
+    globalForCms.__schoolSaasCmsSchemaRetryAfter &&
+    Date.now() < globalForCms.__schoolSaasCmsSchemaRetryAfter
+  ) {
+    return false;
+  }
+
+  if (globalForCms.__schoolSaasCmsSchemaPromise) {
+    return globalForCms.__schoolSaasCmsSchemaPromise;
+  }
+
+  const initPromise = (async (): Promise<boolean> => {
+    try {
+      const checkRes = await pool.query(`
+        SELECT
+          to_regclass('public.landing_page_sections') AS sections,
+          to_regclass('public.cms_pages') AS pages,
+          to_regclass('public.cms_plugins') AS plugins,
+          to_regclass('public.cms_media') AS media,
+          to_regclass('public.cms_settings') AS settings
+      `);
+      const row = checkRes.rows[0] ?? {};
+
+      if (row.sections && row.pages && row.plugins && row.media && row.settings) {
+        globalForCms.__schoolSaasCmsSchemaReady = true;
+        globalForCms.__schoolSaasCmsSchemaRetryAfter = undefined;
+        return true;
+      }
+
+      if (!row.sections) {
+        await pool.query(`
+          CREATE TABLE IF NOT EXISTS landing_page_sections (
+            id VARCHAR(100) PRIMARY KEY,
+            section_key VARCHAR(100) UNIQUE NOT NULL,
+            page_slug VARCHAR(100) DEFAULT 'home',
+            block_type VARCHAR(50) DEFAULT 'hero',
+            badge TEXT,
+            title TEXT NOT NULL,
+            subtitle TEXT,
+            description TEXT,
+            primary_cta_text TEXT,
+            primary_cta_url TEXT,
+            secondary_cta_text TEXT,
+            secondary_cta_url TEXT,
+            is_published BOOLEAN DEFAULT true,
+            sort_order INT DEFAULT 0,
+            items JSONB DEFAULT '[]'::jsonb,
+            style_options JSONB DEFAULT '{}'::jsonb,
+            created_at TIMESTAMPTZ DEFAULT NOW(),
+            updated_at TIMESTAMPTZ DEFAULT NOW()
+          );
+        `);
+      }
+
+      if (!row.pages) {
+        await pool.query(`
+          CREATE TABLE IF NOT EXISTS cms_pages (
+            id VARCHAR(100) PRIMARY KEY,
+            title VARCHAR(255) NOT NULL,
+            slug VARCHAR(100) UNIQUE NOT NULL,
+            description TEXT,
+            seo_title VARCHAR(255),
+            seo_description TEXT,
+            seo_keywords TEXT,
+            og_image_url TEXT,
+            is_published BOOLEAN DEFAULT true,
+            is_home BOOLEAN DEFAULT false,
+            nav_order INT DEFAULT 0,
+            show_in_header BOOLEAN DEFAULT true,
+            show_in_footer BOOLEAN DEFAULT true,
+            created_at TIMESTAMPTZ DEFAULT NOW(),
+            updated_at TIMESTAMPTZ DEFAULT NOW()
+          );
+        `);
+      }
+
+      if (!row.plugins) {
+        await pool.query(`
+          CREATE TABLE IF NOT EXISTS cms_plugins (
+            id VARCHAR(100) PRIMARY KEY,
+            plugin_key VARCHAR(100) UNIQUE NOT NULL,
+            name VARCHAR(255) NOT NULL,
+            description TEXT,
+            icon VARCHAR(100),
+            category VARCHAR(50),
+            is_enabled BOOLEAN DEFAULT false,
+            config JSONB DEFAULT '{}'::jsonb,
+            updated_at TIMESTAMPTZ DEFAULT NOW()
+          );
+        `);
+      }
+
+      if (!row.media) {
+        await pool.query(`
+          CREATE TABLE IF NOT EXISTS cms_media (
+            id VARCHAR(100) PRIMARY KEY,
+            filename VARCHAR(255) NOT NULL,
+            title VARCHAR(255),
+            url TEXT NOT NULL,
+            file_type VARCHAR(50) DEFAULT 'image',
+            category VARCHAR(50) DEFAULT 'campuses',
+            size_bytes BIGINT DEFAULT 0,
+            alt_text TEXT,
+            created_at TIMESTAMPTZ DEFAULT NOW()
+          );
+        `);
+      }
+
+      if (!row.settings) {
+        await pool.query(`
+          CREATE TABLE IF NOT EXISTS cms_settings (
+            id VARCHAR(50) PRIMARY KEY,
+            site_name VARCHAR(255) DEFAULT 'SchoolSaaS',
+            site_tagline TEXT,
+            logo_url TEXT,
+            favicon_url TEXT,
+            primary_color VARCHAR(50) DEFAULT '#4f46e5',
+            accent_color VARCHAR(50) DEFAULT '#3b82f6',
+            font_family VARCHAR(100) DEFAULT 'Plus Jakarta Sans',
+            custom_css TEXT,
+            custom_head_scripts TEXT,
+            custom_body_scripts TEXT,
+            updated_at TIMESTAMPTZ DEFAULT NOW()
+          );
+        `);
+      }
+
+      globalForCms.__schoolSaasCmsSchemaReady = true;
+      globalForCms.__schoolSaasCmsSchemaRetryAfter = undefined;
+      return true;
+    } catch (err) {
+      globalForCms.__schoolSaasCmsSchemaRetryAfter = Date.now() + 60_000;
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(
+        isPgPoolExhaustedError(err)
+          ? `[LandingCMS] Pool busy during CMS schema check; using defaults temporarily: ${msg}`
+          : `[LandingCMS] Could not verify CMS tables: ${msg}`
+      );
+      return false;
+    } finally {
+      globalForCms.__schoolSaasCmsSchemaPromise = undefined;
+    }
+  })();
+
+  globalForCms.__schoolSaasCmsSchemaPromise = initPromise;
+  return initPromise;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -143,7 +197,10 @@ export async function getLandingPageSections(pageSlug = 'home'): Promise<{ succe
       return { success: true, data: DEFAULT_LANDING_SECTIONS.filter(s => (s.page_slug || 'home') === pageSlug) };
     }
 
-    await ensureCmsAllTablesExist();
+    const ready = await ensureCmsAllTablesExist();
+    if (!ready) {
+      return { success: true, data: DEFAULT_LANDING_SECTIONS.filter(s => (s.page_slug || 'home') === pageSlug) };
+    }
     const res = await pool.query(
       `SELECT * FROM landing_page_sections WHERE page_slug = $1 OR page_slug IS NULL ORDER BY sort_order ASC`,
       [pageSlug]
@@ -204,8 +261,12 @@ export async function getLandingPageSections(pageSlug = 'home'): Promise<{ succe
 
     return { success: true, data: sections };
   } catch (err: any) {
-    console.error('[LandingCMS] Error in getLandingPageSections:', err);
-    return { success: true, data: DEFAULT_LANDING_SECTIONS };
+    if (isPgPoolExhaustedError(err)) {
+      console.warn('[LandingCMS] Pool exhausted in getLandingPageSections; returning defaults.');
+    } else {
+      console.error('[LandingCMS] Error in getLandingPageSections:', err);
+    }
+    return { success: true, data: DEFAULT_LANDING_SECTIONS.filter(s => (s.page_slug || 'home') === pageSlug) };
   }
 }
 
@@ -474,7 +535,8 @@ export async function getCmsPages(): Promise<{ success: boolean; data: CmsPageRe
     const pool = getPgPool();
     if (!pool) return { success: true, data: DEFAULT_CMS_PAGES };
 
-    await ensureCmsAllTablesExist();
+    const ready = await ensureCmsAllTablesExist();
+    if (!ready) return { success: true, data: DEFAULT_CMS_PAGES };
     const res = await pool.query(`SELECT * FROM cms_pages ORDER BY nav_order ASC`);
 
     if (res.rows.length === 0) {
@@ -525,7 +587,11 @@ export async function getCmsPages(): Promise<{ success: boolean; data: CmsPageRe
       })),
     };
   } catch (err: any) {
-    console.error('[LandingCMS] Error in getCmsPages:', err);
+    if (isPgPoolExhaustedError(err)) {
+      console.warn('[LandingCMS] Pool exhausted in getCmsPages; returning defaults.');
+    } else {
+      console.error('[LandingCMS] Error in getCmsPages:', err);
+    }
     return { success: true, data: DEFAULT_CMS_PAGES };
   }
 }
@@ -642,7 +708,8 @@ export async function getCmsPlugins(): Promise<{ success: boolean; data: CmsPlug
     const pool = getPgPool();
     if (!pool) return { success: true, data: DEFAULT_CMS_PLUGINS };
 
-    await ensureCmsAllTablesExist();
+    const ready = await ensureCmsAllTablesExist();
+    if (!ready) return { success: true, data: DEFAULT_CMS_PLUGINS };
     const res = await pool.query(`SELECT * FROM cms_plugins ORDER BY name ASC`);
 
     if (res.rows.length === 0) {
@@ -672,7 +739,11 @@ export async function getCmsPlugins(): Promise<{ success: boolean; data: CmsPlug
       })),
     };
   } catch (err: any) {
-    console.error('[LandingCMS] Error in getCmsPlugins:', err);
+    if (isPgPoolExhaustedError(err)) {
+      console.warn('[LandingCMS] Pool exhausted in getCmsPlugins; returning defaults.');
+    } else {
+      console.error('[LandingCMS] Error in getCmsPlugins:', err);
+    }
     return { success: true, data: DEFAULT_CMS_PLUGINS };
   }
 }
@@ -711,7 +782,8 @@ export async function getCmsMedia(): Promise<{ success: boolean; data: CmsMediaI
     const pool = getPgPool();
     if (!pool) return { success: true, data: DEFAULT_CMS_MEDIA };
 
-    await ensureCmsAllTablesExist();
+    const ready = await ensureCmsAllTablesExist();
+    if (!ready) return { success: true, data: DEFAULT_CMS_MEDIA };
     const res = await pool.query(`SELECT * FROM cms_media ORDER BY created_at DESC`);
 
     if (res.rows.length === 0) {
@@ -788,7 +860,8 @@ export async function getCmsSettings(): Promise<{ success: boolean; data: CmsGlo
     const pool = getPgPool();
     if (!pool) return { success: true, data: DEFAULT_CMS_SETTINGS };
 
-    await ensureCmsAllTablesExist();
+    const ready = await ensureCmsAllTablesExist();
+    if (!ready) return { success: true, data: DEFAULT_CMS_SETTINGS };
     const res = await pool.query(`SELECT * FROM cms_settings WHERE id = 'global_settings' LIMIT 1`);
 
     if (res.rows.length === 0) {

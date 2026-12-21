@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getPgPool } from '@/lib/db/pg-fallback';
+import { getPgPool, isPgPoolExhaustedError } from '@/lib/db/pg-fallback';
 
 // Public API — returns all active/publicly visible tenants for the landing page directory
 export async function GET() {
@@ -47,7 +47,12 @@ export async function GET() {
           }
         );
       } catch (dbErr) {
-        console.warn('Public tenants PG query failed, falling back to Supabase REST:', dbErr);
+        const msg = dbErr instanceof Error ? dbErr.message : String(dbErr);
+        console.warn(
+          isPgPoolExhaustedError(dbErr)
+            ? `Public tenants PG pool busy (${msg}); using Supabase REST fallback.`
+            : `Public tenants PG query failed, falling back to Supabase REST: ${msg}`
+        );
       }
     }
 

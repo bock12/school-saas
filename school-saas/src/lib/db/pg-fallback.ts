@@ -10,11 +10,24 @@ const globalForPg = globalThis as typeof globalThis & {
 
 function resolvePoolMax(): number {
   const parsed = Number.parseInt(process.env.PG_POOL_MAX ?? '', 10);
-  if (Number.isFinite(parsed) && parsed > 0 && parsed <= 20) {
+  if (Number.isFinite(parsed) && parsed > 0 && parsed <= 15) {
     return parsed;
   }
-  // Stay safely below Supabase session-mode pool_size limits (typically 15).
-  return process.env.NODE_ENV === 'production' ? 8 : 5;
+  // Stay well below Supabase session-mode pool_size limits (typically 15)
+  // even when multiple workers, Studio, or tabs share the pool.
+  return process.env.NODE_ENV === 'production' ? 5 : 3;
+}
+
+export function isPgPoolExhaustedError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const record = err as { code?: unknown; message?: unknown };
+  const code = typeof record.code === 'string' ? record.code : '';
+  const message = typeof record.message === 'string' ? record.message : '';
+  return (
+    code === 'EMAXCONNSESSION' ||
+    code === '53300' ||
+    /max clients reached|too many connections/i.test(message)
+  );
 }
 
 function resolveCaCertificate(): string | undefined {
@@ -74,8 +87,8 @@ export function getPgPool(): Pool | null {
   const config: PoolConfig = {
     connectionString,
     max: resolvePoolMax(),
-    idleTimeoutMillis: 15_000,
-    connectionTimeoutMillis: 10_000,
+    idleTimeoutMillis: 5_000,
+    connectionTimeoutMillis: 8_000,
     allowExitOnIdle: true,
   };
 
