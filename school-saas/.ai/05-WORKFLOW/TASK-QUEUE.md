@@ -105,3 +105,16 @@ Objective: establish a verified repository, governance, architecture, dependency
 - L1-01 remains OPEN. The current-main baseline report is stale and requires a new addendum; it must not be treated as a current CI or permission-count snapshot.
 - Both `.ai/` and `school-saas/.ai/` exist. Their README files match, but their task queues differ. The nested tree remains the working canonical location per its own README and governance instructions; root-tree deletion or migration is not authorized. Issue [#35](https://github.com/bock12/school-saas/issues/35) tracks inventory and owner disposition.
 - No Cohort 3D-3 or GRAD-001 implementation is authorized until Issue #31 acceptance criteria pass, CI/security gates are satisfied, and the supervisory gate is explicitly cleared.
+
+
+## Supervisory Addendum — TASK-0007 Phase 3D-2 Remediation Status (2026-12-21)
+
+**Verified main HEAD:** `5b62666be0b219d7c0822221da38b394cf5de311` (PR #42 merge commit).
+
+- PR [#42](https://github.com/bock12/school-saas/pull/42) merged to `main` on 2026-12-21. It added the dedicated `calendar.events.manage` permission and migration 060, removed privileged calendar read fallback/implicit seeding, and added authorization/tenant scoping/related-record checks across subject offering actions.
+- The merge was an explicit owner-authorized exception while behavioral authorization verification remained incomplete. This does **not** close Issue [#31](https://github.com/bock12/school-saas/issues/31) or clear the cohort gate.
+- Issue #31 remains OPEN. Draft PR [#43](https://github.com/bock12/school-saas/pull/43) tracks the next verification slice: injectable server-only authorization core, behavioral authorization cases, direct tests of the shared tenant-owned related-record validator, and strengthened calendar mutation contract checks.
+- PR #43 final observed head at this addendum: `ca3331732ecf93a8e374542f42bb5dbe29f029d9`. Dependency Review passed; CI and CodeQL are still running. Do not report typecheck/tests/build/CodeQL as passed for this head until the final workflow results are recorded.
+- Static review of migration `040_academic_calendar_events.sql` confirms tenant-scoped SELECT RLS and an admin-role management policy. This is code/schema evidence, not runtime two-tenant RLS verification.
+- No live database migration or direct live database test was executed during this remediation.
+- **Gate:** Cohort 3D-3 and GRAD-001 remain BLOCKED until Issue #31's complete behavioral and database verification, reports, and supervisory approval are complete.
