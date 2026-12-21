@@ -318,3 +318,29 @@ test('offering Server Actions authorize before privileged access and tenant-scop
   assert.ok(source.includes('tro.tenant_id = $1'), 'term workload calculations must include the authorized tenant');
   assert.ok(source.includes('so.id = tro.subject_offering_id AND so.tenant_id = tro.tenant_id'), 'term offering joins must enforce tenant equality');
 });
+
+
+test('calendar mutations require the dedicated permission before privileged database access', () => {
+  const source = read('src/app/actions/academic-calendar.ts');
+  for (const actionName of ['createCalendarEvent', 'updateCalendarEvent', 'deleteCalendarEvent']) {
+    const start = source.indexOf(`export async function ${actionName}(`);
+    assert.ok(start >= 0, `Missing ${actionName}`);
+    const nextExport = source.indexOf('\\nexport async function ', start + 1);
+    const body = source.slice(start, nextExport >= 0 ? nextExport : source.length);
+    const guardIndex = body.indexOf('requireServerActionAuthorization(');
+    assert.ok(guardIndex >= 0, `${actionName} must use the canonical authorization guard`);
+    assert.ok(
+      body.includes("permission: 'calendar.events.manage'"),
+      `${actionName} must use calendar.events.manage`,
+    );
+    for (const privilegedCall of ['getPgPool(', 'createAdminClient(']) {
+      const privilegedIndex = body.indexOf(privilegedCall);
+      if (privilegedIndex >= 0) {
+        assert.ok(
+          guardIndex < privilegedIndex,
+          `${actionName} must authorize before ${privilegedCall}`,
+        );
+      }
+    }
+  }
+});
