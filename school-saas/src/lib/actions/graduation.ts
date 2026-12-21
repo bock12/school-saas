@@ -116,6 +116,7 @@ export interface GraduationCertificateRecord {
   template_key: string;
   programme_name: string;
   graduation_date: string;
+  signatories?: Array<{ name: string; title: string }>;
   status: 'issued' | 'reissued' | 'revoked';
   reissued_from_id?: string | null;
   issued_at: string;
@@ -1146,6 +1147,10 @@ export async function issueGraduationCertificate(
     const certificateNumber = `CERT-${year}-${randomSuffix}`;
     const verificationCode = crypto.randomBytes(12).toString('hex');
 
+    const cleanSignatories = (payload.signatories ?? [])
+      .map((s) => ({ name: String(s.name || '').trim(), title: String(s.title || '').trim() }))
+      .filter((s) => s.name.length > 0 && s.title.length > 0);
+
     const res = await pool.query(
       `INSERT INTO public.graduation_certificates (
         tenant_id, candidate_id, student_id, certificate_number, verification_code,
@@ -1161,7 +1166,7 @@ export async function issueGraduationCertificate(
         payload.template_key || 'standard_graduation',
         payload.programme_name.trim(),
         payload.graduation_date,
-        JSON.stringify(payload.signatories ?? []),
+        JSON.stringify(cleanSignatories),
         authorization.authContext.actorId,
       ],
     );
@@ -2455,6 +2460,7 @@ export async function bulkIssueGraduationCertificates(
     programme_name: string;
     graduation_date: string;
     template_key?: string;
+    signatories?: Array<{ name: string; title: string }>;
   },
 ): Promise<{
   success: boolean;
@@ -2505,6 +2511,7 @@ export async function bulkIssueGraduationCertificates(
         programme_name: payload.programme_name.trim(),
         graduation_date: payload.graduation_date,
         template_key: payload.template_key || 'standard_graduation',
+        signatories: payload.signatories,
       });
       if (res.success) {
         issued += 1;

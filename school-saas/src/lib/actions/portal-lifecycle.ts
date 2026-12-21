@@ -17,6 +17,7 @@ export interface PortalCertificateItem {
   verification_code: string;
   programme_name: string;
   graduation_date: string;
+  signatories: Array<{ name: string; title: string }>;
   status: 'issued' | 'reissued' | 'revoked';
   revocation_reason: string | null;
   issued_at: string;
@@ -201,7 +202,7 @@ export async function getPortalGraduationStatus(
     try {
       const certRes = await pool.query(
         `SELECT id, student_id, certificate_number, verification_code, programme_name,
-                graduation_date::text AS graduation_date, status, revocation_reason, issued_at::text AS issued_at
+                graduation_date::text AS graduation_date, signatories, status, revocation_reason, issued_at::text AS issued_at
            FROM public.graduation_certificates
           WHERE tenant_id = $1 AND student_id = ANY($2::uuid[])
           ORDER BY issued_at DESC`,
@@ -210,12 +211,20 @@ export async function getPortalGraduationStatus(
       for (const row of certRes.rows) {
         const sid = String(row.student_id);
         const list = certsByStudent.get(sid) || [];
+        const rawSignatories: unknown[] = Array.isArray(row.signatories) ? row.signatories : [];
+        const signatories = rawSignatories
+          .filter(
+            (s: unknown): s is { name: string; title: string } =>
+              s !== null && typeof s === 'object' && 'name' in s && 'title' in s,
+          )
+          .map((s) => ({ name: String(s.name), title: String(s.title) }));
         list.push({
           id: String(row.id),
           certificate_number: String(row.certificate_number),
           verification_code: String(row.verification_code),
           programme_name: String(row.programme_name),
           graduation_date: String(row.graduation_date),
+          signatories,
           status: row.status as 'issued' | 'reissued' | 'revoked',
           revocation_reason: row.revocation_reason ? String(row.revocation_reason) : null,
           issued_at: String(row.issued_at),

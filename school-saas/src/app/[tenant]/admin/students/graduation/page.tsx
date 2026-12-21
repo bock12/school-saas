@@ -279,6 +279,7 @@ export default function GraduationPage() {
     programme_name: '',
     graduation_date: new Date().toISOString().split('T')[0],
     template_key: 'standard_graduation',
+    signatories: [{ name: '', title: 'Principal' }],
   });
 
   // Stage Completion Assessment Modal
@@ -316,6 +317,7 @@ export default function GraduationPage() {
     programme_name: '',
     graduation_date: new Date().toISOString().split('T')[0],
     template_key: 'standard_graduation',
+    signatories: [{ name: '', title: 'Principal' }],
   });
 
   // Ceremony Attendance / Award Note Modal
@@ -604,6 +606,7 @@ export default function GraduationPage() {
         programme_name: issueCertForm.programme_name.trim(),
         graduation_date: issueCertForm.graduation_date,
         template_key: issueCertForm.template_key,
+        signatories: issueCertForm.signatories.filter((s) => s.name.trim() && s.title.trim()),
       });
       if (res.success) {
         setIssueCertTarget(null);
@@ -802,6 +805,7 @@ export default function GraduationPage() {
         programme_name: bulkIssueForm.programme_name.trim(),
         graduation_date: bulkIssueForm.graduation_date,
         template_key: bulkIssueForm.template_key,
+        signatories: bulkIssueForm.signatories.filter((s) => s.name.trim() && s.title.trim()),
       });
       if (res.success) {
         setBulkIssueOpen(false);
@@ -1174,6 +1178,7 @@ export default function GraduationPage() {
                             graduation_date:
                               selectedSession?.graduation_date || new Date().toISOString().split('T')[0],
                             template_key: 'standard_graduation',
+                            signatories: [{ name: '', title: 'Principal' }],
                           });
                           setBulkIssueOpen(true);
                         }}
@@ -1337,6 +1342,7 @@ export default function GraduationPage() {
                                             selectedSession?.graduation_date ||
                                             new Date().toISOString().split('T')[0],
                                           template_key: 'standard_graduation',
+                                          signatories: [{ name: '', title: 'Principal' }],
                                         });
                                         setModalError(null);
                                       }}
@@ -2261,6 +2267,62 @@ export default function GraduationPage() {
                 </select>
               </div>
             </div>
+            <div className="space-y-2 pt-1">
+              <div className="flex items-center justify-between">
+                <label className={LABEL_CLS}>Authorized Signatories (optional)</label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setIssueCertForm({
+                      ...issueCertForm,
+                      signatories: [...issueCertForm.signatories, { name: '', title: '' }],
+                    })
+                  }
+                  className="text-[11px] font-semibold text-[hsl(var(--accent))] hover:underline"
+                >
+                  + Add Signatory
+                </button>
+              </div>
+              {issueCertForm.signatories.map((sig, idx) => (
+                <div key={idx} className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 items-center">
+                  <input
+                    value={sig.name}
+                    onChange={(e) => {
+                      const next = [...issueCertForm.signatories];
+                      next[idx] = { ...next[idx], name: e.target.value };
+                      setIssueCertForm({ ...issueCertForm, signatories: next });
+                    }}
+                    placeholder="Signer full name"
+                    className={INPUT_CLS}
+                  />
+                  <input
+                    value={sig.title}
+                    onChange={(e) => {
+                      const next = [...issueCertForm.signatories];
+                      next[idx] = { ...next[idx], title: e.target.value };
+                      setIssueCertForm({ ...issueCertForm, signatories: next });
+                    }}
+                    placeholder="Role / Title (e.g., Principal)"
+                    className={INPUT_CLS}
+                  />
+                  {issueCertForm.signatories.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setIssueCertForm({
+                          ...issueCertForm,
+                          signatories: issueCertForm.signatories.filter((_, i) => i !== idx),
+                        })
+                      }
+                      aria-label="Remove signatory"
+                      className="p-1.5 text-[hsl(var(--text-tertiary))] hover:text-rose-400"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
             <div className="flex justify-end gap-2 pt-2 border-t border-[hsl(var(--border))]">
               <button type="button" onClick={() => setIssueCertTarget(null)} className={BTN_SECONDARY_CLS}>
                 Cancel
@@ -2495,6 +2557,62 @@ export default function GraduationPage() {
                 </select>
               </div>
             </div>
+            <div className="space-y-2 pt-1">
+              <div className="flex items-center justify-between">
+                <label className={LABEL_CLS}>Authorized Signatories (optional)</label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBulkIssueForm({
+                      ...bulkIssueForm,
+                      signatories: [...bulkIssueForm.signatories, { name: '', title: '' }],
+                    })
+                  }
+                  className="text-[11px] font-semibold text-[hsl(var(--accent))] hover:underline"
+                >
+                  + Add Signatory
+                </button>
+              </div>
+              {bulkIssueForm.signatories.map((sig, idx) => (
+                <div key={idx} className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 items-center">
+                  <input
+                    value={sig.name}
+                    onChange={(e) => {
+                      const next = [...bulkIssueForm.signatories];
+                      next[idx] = { ...next[idx], name: e.target.value };
+                      setBulkIssueForm({ ...bulkIssueForm, signatories: next });
+                    }}
+                    placeholder="Signer full name"
+                    className={INPUT_CLS}
+                  />
+                  <input
+                    value={sig.title}
+                    onChange={(e) => {
+                      const next = [...bulkIssueForm.signatories];
+                      next[idx] = { ...next[idx], title: e.target.value };
+                      setBulkIssueForm({ ...bulkIssueForm, signatories: next });
+                    }}
+                    placeholder="Role / Title (e.g., Principal)"
+                    className={INPUT_CLS}
+                  />
+                  {bulkIssueForm.signatories.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setBulkIssueForm({
+                          ...bulkIssueForm,
+                          signatories: bulkIssueForm.signatories.filter((_, i) => i !== idx),
+                        })
+                      }
+                      aria-label="Remove signatory"
+                      className="p-1.5 text-[hsl(var(--text-tertiary))] hover:text-rose-400"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
             <div className="flex justify-end gap-2 pt-2 border-t border-[hsl(var(--border))]">
               <button type="button" onClick={() => setBulkIssueOpen(false)} className={BTN_SECONDARY_CLS}>
                 Cancel
@@ -2607,6 +2725,18 @@ export default function GraduationPage() {
                   <span className="font-mono">Verify: {printCert.verification_code}</span>
                   <StatusBadge value={printCert.status} />
                 </div>
+                {Array.isArray(printCert.signatories) && printCert.signatories.length > 0 && (
+                  <div className="pt-5 border-t border-[hsl(var(--border))] grid grid-cols-1 sm:grid-cols-2 gap-6 text-center">
+                    {printCert.signatories.map((sig, idx) => (
+                      <div key={`${sig.name}-${idx}`} className="pt-3">
+                        <div className="border-t border-[hsl(var(--text-tertiary))] w-40 mx-auto pt-1">
+                          <p className="text-xs font-semibold text-[hsl(var(--text-primary))]">{sig.name}</p>
+                          <p className="text-[10px] text-[hsl(var(--text-tertiary))]">{sig.title}</p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
               <div className="no-print flex justify-end gap-2">
                 <button type="button" onClick={() => setPrintCert(null)} className={BTN_SECONDARY_CLS}>

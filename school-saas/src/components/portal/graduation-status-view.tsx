@@ -365,6 +365,19 @@ export function PortalGraduationStatusView({
                 </p>
               </div>
             </div>
+
+            {printTarget.cert.signatories && printTarget.cert.signatories.length > 0 && (
+              <div className="pt-6 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-6 text-center">
+                {printTarget.cert.signatories.map((sig, idx) => (
+                  <div key={`${sig.name}-${idx}`} className="pt-4">
+                    <div className="border-t border-slate-400 w-44 mx-auto pt-1.5">
+                      <p className="text-xs font-semibold text-slate-900">{sig.name}</p>
+                      <p className="text-[11px] text-slate-500">{sig.title}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
