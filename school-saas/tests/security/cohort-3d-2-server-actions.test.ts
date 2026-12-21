@@ -223,7 +223,7 @@ test('examination Server Actions fail closed on reads and fix SQL/tenant bugs', 
   }
 });
 
-test('migration 054 reconciles permissions_catalog to all 47 canonical permissions and hardens exam RLS', () => {
+test('migrations 047, 054 and 055 reconcile the canonical pre-GRAD permission catalog and harden exam RLS', () => {
   const sql047 = read('supabase/migrations/047_rbac_database_foundation.sql');
   const sql054 = read('supabase/migrations/054_exam_rls_and_schema_alignment.sql');
   const sql055 = read('supabase/migrations/055_calendar_events_permission.sql');
@@ -302,7 +302,7 @@ test('academic calendar reads use authenticated RLS and never seed through privi
   const body = source.slice(start, end);
   assert.ok(body.includes('supabase.auth.getUser()'), 'calendar reads must require an authenticated session');
   assert.ok(body.includes(".from('academic_calendar_events')"), 'calendar reads must use the session Supabase client');
-  assert.doesNotMatch(body, /getPgPool\\(|createAdminClient\\(|INSERT INTO/i, 'calendar reads must not access privileged DB paths or seed rows');
+  assert.doesNotMatch(body, /getPgPool\(|createAdminClient\(|INSERT INTO/i, 'calendar reads must not access privileged DB paths or seed rows');
   assert.ok(source.includes("permission: 'calendar.events.manage'"), 'calendar mutations must use the dedicated canonical permission');
   assert.ok(!source.includes("permission: 'curriculum.version.create'"), 'calendar mutations must not reuse curriculum permissions');
 });
