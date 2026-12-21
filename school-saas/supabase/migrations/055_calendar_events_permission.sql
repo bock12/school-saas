@@ -5,14 +5,8 @@
 INSERT INTO public.permissions_catalog (
   permission_key, module, resource, action, description, scope
 )
-VALUES (
-  'calendar.events.manage',
-  'calendar',
-  'events',
-  'manage',
-  'Create, update, and delete school academic calendar events',
-  'school'
-)
+VALUES
+  ('calendar.events.manage', 'calendar', 'events', 'manage', 'Create, update, and delete school academic calendar events', 'school')
 ON CONFLICT (permission_key) DO UPDATE SET
   module = EXCLUDED.module,
   resource = EXCLUDED.resource,
