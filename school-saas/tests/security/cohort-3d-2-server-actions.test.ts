@@ -325,7 +325,7 @@ test('calendar mutations require the dedicated permission before privileged data
   for (const actionName of ['createCalendarEvent', 'updateCalendarEvent', 'deleteCalendarEvent']) {
     const start = source.indexOf(`export async function ${actionName}(`);
     assert.ok(start >= 0, `Missing ${actionName}`);
-    const nextExport = source.indexOf('\\nexport async function ', start + 1);
+    const nextExport = source.indexOf('\nexport async function ', start + 1);
     const body = source.slice(start, nextExport >= 0 ? nextExport : source.length);
     const guardIndex = body.indexOf('requireServerActionAuthorization(');
     assert.ok(guardIndex >= 0, `${actionName} must use the canonical authorization guard`);
