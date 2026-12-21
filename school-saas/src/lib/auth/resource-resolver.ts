@@ -424,6 +424,86 @@ export async function resolveTrustedCompletionRecordTarget(
   });
 }
 
+/**
+ * Resolves authoritative alumni profile facts from public.alumni_profiles.
+ */
+export async function resolveTrustedAlumniProfileTarget(
+  supabase: SupabaseClient,
+  alumniId: string
+): Promise<TrustedResourceTarget> {
+  if (!alumniId || typeof alumniId !== 'string') {
+    throw new ResourceResolutionError('Alumni ID must be a non-empty string.');
+  }
+  const { data, error } = await supabase
+    .from('alumni_profiles')
+    .select('id, tenant_id')
+    .eq('id', alumniId)
+    .maybeSingle();
+  if (error) throw new ResourceResolutionError(`Database error resolving alumni profile: ${error.message}`);
+  if (!data) throw new ResourceNotFoundError('alumni_profile', alumniId);
+  return createTrustedTarget({ tenantId: data.tenant_id });
+}
+
+/**
+ * Resolves authoritative alumni request facts from public.alumni_requests.
+ */
+export async function resolveTrustedAlumniRequestTarget(
+  supabase: SupabaseClient,
+  requestId: string
+): Promise<TrustedResourceTarget> {
+  if (!requestId || typeof requestId !== 'string') {
+    throw new ResourceResolutionError('Alumni request ID must be a non-empty string.');
+  }
+  const { data, error } = await supabase
+    .from('alumni_requests')
+    .select('id, tenant_id')
+    .eq('id', requestId)
+    .maybeSingle();
+  if (error) throw new ResourceResolutionError(`Database error resolving alumni request: ${error.message}`);
+  if (!data) throw new ResourceNotFoundError('alumni_request', requestId);
+  return createTrustedTarget({ tenantId: data.tenant_id });
+}
+
+/**
+ * Resolves authoritative alumni event facts from public.alumni_events.
+ */
+export async function resolveTrustedAlumniEventTarget(
+  supabase: SupabaseClient,
+  eventId: string
+): Promise<TrustedResourceTarget> {
+  if (!eventId || typeof eventId !== 'string') {
+    throw new ResourceResolutionError('Alumni event ID must be a non-empty string.');
+  }
+  const { data, error } = await supabase
+    .from('alumni_events')
+    .select('id, tenant_id')
+    .eq('id', eventId)
+    .maybeSingle();
+  if (error) throw new ResourceResolutionError(`Database error resolving alumni event: ${error.message}`);
+  if (!data) throw new ResourceNotFoundError('alumni_event', eventId);
+  return createTrustedTarget({ tenantId: data.tenant_id });
+}
+
+/**
+ * Resolves authoritative alumni donation facts from public.alumni_donations.
+ */
+export async function resolveTrustedAlumniDonationTarget(
+  supabase: SupabaseClient,
+  donationId: string
+): Promise<TrustedResourceTarget> {
+  if (!donationId || typeof donationId !== 'string') {
+    throw new ResourceResolutionError('Alumni donation ID must be a non-empty string.');
+  }
+  const { data, error } = await supabase
+    .from('alumni_donations')
+    .select('id, tenant_id')
+    .eq('id', donationId)
+    .maybeSingle();
+  if (error) throw new ResourceResolutionError(`Database error resolving alumni donation: ${error.message}`);
+  if (!data) throw new ResourceNotFoundError('alumni_donation', donationId);
+  return createTrustedTarget({ tenantId: data.tenant_id });
+}
+
 export type SupportedResourceType =
   | 'tenant'
   | 'exam_session'
@@ -435,7 +515,11 @@ export type SupportedResourceType =
   | 'graduation_clearance'
   | 'graduation_approval'
   | 'certificate'
-  | 'completion_record';
+  | 'completion_record'
+  | 'alumni_profile'
+  | 'alumni_request'
+  | 'alumni_event'
+  | 'alumni_donation';
 
 /**
  * Unified dispatcher to resolve an authoritative TrustedResourceTarget
@@ -468,6 +552,14 @@ export async function resolveTrustedResourceTarget(
       return resolveTrustedCertificateTarget(supabase, request.id);
     case 'completion_record':
       return resolveTrustedCompletionRecordTarget(supabase, request.id);
+    case 'alumni_profile':
+      return resolveTrustedAlumniProfileTarget(supabase, request.id);
+    case 'alumni_request':
+      return resolveTrustedAlumniRequestTarget(supabase, request.id);
+    case 'alumni_event':
+      return resolveTrustedAlumniEventTarget(supabase, request.id);
+    case 'alumni_donation':
+      return resolveTrustedAlumniDonationTarget(supabase, request.id);
     default:
       throw new ResourceResolutionError(`Unsupported resource type: ${(request as any).type}`);
   }

@@ -236,7 +236,9 @@ test('migration 054 reconciles permissions_catalog to all 47 canonical permissio
   const keys047 = extractSeededKeys(sql047);
   const keys054 = extractSeededKeys(sql054);
   const unionKeys = new Set([...keys047, ...keys054]);
-  const preGradCanonical = CANONICAL_PERMISSIONS.filter((k) => !k.startsWith('graduation.'));
+  const preGradCanonical = CANONICAL_PERMISSIONS.filter(
+    (k) => !k.startsWith('graduation.') && !k.startsWith('alumni.'),
+  );
   const expectedKeys = new Set<string>(preGradCanonical);
 
   assert.equal(keys047.length, 33, '047 must remain untouched with its original 33 permissions');

@@ -65,6 +65,11 @@ export const CANONICAL_PERMISSIONS = [
   'graduation.decisions.approve',
   'graduation.records.view',
   'graduation.certificates.issue',
+  'alumni.records.view',
+  'alumni.records.manage',
+  'alumni.requests.manage',
+  'alumni.events.manage',
+  'alumni.donations.manage',
 ] as const;
 
 export type CanonicalPermission = (typeof CANONICAL_PERMISSIONS)[number];
@@ -609,6 +614,51 @@ export const PERMISSIONS_CATALOG: Readonly<Record<CanonicalPermission, Permissio
     canonicalScope: 'school',
     allowedScopes: ['platform', 'organization', 'school'],
   },
+  'alumni.records.view': {
+    key: 'alumni.records.view',
+    module: 'alumni',
+    resource: 'records',
+    action: 'view',
+    description: 'View alumni directory, engagement history, and summary metrics',
+    canonicalScope: 'school',
+    allowedScopes: ['platform', 'organization', 'school'],
+  },
+  'alumni.records.manage': {
+    key: 'alumni.records.manage',
+    module: 'alumni',
+    resource: 'records',
+    action: 'manage',
+    description: 'Create, update, verify, archive, and sync graduated students into the alumni directory',
+    canonicalScope: 'school',
+    allowedScopes: ['platform', 'organization', 'school'],
+  },
+  'alumni.requests.manage': {
+    key: 'alumni.requests.manage',
+    module: 'alumni',
+    resource: 'requests',
+    action: 'manage',
+    description: 'Create, assign, review, fulfill, or reject alumni document and recommendation requests',
+    canonicalScope: 'school',
+    allowedScopes: ['platform', 'organization', 'school'],
+  },
+  'alumni.events.manage': {
+    key: 'alumni.events.manage',
+    module: 'alumni',
+    resource: 'events',
+    action: 'manage',
+    description: 'Create, publish, manage, and record RSVPs and check-ins for alumni events',
+    canonicalScope: 'school',
+    allowedScopes: ['platform', 'organization', 'school'],
+  },
+  'alumni.donations.manage': {
+    key: 'alumni.donations.manage',
+    module: 'alumni',
+    resource: 'donations',
+    action: 'manage',
+    description: 'Record, update, and issue receipts for alumni donations and fundraising pledges',
+    canonicalScope: 'school',
+    allowedScopes: ['platform', 'organization', 'school'],
+  },
 };
 
 // ----------------------------------------------------------------------------
@@ -688,6 +738,11 @@ export const BASE_ROLE_PERMISSIONS: Readonly<Record<BaseRole, readonly BaseRoleG
     { permission: 'graduation.decisions.approve', scope: 'school' },
     { permission: 'graduation.records.view', scope: 'school' },
     { permission: 'graduation.certificates.issue', scope: 'school' },
+    { permission: 'alumni.records.view', scope: 'school' },
+    { permission: 'alumni.records.manage', scope: 'school' },
+    { permission: 'alumni.requests.manage', scope: 'school' },
+    { permission: 'alumni.events.manage', scope: 'school' },
+    { permission: 'alumni.donations.manage', scope: 'school' },
   ],
 
   /**
@@ -747,6 +802,11 @@ export const BASE_ROLE_PERMISSIONS: Readonly<Record<BaseRole, readonly BaseRoleG
     { permission: 'graduation.decisions.approve', scope: 'school' },
     { permission: 'graduation.records.view', scope: 'school' },
     { permission: 'graduation.certificates.issue', scope: 'school' },
+    { permission: 'alumni.records.view', scope: 'school' },
+    { permission: 'alumni.records.manage', scope: 'school' },
+    { permission: 'alumni.requests.manage', scope: 'school' },
+    { permission: 'alumni.events.manage', scope: 'school' },
+    { permission: 'alumni.donations.manage', scope: 'school' },
   ],
 
   /**
@@ -942,6 +1002,7 @@ export const FUNCTIONAL_ASSIGNMENT_PERMISSIONS: Readonly<
     { permission: 'communications.broadcast.view', scope: 'school', assignmentType: 'vice_principal' },
     { permission: 'graduation.eligibility.verify', scope: 'school', assignmentType: 'vice_principal' },
     { permission: 'graduation.records.view', scope: 'school', assignmentType: 'vice_principal' },
+    { permission: 'alumni.records.view', scope: 'school', assignmentType: 'vice_principal' },
   ],
 };
 
