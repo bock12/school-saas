@@ -10,8 +10,8 @@ active_task:
   id: TASK-0007-PHASE-3D-COHORT-2
   parent_task: TASK-0007
   status: ACTIVE
-  title: "Phase 3D Cohort 3D-2: Post-merge verification"
-  branch: main
+  title: "Phase 3D Cohort 3D-2: remediation and post-merge verification"
+  branch: security/task-0007-cohort-3d-2-remediation
   target_migration: null
   canonical_permissions: 47
 last_completed_task:
@@ -27,12 +27,12 @@ previous_completed_task:
   pr_number: 19
   branch: ai-eos/task-0007-phase-3c-cohort-4-enrollment-rpc
 last_instruction:
-  id: MSG-0023
+  id: MSG-0024
   from: chatgpt
   to: gemini
   type: AUTHORIZED_TASK
   task_id: TASK-0007-PHASE-3D-COHORT-2
-  status: COMPLETED_MERGED
+  status: ACTIVE
 last_response:
   id: MSG-0022
   from: gemini
