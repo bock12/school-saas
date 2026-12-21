@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { LayoutDashboard, UsersRound, Wallet, Calendar, FileText, Bell, MessageSquare } from 'lucide-react';
+import { LayoutDashboard, UsersRound, Wallet, Calendar, FileText, Bell, MessageSquare, GraduationCap } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useSidebar } from './sidebar-provider';
 
@@ -17,6 +17,7 @@ export function ParentSidebar({ tenantSlug, tenantName, primaryColor }: { tenant
     { label: 'Fees & Payments', href: `${basePath}/fees`, icon: Wallet },
     { label: 'Schedule', href: `${basePath}/schedule`, icon: Calendar },
     { label: 'Reports', href: `${basePath}/reports`, icon: FileText },
+    { label: 'Graduation', href: `${basePath}/graduation`, icon: GraduationCap },
     { label: 'Messages', href: `${basePath}/messages`, icon: MessageSquare },
     { label: 'Notices', href: `${basePath}/notices`, icon: Bell },
   ];

@@ -31,6 +31,7 @@ describe('Promotion Engine — Evaluator, RBAC, Safety & Live DB Wiring', () => 
         isSuspended: false,
         feesCleared: true,
         outstandingFeeBalance: 0,
+        creditsEarned: null,
       },
       DEFAULT_PROMOTION_RULES,
     );
@@ -52,6 +53,7 @@ describe('Promotion Engine — Evaluator, RBAC, Safety & Live DB Wiring', () => 
         isSuspended: false,
         feesCleared: true,
         outstandingFeeBalance: 0,
+        creditsEarned: null,
       },
       DEFAULT_PROMOTION_RULES,
     );
@@ -76,6 +78,7 @@ describe('Promotion Engine — Evaluator, RBAC, Safety & Live DB Wiring', () => 
         isSuspended: false,
         feesCleared: true,
         outstandingFeeBalance: 0,
+        creditsEarned: 2,
       },
       DEFAULT_PROMOTION_RULES,
     );
@@ -98,6 +101,7 @@ describe('Promotion Engine — Evaluator, RBAC, Safety & Live DB Wiring', () => 
         isSuspended: false,
         feesCleared: true,
         outstandingFeeBalance: 0,
+        creditsEarned: 1,
       },
       DEFAULT_PROMOTION_RULES,
     );
@@ -121,6 +125,7 @@ describe('Promotion Engine — Evaluator, RBAC, Safety & Live DB Wiring', () => 
       isSuspended: false,
       feesCleared: false,
       outstandingFeeBalance: 250,
+      creditsEarned: 2,
     };
 
     assert.equal(
@@ -205,5 +210,58 @@ describe('Promotion Engine — Evaluator, RBAC, Safety & Live DB Wiring', () => 
     assert.match(gradPage, /enrollAndAssessGraduationCandidates/);
     assert.match(gradPage, /reissueGraduationCertificate/);
     assert.match(gradPage, /revokeGraduationCertificate/);
+  });
+
+  test('stage configs, ceremonies, bulk actions, reversal, public verify, portal ownership, notifications, and print styles are wired safely', () => {
+    const gradActions = read('src/lib/actions/graduation.ts');
+    assert.match(gradActions, /upsertLifecycleStageConfig/);
+    assert.match(gradActions, /getLifecycleStageConfigs/);
+    assert.match(gradActions, /deleteLifecycleStageConfig/);
+    assert.match(gradActions, /getGraduationCeremonies/);
+    assert.match(gradActions, /syncSessionCeremonyRoster/);
+    assert.match(gradActions, /upsertGraduationCeremonyRecord/);
+    assert.match(gradActions, /bulkVerifyGraduationCandidates/);
+    assert.match(gradActions, /bulkApproveOrFinalizeCandidates/);
+    assert.match(gradActions, /bulkIssueGraduationCertificates/);
+    assert.match(gradActions, /creditsEarned:\s*m\.creditsEarned/);
+    assert.match(gradActions, /emitStudentLifecycleNotification/);
+
+    const promoActions = read('src/lib/actions/promotions.ts');
+    assert.match(promoActions, /stageConfigs/);
+    assert.match(promoActions, /getPromotionRunDetails/);
+    assert.match(promoActions, /reversePromotionRun/);
+    assert.match(promoActions, /promotion_reversed/);
+
+    const verifyAction = read('src/lib/actions/certificate-verify.ts');
+    const verifyCodeOnly = verifyAction
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/.*$/gm, '');
+    assert.match(verifyCodeOnly, /MIN_CODE_LENGTH/);
+    assert.doesNotMatch(verifyCodeOnly, /admission_number|email|phone|grades|exam_marks/i);
+    assert.match(read('src/app/[tenant]/verify/page.tsx'), /verifyPublicCertificate/);
+
+    const portalAction = read('src/lib/actions/portal-lifecycle.ts');
+    assert.match(portalAction, /supabase\.auth\.getUser\(\)/);
+    assert.match(portalAction, /s\.profile_id\s*=\s*\$2/);
+    assert.match(portalAction, /pa\.profile_id\s*=\s*\$2/);
+    assert.match(portalAction, /student_parents/);
+
+    assert.equal(fs.existsSync(path.join(ROOT, 'src/app/[tenant]/student/graduation/page.tsx')), true);
+    assert.equal(fs.existsSync(path.join(ROOT, 'src/app/[tenant]/parent/graduation/page.tsx')), true);
+    assert.match(read('src/components/tenant/student-sidebar.tsx'), /\/student\/graduation/);
+    assert.match(read('src/components/tenant/parent-sidebar.tsx'), /\/graduation/);
+    assert.match(read('src/app/globals.css'), /@media print/);
+    assert.match(read('src/app/globals.css'), /\.printable-certificate/);
+
+    const metrics = read('src/lib/lifecycle/student-metrics.ts');
+    assert.match(metrics, /entry\.creditsEarned = approvedScoredSubjects\.length > 0 \? passedApprovedCount : null/);
+
+    const notifs = read('src/lib/lifecycle/notifications.ts');
+    assert.match(notifs, /public\.notifications/);
+    assert.match(notifs, /public\.notification_recipients/);
+
+    const rulesPage = read('src/app/[tenant]/admin/academics/graduation-rules/page.tsx');
+    assert.match(rulesPage, /Stage Progression Map/);
+    assert.doesNotMatch(rulesPage, /dangerouslySetInnerHTML|window\.open|window\.alert|window\.confirm/);
   });
 });

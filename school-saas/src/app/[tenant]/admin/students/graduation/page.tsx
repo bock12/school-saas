@@ -8,8 +8,10 @@ import {
   Award,
   Ban,
   CalendarPlus,
+  Check,
   CheckCircle2,
   ClipboardCheck,
+  Copy,
   Eye,
   FileText,
   GraduationCap,
@@ -21,11 +23,15 @@ import {
   Search,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   UserCheck,
   Users,
   X,
 } from 'lucide-react';
 import {
+  bulkApproveOrFinalizeCandidates,
+  bulkIssueGraduationCertificates,
+  bulkVerifyGraduationCandidates,
   createGraduationSession,
   enrollAndAssessGraduationCandidates,
   finalizeAcademicCycleCompletion,
@@ -33,6 +39,7 @@ import {
   getAcademicCycleCompletions,
   getCandidateClearances,
   getGraduationCandidates,
+  getGraduationCeremonies,
   getGraduationCertificates,
   getGraduationSessions,
   getGraduationWorkspaceMeta,
@@ -40,12 +47,16 @@ import {
   reissueGraduationCertificate,
   revokeGraduationCertificate,
   runStageCompletionAssessment,
+  syncSessionCeremonyRoster,
   transitionGraduationSessionStatus,
   updateGraduationClearance,
+  upsertGraduationCeremonyRecord,
   verifyGraduationCandidate,
   verifyGraduationCertificateCode,
+  type CeremonyAttendanceStatus,
   type CycleCompletionRecord,
   type GraduationCandidateRecord,
+  type GraduationCeremonyRecord,
   type GraduationCertificateRecord,
   type GraduationClearanceRecord,
   type GraduationSessionRecord,
@@ -59,7 +70,7 @@ import {
   type GraduationSessionStatus,
 } from '@/lib/graduation/eligibility-engine';
 
-type ActiveTab = 'formal' | 'completion' | 'certificates';
+type ActiveTab = 'formal' | 'completion' | 'ceremonies' | 'certificates';
 type ClearanceCategory = 'financial' | 'library' | 'laboratory' | 'administrative' | 'custom';
 
 const BADGE_STYLES: Record<string, string> = {
@@ -215,8 +226,12 @@ export default function GraduationPage() {
   const [sessions, setSessions] = useState<GraduationSessionRecord[]>([]);
   const [candidates, setCandidates] = useState<GraduationCandidateRecord[]>([]);
   const [completions, setCompletions] = useState<CycleCompletionRecord[]>([]);
+  const [ceremonies, setCeremonies] = useState<GraduationCeremonyRecord[]>([]);
   const [certificates, setCertificates] = useState<GraduationCertificateRecord[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState<string>('');
+  const [selectedCandidateIds, setSelectedCandidateIds] = useState<Set<string>>(new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [copiedCertId, setCopiedCertId] = useState<string | null>(null);
 
   // Create Session Modal
   const [sessionModalOpen, setSessionModalOpen] = useState(false);
@@ -295,25 +310,49 @@ export default function GraduationPage() {
   const [certActionReason, setCertActionReason] = useState('');
   const [printCert, setPrintCert] = useState<GraduationCertificateRecord | null>(null);
 
+  // Bulk Issue Certificates Modal
+  const [bulkIssueOpen, setBulkIssueOpen] = useState(false);
+  const [bulkIssueForm, setBulkIssueForm] = useState({
+    programme_name: '',
+    graduation_date: new Date().toISOString().split('T')[0],
+    template_key: 'standard_graduation',
+  });
+
+  // Ceremony Attendance / Award Note Modal
+  const [ceremonyEditTarget, setCeremonyEditTarget] = useState<GraduationCeremonyRecord | null>(null);
+  const [ceremonyForm, setCeremonyForm] = useState<{
+    attendance_status: CeremonyAttendanceStatus;
+    award_notes: string;
+  }>({ attendance_status: 'invited', award_notes: '' });
+
   const loadData = useCallback(async () => {
     if (!tenantSlug) return;
     setLoading(true);
-    const [metaRes, sessionsRes, candidatesRes, completionsRes, certsRes] = await Promise.all([
+    const [metaRes, sessionsRes, candidatesRes, completionsRes, ceremoniesRes, certsRes] = await Promise.all([
       getGraduationWorkspaceMeta(tenantSlug),
       getGraduationSessions(tenantSlug),
       getGraduationCandidates(tenantSlug, selectedSessionId || undefined),
       getAcademicCycleCompletions(tenantSlug),
+      getGraduationCeremonies(tenantSlug, selectedSessionId || undefined),
       getGraduationCertificates(tenantSlug),
     ]);
 
     if (metaRes.success) setMeta(metaRes.data);
     if (sessionsRes.success) setSessions(sessionsRes.data);
-    if (candidatesRes.success) setCandidates(candidatesRes.data);
+    if (candidatesRes.success) {
+      setCandidates(candidatesRes.data);
+      setSelectedCandidateIds(new Set());
+    }
     if (completionsRes.success) setCompletions(completionsRes.data);
+    if (ceremoniesRes.success) setCeremonies(ceremoniesRes.data);
     if (certsRes.success) setCertificates(certsRes.data);
 
     const firstErr =
-      sessionsRes.error || candidatesRes.error || completionsRes.error || certsRes.error;
+      sessionsRes.error ||
+      candidatesRes.error ||
+      completionsRes.error ||
+      ceremoniesRes.error ||
+      certsRes.error;
     if (firstErr) {
       setFeedback({ type: 'error', message: firstErr });
     }
@@ -697,8 +736,171 @@ export default function GraduationPage() {
     }
   };
 
+  const toggleCandidateSelect = (id: string) => {
+    setSelectedCandidateIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAllCandidates = () => {
+    if (candidates.length === 0) return;
+    if (selectedCandidateIds.size === candidates.length) {
+      setSelectedCandidateIds(new Set());
+    } else {
+      setSelectedCandidateIds(new Set(candidates.map((c) => c.id)));
+    }
+  };
+
+  const handleBulkVerify = async () => {
+    const ids = [...selectedCandidateIds];
+    if (ids.length === 0) return;
+    setBulkBusy(true);
+    const res = await bulkVerifyGraduationCandidates(tenantSlug, ids, 'verified');
+    setBulkBusy(false);
+    if (res.success) {
+      const skipNote = res.skipped.length > 0 ? ` (${res.skipped.length} skipped: ${res.skipped[0].reason})` : '';
+      setFeedback({
+        type: 'success',
+        message: `Bulk verified ${res.succeeded} candidate(s).${skipNote}`,
+      });
+      await loadData();
+    } else {
+      setFeedback({ type: 'error', message: res.error || 'Bulk verification failed.' });
+    }
+  };
+
+  const handleBulkApproveOrFinalize = async (action: 'approve' | 'finalize') => {
+    const ids = [...selectedCandidateIds];
+    if (ids.length === 0) return;
+    setBulkBusy(true);
+    const res = await bulkApproveOrFinalizeCandidates(tenantSlug, ids, action);
+    setBulkBusy(false);
+    if (res.success) {
+      const skipNote = res.skipped.length > 0 ? ` (${res.skipped.length} skipped: ${res.skipped[0].reason})` : '';
+      setFeedback({
+        type: 'success',
+        message: `Bulk ${action === 'finalize' ? 'finalized' : 'approved'} ${res.succeeded} candidate(s).${skipNote}`,
+      });
+      await loadData();
+    } else {
+      setFeedback({ type: 'error', message: res.error || `Bulk ${action} failed.` });
+    }
+  };
+
+  const handleConfirmBulkIssue = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const ids = [...selectedCandidateIds];
+    if (ids.length === 0) return;
+    setModalError(null);
+    setSaving(true);
+    try {
+      const res = await bulkIssueGraduationCertificates(tenantSlug, {
+        candidate_ids: ids,
+        programme_name: bulkIssueForm.programme_name.trim(),
+        graduation_date: bulkIssueForm.graduation_date,
+        template_key: bulkIssueForm.template_key,
+      });
+      if (res.success) {
+        setBulkIssueOpen(false);
+        const skipNote = res.skipped.length > 0 ? ` (${res.skipped.length} skipped: ${res.skipped[0].reason})` : '';
+        setFeedback({
+          type: 'success',
+          message: `Issued ${res.issued} certificate(s).${skipNote}`,
+        });
+        await loadData();
+      } else {
+        setModalError(res.error || 'Bulk certificate issuance failed.');
+      }
+    } catch (err: unknown) {
+      setModalError(err instanceof Error ? err.message : 'Unexpected bulk issuance error.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSyncCeremonyRoster = async () => {
+    if (!selectedSessionId) {
+      setFeedback({ type: 'error', message: 'Select a specific graduation session to sync its ceremony roster.' });
+      return;
+    }
+    setBusyId('ceremony-sync');
+    const res = await syncSessionCeremonyRoster(tenantSlug, selectedSessionId);
+    setBusyId(null);
+    if (res.success) {
+      setFeedback({
+        type: 'success',
+        message: `Synced ceremony roster (${res.added ?? 0} newly invited approved/finalized graduate(s)).`,
+      });
+      await loadData();
+    } else {
+      setFeedback({ type: 'error', message: res.error || 'Could not sync ceremony roster.' });
+    }
+  };
+
+  const handleQuickCeremonyStatus = async (
+    row: GraduationCeremonyRecord,
+    attendance_status: CeremonyAttendanceStatus,
+  ) => {
+    setBusyId(row.id);
+    const res = await upsertGraduationCeremonyRecord(tenantSlug, {
+      graduation_session_id: row.graduation_session_id,
+      candidate_id: row.candidate_id,
+      attendance_status,
+      award_notes: row.award_notes,
+    });
+    setBusyId(null);
+    if (res.success) {
+      await loadData();
+    } else {
+      setFeedback({ type: 'error', message: res.error || 'Could not update ceremony attendance.' });
+    }
+  };
+
+  const handleSaveCeremonyModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ceremonyEditTarget) return;
+    setModalError(null);
+    setSaving(true);
+    try {
+      const res = await upsertGraduationCeremonyRecord(tenantSlug, {
+        graduation_session_id: ceremonyEditTarget.graduation_session_id,
+        candidate_id: ceremonyEditTarget.candidate_id,
+        attendance_status: ceremonyForm.attendance_status,
+        award_notes: ceremonyForm.award_notes,
+      });
+      if (res.success) {
+        setCeremonyEditTarget(null);
+        setFeedback({ type: 'success', message: 'Ceremony attendance & award notes updated.' });
+        await loadData();
+      } else {
+        setModalError(res.error || 'Could not save ceremony details.');
+      }
+    } catch (err: unknown) {
+      setModalError(err instanceof Error ? err.message : 'Unexpected error updating ceremony record.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCopyVerifyLink = async (cert: GraduationCertificateRecord) => {
+    try {
+      const url = `${window.location.origin}/${tenantSlug}/verify?code=${encodeURIComponent(cert.verification_code)}`;
+      await navigator.clipboard.writeText(url);
+      setCopiedCertId(cert.id);
+      setTimeout(() => {
+        setCopiedCertId((curr) => (curr === cert.id ? null : curr));
+      }, 2200);
+    } catch {
+      setFeedback({ type: 'error', message: 'Could not copy verification link to clipboard.' });
+    }
+  };
+
   return (
     <div className="space-y-6 max-w-[1600px] animate-fade-in">
+      <div className={printCert ? 'no-print space-y-6' : 'space-y-6'}>
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-[hsl(var(--text-primary))]">
@@ -779,6 +981,7 @@ export default function GraduationPage() {
         {[
           { id: 'formal' as ActiveTab, label: 'Formal Graduation', icon: GraduationCap },
           { id: 'completion' as ActiveTab, label: 'Stage Completion', icon: Layers },
+          { id: 'ceremonies' as ActiveTab, label: `Ceremony (${ceremonies.length})`, icon: Sparkles },
           { id: 'certificates' as ActiveTab, label: 'Certificate Register', icon: Award },
         ].map((item) => {
           const Icon = item.icon;
@@ -924,6 +1127,73 @@ export default function GraduationPage() {
                 )}
               </div>
 
+              {selectedCandidateIds.size > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg border border-[hsl(var(--accent)/0.35)] bg-[hsl(var(--accent)/0.08)]">
+                  <span className="text-xs font-semibold text-[hsl(var(--text-primary))]">
+                    {selectedCandidateIds.size} candidate(s) selected
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {meta.permissions.canVerifyEligibility && (
+                      <button
+                        type="button"
+                        disabled={bulkBusy}
+                        onClick={() => void handleBulkVerify()}
+                        className="px-2.5 py-1 rounded text-[11px] font-semibold bg-sky-500/20 text-sky-300 hover:bg-sky-500/30 disabled:opacity-50"
+                      >
+                        Bulk Verify
+                      </button>
+                    )}
+                    {meta.permissions.canApproveDecisions && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={bulkBusy}
+                          onClick={() => void handleBulkApproveOrFinalize('approve')}
+                          className="px-2.5 py-1 rounded text-[11px] font-semibold bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 disabled:opacity-50"
+                        >
+                          Bulk Approve
+                        </button>
+                        <button
+                          type="button"
+                          disabled={bulkBusy}
+                          onClick={() => void handleBulkApproveOrFinalize('finalize')}
+                          className="px-2.5 py-1 rounded text-[11px] font-semibold bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/30 disabled:opacity-50"
+                        >
+                          Bulk Finalize
+                        </button>
+                      </>
+                    )}
+                    {meta.permissions.canIssueCertificates && (
+                      <button
+                        type="button"
+                        disabled={bulkBusy}
+                        onClick={() => {
+                          setModalError(null);
+                          setBulkIssueForm({
+                            programme_name: selectedSession?.stage_code || 'Senior Secondary Graduation',
+                            graduation_date:
+                              selectedSession?.graduation_date || new Date().toISOString().split('T')[0],
+                            template_key: 'standard_graduation',
+                          });
+                          setBulkIssueOpen(true);
+                        }}
+                        className="px-2.5 py-1 rounded text-[11px] font-semibold bg-[hsl(var(--accent)/0.25)] text-[hsl(var(--accent))] hover:opacity-90 disabled:opacity-50"
+                      >
+                        Bulk Issue Certificates
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={bulkBusy}
+                      onClick={() => setSelectedCandidateIds(new Set())}
+                      className="px-2 py-1 rounded text-[11px] text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-primary))]"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {candidates.length === 0 ? (
                 <div className="py-12 text-center space-y-2">
                   <GraduationCap className="w-8 h-8 mx-auto text-[hsl(var(--text-tertiary))]" />
@@ -936,9 +1206,17 @@ export default function GraduationPage() {
                 </div>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[820px]">
+                  <table className="w-full min-w-[860px]">
                     <thead>
                       <tr className="border-b border-[hsl(var(--border))]">
+                        <th className="w-10 px-3 py-2.5 text-left">
+                          <input
+                            type="checkbox"
+                            checked={candidates.length > 0 && selectedCandidateIds.size === candidates.length}
+                            onChange={toggleSelectAllCandidates}
+                            aria-label="Select all candidates"
+                          />
+                        </th>
                         {['Student', 'Class / Stage', 'Academic', 'Clearance', 'Approval', 'Actions'].map((h) => (
                           <th
                             key={h}
@@ -959,6 +1237,14 @@ export default function GraduationPage() {
                             key={c.id}
                             className="border-b border-[hsl(var(--border)/0.5)] last:border-0 hover:bg-[hsl(var(--bg-tertiary)/0.3)]"
                           >
+                            <td className="px-3 py-3">
+                              <input
+                                type="checkbox"
+                                checked={selectedCandidateIds.has(c.id)}
+                                onChange={() => toggleCandidateSelect(c.id)}
+                                aria-label={`Select ${c.student_name || c.student_id}`}
+                              />
+                            </td>
                             <td className="px-3 py-3">
                               <div className="text-sm font-semibold text-[hsl(var(--text-primary))]">
                                 {c.student_name || c.student_id}
@@ -1215,6 +1501,139 @@ export default function GraduationPage() {
         </div>
       )}
 
+      {/* CEREMONY TAB */}
+      {tab === 'ceremonies' && (
+        <div className="glass-card p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[hsl(var(--border))]">
+            <div>
+              <h2 className="text-base font-semibold text-[hsl(var(--text-primary))]">
+                Graduation Ceremony Attendance &amp; Honours
+              </h2>
+              <p className="text-xs text-[hsl(var(--text-secondary))] mt-1">
+                Track ceremony RSVPs, attendance, in-absentia status, and stage awards separately from formal academic graduation approval.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {sessions.length > 0 && (
+                <select
+                  value={selectedSessionId}
+                  onChange={(e) => setSelectedSessionId(e.target.value)}
+                  className="px-3 py-1.5 rounded-lg text-xs bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-primary))]"
+                >
+                  <option value="">All graduation sessions</option>
+                  {sessions.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {meta.permissions.canManageSessions && (
+                <button
+                  type="button"
+                  disabled={!selectedSessionId || busyId === 'ceremony-sync'}
+                  onClick={() => void handleSyncCeremonyRoster()}
+                  className={BTN_PRIMARY_CLS}
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  {busyId === 'ceremony-sync' ? 'Syncing…' : 'Sync Approved Roster'}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {ceremonies.length === 0 ? (
+            <div className="py-12 text-center space-y-2">
+              <Sparkles className="w-8 h-8 mx-auto text-[hsl(var(--text-tertiary))]" />
+              <p className="text-sm font-medium text-[hsl(var(--text-primary))]">
+                No ceremony roster entries yet
+              </p>
+              <p className="text-xs text-[hsl(var(--text-secondary))] max-w-md mx-auto">
+                Select a graduation session above and click <strong>Sync Approved Roster</strong> to invite approved and finalized graduates.
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[780px]">
+                <thead>
+                  <tr className="border-b border-[hsl(var(--border))]">
+                    {['Graduate', 'Class', 'Academic Approval', 'Ceremony Attendance', 'Award / Honours Notes', 'Actions'].map((h) => (
+                      <th
+                        key={h}
+                        className="text-left text-[11px] font-medium text-[hsl(var(--text-tertiary))] uppercase tracking-wider px-3 py-2.5 whitespace-nowrap"
+                      >
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {ceremonies.map((cer) => (
+                    <tr key={cer.id} className="border-b border-[hsl(var(--border)/0.5)] last:border-0">
+                      <td className="px-3 py-3">
+                        <div className="text-sm font-semibold text-[hsl(var(--text-primary))]">
+                          {cer.student_name || cer.student_id}
+                        </div>
+                        <div className="text-[11px] text-[hsl(var(--text-tertiary))]">
+                          {cer.admission_number || '—'}
+                        </div>
+                      </td>
+                      <td className="px-3 py-3 text-xs text-[hsl(var(--text-secondary))]">
+                        {cer.class_name || '—'}
+                      </td>
+                      <td className="px-3 py-3">
+                        <StatusBadge value={cer.approval_status || 'approved'} />
+                      </td>
+                      <td className="px-3 py-3">
+                        {meta.permissions.canManageSessions ? (
+                          <select
+                            value={cer.attendance_status}
+                            disabled={busyId === cer.id}
+                            onChange={(e) =>
+                              void handleQuickCeremonyStatus(cer, e.target.value as CeremonyAttendanceStatus)
+                            }
+                            className="px-2.5 py-1 rounded-lg text-xs bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-primary))]"
+                          >
+                            <option value="invited">Invited</option>
+                            <option value="confirmed">Confirmed RSVP</option>
+                            <option value="attended">Attended</option>
+                            <option value="absent">Absent</option>
+                            <option value="in_absentia">Graduated In Absentia</option>
+                          </select>
+                        ) : (
+                          <StatusBadge value={cer.attendance_status} />
+                        )}
+                      </td>
+                      <td className="px-3 py-3 text-xs text-[hsl(var(--text-secondary))] max-w-[240px]">
+                        {cer.award_notes || <span className="text-[hsl(var(--text-tertiary))]">No award note</span>}
+                      </td>
+                      <td className="px-3 py-3">
+                        {meta.permissions.canManageSessions && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCeremonyEditTarget(cer);
+                              setCeremonyForm({
+                                attendance_status: cer.attendance_status,
+                                award_notes: cer.award_notes || '',
+                              });
+                              setModalError(null);
+                            }}
+                            className="px-2.5 py-1 rounded text-[11px] font-semibold border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))]"
+                          >
+                            Edit Award / Status
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* CERTIFICATES TAB */}
       {tab === 'certificates' && (
         <div className="space-y-6">
@@ -1326,6 +1745,21 @@ export default function GraduationPage() {
                               className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))]"
                             >
                               <Printer className="w-3 h-3" /> Print
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyVerifyLink(cert)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))]"
+                            >
+                              {copiedCertId === cert.id ? (
+                                <>
+                                  <Check className="w-3 h-3 text-emerald-400" /> Copied
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3 h-3" /> Verify Link
+                                </>
+                              )}
                             </button>
                             {meta.permissions.canIssueCertificates && (
                               <>
@@ -2016,45 +2450,175 @@ export default function GraduationPage() {
         </ModalShell>
       )}
 
+      </div>
+
+      {/* BULK ISSUE CERTIFICATES MODAL */}
+      {bulkIssueOpen && (
+        <ModalShell
+          title={`Bulk Issue Certificates (${selectedCandidateIds.size} selected)`}
+          subtitle="Only finalized graduates without an existing active certificate will receive a new certificate."
+          onClose={() => setBulkIssueOpen(false)}
+          error={modalError}
+        >
+          <form onSubmit={(e) => void handleConfirmBulkIssue(e)} className="space-y-3">
+            <div>
+              <label className={LABEL_CLS}>Programme / Award Name *</label>
+              <input
+                required
+                value={bulkIssueForm.programme_name}
+                onChange={(e) => setBulkIssueForm({ ...bulkIssueForm, programme_name: e.target.value })}
+                placeholder="e.g., Senior Secondary Certificate"
+                className={INPUT_CLS}
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className={LABEL_CLS}>Graduation Date *</label>
+                <input
+                  type="date"
+                  required
+                  value={bulkIssueForm.graduation_date}
+                  onChange={(e) => setBulkIssueForm({ ...bulkIssueForm, graduation_date: e.target.value })}
+                  className={INPUT_CLS}
+                />
+              </div>
+              <div>
+                <label className={LABEL_CLS}>Template</label>
+                <select
+                  value={bulkIssueForm.template_key}
+                  onChange={(e) => setBulkIssueForm({ ...bulkIssueForm, template_key: e.target.value })}
+                  className={INPUT_CLS}
+                >
+                  <option value="standard_graduation">Standard Graduation</option>
+                  <option value="honours_graduation">Honours Distinction</option>
+                  <option value="completion_diploma">Completion Diploma</option>
+                </select>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-[hsl(var(--border))]">
+              <button type="button" onClick={() => setBulkIssueOpen(false)} className={BTN_SECONDARY_CLS}>
+                Cancel
+              </button>
+              <button type="submit" disabled={saving} className={BTN_PRIMARY_CLS}>
+                {saving ? 'Issuing…' : 'Issue Selected Certificates'}
+              </button>
+            </div>
+          </form>
+        </ModalShell>
+      )}
+
+      {/* CEREMONY ATTENDANCE & AWARD NOTE MODAL */}
+      {ceremonyEditTarget && (
+        <ModalShell
+          title={`Ceremony Record — ${ceremonyEditTarget.student_name || 'Graduate'}`}
+          subtitle="Ceremony participation never changes academic graduation status."
+          onClose={() => setCeremonyEditTarget(null)}
+          error={modalError}
+        >
+          <form onSubmit={(e) => void handleSaveCeremonyModal(e)} className="space-y-3">
+            <div>
+              <label className={LABEL_CLS}>Attendance Status</label>
+              <select
+                value={ceremonyForm.attendance_status}
+                onChange={(e) =>
+                  setCeremonyForm({
+                    ...ceremonyForm,
+                    attendance_status: e.target.value as CeremonyAttendanceStatus,
+                  })
+                }
+                className={INPUT_CLS}
+              >
+                <option value="invited">Invited</option>
+                <option value="confirmed">Confirmed RSVP</option>
+                <option value="attended">Attended</option>
+                <option value="absent">Absent</option>
+                <option value="in_absentia">Graduated In Absentia</option>
+              </select>
+            </div>
+            <div>
+              <label className={LABEL_CLS}>Award / Honours Citation (optional)</label>
+              <textarea
+                rows={3}
+                value={ceremonyForm.award_notes}
+                onChange={(e) => setCeremonyForm({ ...ceremonyForm, award_notes: e.target.value })}
+                placeholder="e.g., Valedictorian, Best in Mathematics"
+                className={INPUT_CLS}
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-[hsl(var(--border))]">
+              <button type="button" onClick={() => setCeremonyEditTarget(null)} className={BTN_SECONDARY_CLS}>
+                Cancel
+              </button>
+              <button type="submit" disabled={saving} className={BTN_PRIMARY_CLS}>
+                {saving ? 'Saving…' : 'Save Ceremony Record'}
+              </button>
+            </div>
+          </form>
+        </ModalShell>
+      )}
+
       {/* IN-APP PRINTABLE CERTIFICATE PREVIEW */}
       {printCert && (
-        <ModalShell
-          title={`Certificate Preview — ${printCert.certificate_number}`}
-          maxWidth="max-w-2xl"
-          onClose={() => setPrintCert(null)}
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-2 sm:p-4"
+          onClick={() => setPrintCert(null)}
+          role="dialog"
+          aria-modal="true"
         >
-          <div className="border-2 border-[hsl(var(--accent)/0.5)] rounded-xl p-8 text-center space-y-4 bg-[hsl(var(--bg-primary))]">
-            <Award className="w-10 h-10 mx-auto text-[hsl(var(--accent))]" />
-            <p className="text-[11px] uppercase tracking-[0.25em] text-[hsl(var(--text-tertiary))]">
-              Official Certificate of Graduation
-            </p>
-            <h4 className="text-2xl font-bold text-[hsl(var(--text-primary))]">
-              {printCert.student_name || 'Graduate'}
-            </h4>
-            <p className="text-xs text-[hsl(var(--text-secondary))]">
-              has fulfilled all academic and institutional requirements for
-            </p>
-            <p className="text-lg font-semibold text-[hsl(var(--accent))]">
-              {printCert.programme_name}
-            </p>
-            <p className="text-xs text-[hsl(var(--text-secondary))]">
-              Awarded on {printCert.graduation_date}
-            </p>
-            <div className="pt-4 border-t border-[hsl(var(--border))] flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-[hsl(var(--text-tertiary))]">
-              <span>Certificate #: {printCert.certificate_number}</span>
-              <span className="font-mono">Verify: {printCert.verification_code}</span>
-              <StatusBadge value={printCert.status} />
+          <div
+            className="glass-card w-full max-w-2xl max-h-[calc(100dvh-1rem)] sm:max-h-[90dvh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="no-print flex items-start justify-between gap-3 px-5 py-4 border-b border-[hsl(var(--border))] shrink-0">
+              <div>
+                <h3 className="text-sm font-bold text-[hsl(var(--text-primary))]">
+                  Certificate Preview — {printCert.certificate_number}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPrintCert(null)}
+                aria-label="Close modal"
+                className="text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-primary))]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 overflow-y-auto space-y-4">
+              <div className="printable-certificate border-2 border-[hsl(var(--accent)/0.5)] rounded-xl p-8 text-center space-y-4 bg-[hsl(var(--bg-primary))]">
+                <Award className="w-10 h-10 mx-auto text-[hsl(var(--accent))]" />
+                <p className="text-[11px] uppercase tracking-[0.25em] text-[hsl(var(--text-tertiary))]">
+                  Official Certificate of Graduation
+                </p>
+                <h4 className="text-2xl font-bold text-[hsl(var(--text-primary))]">
+                  {printCert.student_name || 'Graduate'}
+                </h4>
+                <p className="text-xs text-[hsl(var(--text-secondary))]">
+                  has fulfilled all academic and institutional requirements for
+                </p>
+                <p className="text-lg font-semibold text-[hsl(var(--accent))]">
+                  {printCert.programme_name}
+                </p>
+                <p className="text-xs text-[hsl(var(--text-secondary))]">
+                  Awarded on {printCert.graduation_date}
+                </p>
+                <div className="pt-4 border-t border-[hsl(var(--border))] flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-[hsl(var(--text-tertiary))]">
+                  <span>Certificate #: {printCert.certificate_number}</span>
+                  <span className="font-mono">Verify: {printCert.verification_code}</span>
+                  <StatusBadge value={printCert.status} />
+                </div>
+              </div>
+              <div className="no-print flex justify-end gap-2">
+                <button type="button" onClick={() => setPrintCert(null)} className={BTN_SECONDARY_CLS}>
+                  Close
+                </button>
+                <button type="button" onClick={() => window.print()} className={BTN_PRIMARY_CLS}>
+                  <Printer className="w-3.5 h-3.5" /> Print Certificate
+                </button>
+              </div>
             </div>
           </div>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setPrintCert(null)} className={BTN_SECONDARY_CLS}>
-              Close
-            </button>
-            <button type="button" onClick={() => window.print()} className={BTN_PRIMARY_CLS}>
-              <Printer className="w-3.5 h-3.5" /> Print Certificate
-            </button>
-          </div>
-        </ModalShell>
+        </div>
       )}
     </div>
   );

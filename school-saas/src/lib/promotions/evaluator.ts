@@ -45,6 +45,7 @@ export interface PromotionStudentMetrics {
   isSuspended: boolean;
   feesCleared: boolean | null;
   outstandingFeeBalance: number;
+  creditsEarned: number | null;
 }
 
 export interface PromotionEvaluation {

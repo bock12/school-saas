@@ -16,7 +16,7 @@ type NavGroup = {
   label: string;
   emoji: string;
   color: string;
-  items: { id: string; label: string; icon: React.ElementType }[];
+  items: { id: string; label: string; icon: React.ElementType; href?: string }[];
 };
 
 const navGroups: NavGroup[] = [
@@ -41,6 +41,7 @@ const navGroups: NavGroup[] = [
       { id: 'timetable', label: 'Timetable & Exams', icon: Clock },
       { id: 'calendar', label: 'Academic Calendar', icon: Calendar },
       { id: 'attendance', label: 'Attendance', icon: CalendarCheck },
+      { id: 'graduation', label: 'Graduation', icon: GraduationCap, href: '/student/graduation' },
     ]
   },
   {
@@ -163,8 +164,12 @@ export function StudentSidebar({ tenantSlug, tenantName, primaryColor }: { tenan
                 <div className={cn('space-y-0.5', !isCollapsed && 'px-2 pb-1')}>
                   {group.items.map(item => {
                     const isPathMode = pathname.startsWith(`/${tenantSlug}`);
-                    const targetHref = isPathMode ? `/${tenantSlug}${basePath}?tab=${item.id}` : `${basePath}?tab=${item.id}`;
-                    const isActive = pathname.includes('/student') && (currentTab === item.id || (!searchParams.get('tab') && item.id === 'dashboard'));
+                    const targetHref = item.href
+                      ? (isPathMode ? `/${tenantSlug}${item.href}` : item.href)
+                      : (isPathMode ? `/${tenantSlug}${basePath}?tab=${item.id}` : `${basePath}?tab=${item.id}`);
+                    const isActive = item.href
+                      ? pathname.includes(item.href)
+                      : pathname.includes('/student') && !pathname.includes('/student/graduation') && (currentTab === item.id || (!searchParams.get('tab') && item.id === 'dashboard'));
                     const Icon = item.icon;
 
                     return (

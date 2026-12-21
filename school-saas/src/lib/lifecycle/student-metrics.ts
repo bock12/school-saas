@@ -47,6 +47,7 @@ export async function loadStudentMetricsBatch(
       isSuspended: lifecycle === 'suspended',
       feesCleared: null,
       outstandingFeeBalance: 0,
+      creditsEarned: null,
     });
   }
 
@@ -190,11 +191,19 @@ export async function loadStudentMetricsBatch(
           )
         : null;
 
+    const approvedScoredSubjects = subjects.filter(
+      (s) => s.isApproved && s.score !== null && !Number.isNaN(s.score),
+    );
+    const passedApprovedCount = approvedScoredSubjects.filter(
+      (s) => ((s.score || 0) / (s.maxScore || 100)) * 100 >= 50,
+    ).length;
+
     entry.subjects = subjects;
     entry.hasMissingResults = subjects.length === 0 || validScores.length < subjects.length;
     entry.hasUnapprovedResults = subjects.some((s) => !s.isApproved);
     entry.averagePercentage = avg;
     entry.gpa = percentageToGpa(avg);
+    entry.creditsEarned = approvedScoredSubjects.length > 0 ? passedApprovedCount : null;
   }
 
   // 3. Attendance rate from public.attendance

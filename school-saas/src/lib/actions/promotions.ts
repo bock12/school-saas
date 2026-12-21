@@ -16,7 +16,10 @@ import {
   type PromotionOutcome,
   type PromotionStudentMetrics,
 } from '@/lib/promotions/evaluator';
-import type { LifecyclePolicyRecord } from '@/lib/actions/graduation';
+import type {
+  LifecyclePolicyRecord,
+  LifecycleStageConfigRecord,
+} from '@/lib/actions/graduation';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -61,6 +64,25 @@ export interface PromotionRunSummary {
   promoted: number;
   repeated: number;
   deferred: number;
+  isReversed: boolean;
+}
+
+export interface PromotionRunDetailRow {
+  eventId: string;
+  studentId: string;
+  studentName: string;
+  admissionNumber: string | null;
+  eventType: string;
+  fromStatus: string;
+  toStatus: string;
+  sourceClass: string;
+  targetClass: string;
+  targetYear: string;
+  automatedOutcome: string;
+  finalAction: string;
+  note: string | null;
+  occurredAt: string;
+  actorName: string | null;
 }
 
 export interface PromotionWorkspaceData {
@@ -68,6 +90,7 @@ export interface PromotionWorkspaceData {
   classes: ClassOption[];
   sections: SectionOption[];
   policies: LifecyclePolicyRecord[];
+  stageConfigs: LifecycleStageConfigRecord[];
   candidates: PromotionCandidateRow[];
   runs: PromotionRunSummary[];
   permissions: {
@@ -90,6 +113,7 @@ export async function getPromotionWorkspace(
     classes: [],
     sections: [],
     policies: [],
+    stageConfigs: [],
     candidates: [],
     runs: [],
     permissions: { canManage: false, canManagePolicies: false },
@@ -176,6 +200,24 @@ export async function getPromotionWorkspace(
         migrationNotice =
           'Migration 055 has not been applied yet. Promotion policies and run audit logs require running npm run migrate.';
       }
+    }
+
+    let stageConfigs: LifecycleStageConfigRecord[] = [];
+    try {
+      const stageRes = await pool.query(
+        `SELECT lsc.*,
+                c.name AS class_name,
+                nc.name AS next_class_name
+           FROM public.lifecycle_stage_configs lsc
+           JOIN public.classes c ON c.id = lsc.class_id AND c.tenant_id = lsc.tenant_id
+           LEFT JOIN public.classes nc ON nc.id = lsc.next_class_id AND nc.tenant_id = lsc.tenant_id
+          WHERE lsc.tenant_id = $1 AND lsc.is_active = true
+          ORDER BY COALESCE(c.sort_order, 0) ASC, c.name ASC`,
+        [tenantId],
+      );
+      stageConfigs = stageRes.rows as LifecycleStageConfigRecord[];
+    } catch {
+      // Optional table before migration 055.
     }
 
     const academicYears = yearsRes.rows as AcademicYearOption[];
@@ -324,8 +366,16 @@ export async function getPromotionWorkspace(
         [tenantId],
       );
 
+      const reversedRunIds = new Set<string>();
+      for (const row of runsRes.rows) {
+        if (row.event_type === 'promotion_reversed') {
+          reversedRunIds.add(String(row.source_id));
+        }
+      }
+
       const grouped = new Map<string, PromotionRunSummary>();
       for (const row of runsRes.rows) {
+        if (row.event_type === 'promotion_reversed') continue;
         const runId = String(row.source_id);
         const parsed = parsePromotionEventReason(row.reason ? String(row.reason) : null);
         let summary = grouped.get(runId);
@@ -341,6 +391,7 @@ export async function getPromotionWorkspace(
             promoted: 0,
             repeated: 0,
             deferred: 0,
+            isReversed: reversedRunIds.has(runId),
           };
           grouped.set(runId, summary);
         }
@@ -362,6 +413,7 @@ export async function getPromotionWorkspace(
         classes,
         sections,
         policies,
+        stageConfigs,
         candidates,
         runs,
         permissions,
@@ -689,3 +741,239 @@ export async function executePromotionRun(
     client.release();
   }
 }
+
+export async function getPromotionRunDetails(
+  tenantSlug: string,
+  runId: string,
+): Promise<{
+  success: boolean;
+  data: PromotionRunDetailRow[];
+  isReversed: boolean;
+  error?: string;
+}> {
+  const authorization = await authorizeServerAction({
+    permission: 'students.records.view',
+    requestedTenantSlug: tenantSlug,
+  });
+
+  if (!authorization.ok) {
+    return { success: false, data: [], isReversed: false, error: authorization.error };
+  }
+
+  if (!UUID_PATTERN.test(runId)) {
+    return { success: false, data: [], isReversed: false, error: 'Invalid promotion run identifier.' };
+  }
+
+  const tenantId = authorization.target.tenantId;
+  if (!tenantId) {
+    return { success: false, data: [], isReversed: false, error: 'School not found.' };
+  }
+
+  try {
+    const pool = getPgPool();
+    if (!pool) {
+      return { success: false, data: [], isReversed: false, error: 'Database connection unavailable.' };
+    }
+
+    const res = await pool.query(
+      `SELECT sle.id AS event_id,
+              sle.student_id,
+              sle.event_type,
+              sle.from_status,
+              sle.to_status,
+              sle.reason,
+              sle.occurred_at,
+              s.admission_number,
+              COALESCE(p.full_name, TRIM(s.first_name || ' ' || s.last_name)) AS student_name,
+              ap.full_name AS actor_name
+         FROM public.student_lifecycle_events sle
+         JOIN public.students s ON s.id = sle.student_id AND s.tenant_id = sle.tenant_id
+         LEFT JOIN public.profiles p ON p.id = s.profile_id
+         LEFT JOIN public.profiles ap ON ap.id = sle.actor_id
+        WHERE sle.tenant_id = $1
+          AND sle.source_entity = 'promotion_run'
+          AND sle.source_id = $2
+        ORDER BY sle.occurred_at ASC, student_name ASC`,
+      [tenantId, runId],
+    );
+
+    const isReversed = res.rows.some((r: { event_type: string }) => r.event_type === 'promotion_reversed');
+    const data: PromotionRunDetailRow[] = res.rows.map((row: Record<string, unknown>) => {
+      const parsed = parsePromotionEventReason(row.reason ? String(row.reason) : null);
+      return {
+        eventId: String(row.event_id),
+        studentId: String(row.student_id),
+        studentName: String(row.student_name || 'Student'),
+        admissionNumber: row.admission_number ? String(row.admission_number) : null,
+        eventType: String(row.event_type),
+        fromStatus: String(row.from_status || 'active'),
+        toStatus: String(row.to_status || 'active'),
+        sourceClass: parsed.sourceClass,
+        targetClass: parsed.targetClass,
+        targetYear: parsed.targetYear,
+        automatedOutcome: parsed.automatedOutcome,
+        finalAction: parsed.finalAction,
+        note: parsed.note,
+        occurredAt: String(row.occurred_at),
+        actorName: row.actor_name ? String(row.actor_name) : null,
+      };
+    });
+
+    return { success: true, data, isReversed };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      data: [],
+      isReversed: false,
+      error: err instanceof Error ? err.message : 'Could not load promotion run details.',
+    };
+  }
+}
+
+export async function reversePromotionRun(
+  tenantSlug: string,
+  runId: string,
+  reason: string,
+): Promise<{
+  success: boolean;
+  reversedCount?: number;
+  error?: string;
+}> {
+  const authorization = await requireServerActionAuthorization({
+    permission: 'students.records.manage',
+    requestedTenantSlug: tenantSlug,
+  });
+
+  const tenantId = authorization.target.tenantId;
+  const actorId = authorization.authContext.actorId;
+  const trimmedReason = reason.trim();
+
+  if (!UUID_PATTERN.test(runId)) {
+    return { success: false, error: 'Invalid promotion run identifier.' };
+  }
+  if (!trimmedReason) {
+    return { success: false, error: 'A written justification reason is required to reverse a promotion run.' };
+  }
+
+  const pool = getPgPool();
+  if (!pool) {
+    return { success: false, error: 'Database connection unavailable.' };
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const eventsRes = await client.query(
+      `SELECT id, student_id, from_status, to_status, event_type, reason
+         FROM public.student_lifecycle_events
+        WHERE tenant_id = $1
+          AND source_entity = 'promotion_run'
+          AND source_id = $2
+        FOR UPDATE`,
+      [tenantId, runId],
+    );
+
+    if (eventsRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return { success: false, error: 'Promotion run not found for this school.' };
+    }
+
+    if (eventsRes.rows.some((r: { event_type: string }) => r.event_type === 'promotion_reversed')) {
+      await client.query('ROLLBACK');
+      return { success: false, error: 'This promotion run has already been reversed.' };
+    }
+
+    const originalEvents = eventsRes.rows.filter((r: { event_type: string }) =>
+      ['student_promoted', 'student_repeated', 'student_deferred'].includes(r.event_type),
+    );
+
+    let reversedCount = 0;
+    for (const ev of originalEvents) {
+      const studentId = String(ev.student_id);
+      const restoreStatus = String(ev.from_status || 'active');
+      const currentRes = await client.query(
+        'SELECT lifecycle_status FROM public.students WHERE id = $1 AND tenant_id = $2 FOR UPDATE',
+        [studentId, tenantId],
+      );
+      if (currentRes.rows.length === 0) continue;
+
+      const currentStatus = String(currentRes.rows[0].lifecycle_status || 'active');
+
+      // Mark the enrollment created by promotion/repeat as reversed without deleting history
+      if (ev.event_type === 'student_promoted' || ev.event_type === 'student_repeated') {
+        await client.query(
+          `UPDATE public.class_enrollments
+              SET is_current = false,
+                  enrollment_outcome = 'reversed'
+            WHERE tenant_id = $1
+              AND student_id = $2
+              AND COALESCE(is_current, true) = true`,
+          [tenantId, studentId],
+        );
+      }
+
+      // Restore the most recent closed source enrollment for this student (if any)
+      const prevEnrollRes = await client.query(
+        `SELECT id FROM public.class_enrollments
+          WHERE tenant_id = $1
+            AND student_id = $2
+            AND COALESCE(is_current, false) = false
+            AND enrollment_outcome IN ('promoted', 'repeated', 'deferred')
+          ORDER BY created_at DESC NULLS LAST, id DESC
+          LIMIT 1`,
+        [tenantId, studentId],
+      );
+      if (prevEnrollRes.rows.length > 0) {
+        await client.query(
+          `UPDATE public.class_enrollments
+              SET is_current = true,
+                  enrollment_outcome = NULL
+            WHERE id = $1 AND tenant_id = $2`,
+          [prevEnrollRes.rows[0].id, tenantId],
+        );
+      }
+
+      // Restore lifecycle status
+      await client.query(
+        `UPDATE public.students
+            SET lifecycle_status = $3,
+                lifecycle_updated_at = NOW()
+          WHERE id = $1 AND tenant_id = $2`,
+        [studentId, tenantId, restoreStatus],
+      );
+
+      // Append immutable reversal audit event — never delete original history
+      await client.query(
+        `INSERT INTO public.student_lifecycle_events (
+           tenant_id, student_id, from_status, to_status, event_type,
+           source_entity, source_id, reason, actor_id
+         ) VALUES ($1, $2, $3, $4, 'promotion_reversed', 'promotion_run', $5, $6, $7)`,
+        [
+          tenantId,
+          studentId,
+          currentStatus,
+          restoreStatus,
+          runId,
+          `Reversed ${ev.event_type} | reason:${trimmedReason.slice(0, 400)}`,
+          actorId,
+        ],
+      );
+      reversedCount += 1;
+    }
+
+    await client.query('COMMIT');
+    revalidatePath(`/${tenantSlug}/admin/students/promotions`);
+    revalidatePath(`/${tenantSlug}/admin/students`);
+    return { success: true, reversedCount };
+  } catch (err: unknown) {
+    await client.query('ROLLBACK');
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to reverse promotion run.',
+    };
+  } finally {
+    client.release();
+  }
+}
+

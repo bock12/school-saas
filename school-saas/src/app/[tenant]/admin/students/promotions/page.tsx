@@ -11,6 +11,7 @@ import {
   Clock,
   Download,
   Eye,
+  GraduationCap,
   History,
   Lock,
   Play,
@@ -20,12 +21,17 @@ import {
   ShieldAlert,
   SlidersHorizontal,
   TrendingUp,
+  Undo2,
   X,
 } from 'lucide-react';
 import {
   executePromotionRun,
+  getPromotionRunDetails,
   getPromotionWorkspace,
+  reversePromotionRun,
   type PromotionCandidateRow,
+  type PromotionRunDetailRow,
+  type PromotionRunSummary,
   type PromotionWorkspaceData,
 } from '@/lib/actions/promotions';
 import {
@@ -108,6 +114,7 @@ export default function PromotionsPage() {
     classes: [],
     sections: [],
     policies: [],
+    stageConfigs: [],
     candidates: [],
     runs: [],
     permissions: { canManage: false, canManagePolicies: false },
@@ -149,6 +156,16 @@ export default function PromotionsPage() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
 
+  const [runDetailTarget, setRunDetailTarget] = useState<PromotionRunSummary | null>(null);
+  const [runDetailRows, setRunDetailRows] = useState<PromotionRunDetailRow[]>([]);
+  const [runDetailLoading, setRunDetailLoading] = useState(false);
+  const [runDetailError, setRunDetailError] = useState<string | null>(null);
+
+  const [reverseTarget, setReverseTarget] = useState<PromotionRunSummary | null>(null);
+  const [reverseReason, setReverseReason] = useState('');
+  const [reversing, setReversing] = useState(false);
+  const [reverseError, setReverseError] = useState<string | null>(null);
+
   const loadWorkspace = useCallback(
     async (opts?: { yearId?: string; classId?: string; sectionId?: string }) => {
       if (!tenantSlug) return;
@@ -174,8 +191,12 @@ export default function PromotionsPage() {
         if (!opts?.classId && !sourceClassId && cls.length > 0) {
           const firstClass = cls[0];
           setSourceClassId(firstClass.id);
-          const nextClass = cls[1] || cls[0];
-          setTargetClassId((prev) => prev || nextClass.id);
+          const mappedStage = res.data.stageConfigs.find((sc) => sc.class_id === firstClass.id);
+          const suggestedClassId =
+            mappedStage && !mappedStage.is_terminal && mappedStage.next_class_id
+              ? mappedStage.next_class_id
+              : (cls[1] || cls[0]).id;
+          setTargetClassId((prev) => prev || suggestedClassId);
         }
 
         // Apply latest active promotion policy automatically if none chosen yet
@@ -240,6 +261,10 @@ export default function PromotionsPage() {
   const targetSections = useMemo(
     () => workspace.sections.filter((s) => s.class_id === targetClassId),
     [workspace.sections, targetClassId],
+  );
+  const currentStageConfig = useMemo(
+    () => workspace.stageConfigs.find((sc) => sc.class_id === sourceClassId) || null,
+    [workspace.stageConfigs, sourceClassId],
   );
 
   const evaluatedRows = useMemo(() => {
@@ -408,6 +433,60 @@ export default function PromotionsPage() {
       setConfirmError(err instanceof Error ? err.message : 'Unexpected error while executing promotion run.');
     } finally {
       setExecuting(false);
+    }
+  };
+
+  const openRunDetails = async (run: PromotionRunSummary) => {
+    setRunDetailTarget(run);
+    setRunDetailRows([]);
+    setRunDetailError(null);
+    setRunDetailLoading(true);
+    try {
+      const res = await getPromotionRunDetails(tenantSlug, run.runId);
+      if (res.success) {
+        setRunDetailRows(res.data);
+      } else {
+        setRunDetailError(res.error || 'Could not load promotion run details.');
+      }
+    } catch (err: unknown) {
+      setRunDetailError(err instanceof Error ? err.message : 'Unexpected error loading run details.');
+    } finally {
+      setRunDetailLoading(false);
+    }
+  };
+
+  const openReverseModal = (run: PromotionRunSummary) => {
+    setReverseTarget(run);
+    setReverseReason('');
+    setReverseError(null);
+  };
+
+  const handleConfirmReverse = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reverseTarget) return;
+    if (!reverseReason.trim()) {
+      setReverseError('Please enter a written justification reason.');
+      return;
+    }
+    setReversing(true);
+    setReverseError(null);
+    try {
+      const res = await reversePromotionRun(tenantSlug, reverseTarget.runId, reverseReason.trim());
+      if (res.success) {
+        setReverseTarget(null);
+        setReverseReason('');
+        setFeedback({
+          type: 'success',
+          message: `Promotion run reversed for ${res.reversedCount ?? 0} student(s). Original audit history remains preserved.`,
+        });
+        await loadWorkspace({ yearId: sourceYearId, classId: sourceClassId, sectionId: sourceSectionId });
+      } else {
+        setReverseError(res.error || 'Could not reverse promotion run.');
+      }
+    } catch (err: unknown) {
+      setReverseError(err instanceof Error ? err.message : 'Unexpected error reversing promotion run.');
+    } finally {
+      setReversing(false);
     }
   };
 
@@ -593,6 +672,11 @@ export default function PromotionsPage() {
                     const v = e.target.value;
                     setSourceClassId(v);
                     setSourceSectionId('');
+                    const mapped = workspace.stageConfigs.find((sc) => sc.class_id === v);
+                    if (mapped && !mapped.is_terminal && mapped.next_class_id) {
+                      setTargetClassId(mapped.next_class_id);
+                      setTargetSectionId('');
+                    }
                     void loadWorkspace({ yearId: sourceYearId, classId: v, sectionId: '' });
                   }}
                   className={INPUT_CLS}
@@ -673,6 +757,46 @@ export default function PromotionsPage() {
                 </select>
               </div>
             </div>
+
+            {currentStageConfig && (
+              <div
+                className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg border text-xs ${
+                  currentStageConfig.is_terminal
+                    ? 'border-violet-500/30 bg-violet-500/10 text-violet-200'
+                    : 'border-sky-500/25 bg-sky-500/10 text-sky-200'
+                }`}
+              >
+                <div className="flex items-start sm:items-center gap-2">
+                  <GraduationCap className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" />
+                  {currentStageConfig.is_terminal ? (
+                    <span>
+                      <strong>{currentStageConfig.display_name}</strong> ({currentStageConfig.stage_code}) is configured as a{' '}
+                      <strong>terminal graduation stage</strong>. Graduating students should be finalized in Graduation Sessions rather than promoted to another class.
+                    </span>
+                  ) : (
+                    <span>
+                      Stage Map: <strong>{currentStageConfig.display_name}</strong> ({currentStageConfig.stage_code})
+                      {currentStageConfig.next_class_name ? (
+                        <>
+                          {' '}→ suggested next class: <strong>{currentStageConfig.next_class_name}</strong>
+                        </>
+                      ) : (
+                        ' · No next class mapped yet.'
+                      )}
+                      {currentStageConfig.is_completion_point ? ' · Milestone completion point' : ''}
+                    </span>
+                  )}
+                </div>
+                {currentStageConfig.is_terminal && (
+                  <Link
+                    href={`/${tenantSlug}/admin/students/graduation`}
+                    className="inline-flex items-center gap-1 font-semibold text-violet-200 hover:underline whitespace-nowrap"
+                  >
+                    Open Graduation Console <ArrowRight className="w-3.5 h-3.5" />
+                  </Link>
+                )}
+              </div>
+            )}
 
             {showRulePanel && (
               <div className="pt-3 border-t border-[hsl(var(--border))] space-y-3">
@@ -1100,10 +1224,10 @@ export default function PromotionsPage() {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[680px]">
+              <table className="w-full min-w-[820px]">
                 <thead>
                   <tr className="border-b border-[hsl(var(--border))]">
-                    {['Executed', 'Target Year', 'Route', 'Total', 'Promoted', 'Repeated', 'Deferred', 'Executed By'].map((h) => (
+                    {['Executed', 'Target Year', 'Route', 'Total', 'Promoted', 'Repeated', 'Deferred', 'Status', 'Executed By', 'Actions'].map((h) => (
                       <th key={h} className="text-left text-[11px] font-medium text-[hsl(var(--text-tertiary))] uppercase tracking-wider px-3 py-2.5 whitespace-nowrap">
                         {h}
                       </th>
@@ -1134,8 +1258,39 @@ export default function PromotionsPage() {
                       <td className="px-3 py-3 text-xs font-semibold text-violet-300">
                         {run.deferred}
                       </td>
+                      <td className="px-3 py-3">
+                        {run.isReversed ? (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/25">
+                            Reversed
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/25">
+                            Committed
+                          </span>
+                        )}
+                      </td>
                       <td className="px-3 py-3 text-xs text-[hsl(var(--text-tertiary))]">
                         {run.actorName || 'Administrator'}
+                      </td>
+                      <td className="px-3 py-3">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void openRunDetails(run)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))]"
+                          >
+                            <Eye className="w-3 h-3" /> Details
+                          </button>
+                          {workspace.permissions.canManage && !run.isReversed && (
+                            <button
+                              type="button"
+                              onClick={() => openReverseModal(run)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold bg-rose-500/15 text-rose-300 hover:bg-rose-500/25"
+                            >
+                              <Undo2 className="w-3 h-3" /> Reverse
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -1349,6 +1504,148 @@ export default function PromotionsPage() {
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Run Drill-Down Modal */}
+      {runDetailTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-2 sm:p-4"
+          onClick={() => setRunDetailTarget(null)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            className="glass-card w-full max-w-3xl max-h-[calc(100dvh-1rem)] sm:max-h-[85dvh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-4 border-b border-[hsl(var(--border))] shrink-0">
+              <div>
+                <h3 className="text-sm font-bold text-[hsl(var(--text-primary))]">
+                  Promotion Run Details — {runDetailTarget.sourceClass} → {runDetailTarget.targetClass}
+                </h3>
+                <p className="text-[11px] text-[hsl(var(--text-tertiary))]">
+                  Target Year: {runDetailTarget.targetYear} · {new Date(runDetailTarget.executedAt).toLocaleString()}
+                  {runDetailTarget.isReversed ? ' · Reversed' : ''}
+                </p>
+              </div>
+              <button type="button" onClick={() => setRunDetailTarget(null)}>
+                <X className="w-4 h-4 text-[hsl(var(--text-tertiary))]" />
+              </button>
+            </div>
+            <div className="p-5 overflow-y-auto space-y-3 text-xs">
+              {runDetailLoading ? (
+                <p className="py-8 text-center text-[hsl(var(--text-tertiary))]">Loading student transition log…</p>
+              ) : runDetailError ? (
+                <div role="alert" className="px-3 py-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300">
+                  {runDetailError}
+                </div>
+              ) : runDetailRows.length === 0 ? (
+                <p className="py-8 text-center text-[hsl(var(--text-tertiary))]">No lifecycle events recorded for this run.</p>
+              ) : (
+                <div className="overflow-x-auto border border-[hsl(var(--border))] rounded-lg">
+                  <table className="w-full min-w-[640px] text-xs">
+                    <thead>
+                      <tr className="bg-[hsl(var(--bg-tertiary))] border-b border-[hsl(var(--border))]">
+                        {['Student', 'Event', 'Status Change', 'Action / Outcome', 'Note', 'Recorded'].map((h) => (
+                          <th key={h} className="text-left px-3 py-2 text-[10px] uppercase text-[hsl(var(--text-tertiary))] whitespace-nowrap">
+                            {h}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {runDetailRows.map((ev) => (
+                        <tr key={ev.eventId} className="border-b border-[hsl(var(--border)/0.5)] last:border-0">
+                          <td className="px-3 py-2">
+                            <div className="font-semibold text-[hsl(var(--text-primary))]">{ev.studentName}</div>
+                            <div className="text-[10px] text-[hsl(var(--text-tertiary))]">{ev.admissionNumber || '—'}</div>
+                          </td>
+                          <td className="px-3 py-2 text-[hsl(var(--text-secondary))] whitespace-nowrap">{ev.eventType}</td>
+                          <td className="px-3 py-2 text-[hsl(var(--text-secondary))] whitespace-nowrap">
+                            {ev.fromStatus} → {ev.toStatus}
+                          </td>
+                          <td className="px-3 py-2 text-[hsl(var(--text-primary))] whitespace-nowrap">
+                            {ev.finalAction} ({ev.automatedOutcome})
+                          </td>
+                          <td className="px-3 py-2 text-[hsl(var(--text-tertiary))] max-w-[200px] truncate" title={ev.note || ''}>
+                            {ev.note || '—'}
+                          </td>
+                          <td className="px-3 py-2 text-[hsl(var(--text-tertiary))] whitespace-nowrap">
+                            {new Date(ev.occurredAt).toLocaleString()}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Reverse Promotion Run Modal */}
+      {reverseTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-2 sm:p-4"
+          onClick={() => !reversing && setReverseTarget(null)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            className="glass-card w-full max-w-md max-h-[calc(100dvh-1rem)] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-4 border-b border-[hsl(var(--border))]">
+              <div>
+                <h3 className="text-sm font-bold text-[hsl(var(--text-primary))]">
+                  Reverse Promotion Run
+                </h3>
+                <p className="text-[11px] text-[hsl(var(--text-tertiary))]">
+                  {reverseTarget.sourceClass} → {reverseTarget.targetClass} ({reverseTarget.total} students)
+                </p>
+              </div>
+              <button type="button" disabled={reversing} onClick={() => setReverseTarget(null)}>
+                <X className="w-4 h-4 text-[hsl(var(--text-tertiary))]" />
+              </button>
+            </div>
+            <form onSubmit={(e) => void handleConfirmReverse(e)} className="p-5 space-y-4 overflow-y-auto text-xs">
+              {reverseError && (
+                <div role="alert" className="flex items-start gap-2 px-3 py-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300">
+                  <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{reverseError}</span>
+                </div>
+              )}
+              <p className="text-[hsl(var(--text-secondary))]">
+                This restores students&apos; prior enrollments and lifecycle statuses while appending an immutable{' '}
+                <strong>promotion_reversed</strong> entry to the audit trail. Original marks and history are never deleted.
+              </p>
+              <div>
+                <label className={LABEL_CLS}>Reversal Reason *</label>
+                <textarea
+                  rows={3}
+                  required
+                  value={reverseReason}
+                  onChange={(e) => setReverseReason(e.target.value)}
+                  placeholder="Explain why this promotion batch is being reversed (required for audit log)."
+                  className={INPUT_CLS}
+                />
+              </div>
+              <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2 border-t border-[hsl(var(--border))]">
+                <button type="button" disabled={reversing} onClick={() => setReverseTarget(null)} className={BTN_SECONDARY_CLS}>
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={reversing}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-500 transition-colors disabled:opacity-50"
+                >
+                  {reversing ? 'Reversing…' : 'Confirm Reversal'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
