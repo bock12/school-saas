@@ -297,12 +297,12 @@ test('academic calendar has no arbitrary tenant fallback or module-level admin c
 test('academic calendar reads use authenticated RLS and never seed through privileged writes', () => {
   const source = read('src/app/actions/academic-calendar.ts');
   const start = source.indexOf('export async function getAcademicCalendarEvents(');
-  const end = source.indexOf('/**\\n * Create a new calendar event', start);
+  const end = source.indexOf('Create a new calendar event', start);
   assert.ok(start >= 0 && end > start, 'getAcademicCalendarEvents must exist');
   const body = source.slice(start, end);
-  assert.match(body, /supabase\\.auth\\.getUser\\(\\)/, 'calendar reads must require an authenticated session');
-  assert.match(body, /from\\('academic_calendar_events'\\)/, 'calendar reads must use the session Supabase client');
+  assert.ok(body.includes('supabase.auth.getUser()'), 'calendar reads must require an authenticated session');
+  assert.ok(body.includes(".from('academic_calendar_events')"), 'calendar reads must use the session Supabase client');
   assert.doesNotMatch(body, /getPgPool\\(|createAdminClient\\(|INSERT INTO/i, 'calendar reads must not access privileged DB paths or seed rows');
-  assert.match(source, /permission: 'calendar\\.events\\.manage'/, 'calendar mutations must use the dedicated canonical permission');
-  assert.doesNotMatch(source, /permission: 'curriculum\\.version\\.create'/, 'calendar mutations must not reuse curriculum permissions');
+  assert.ok(source.includes("permission: 'calendar.events.manage'"), 'calendar mutations must use the dedicated canonical permission');
+  assert.ok(!source.includes("permission: 'curriculum.version.create'"), 'calendar mutations must not reuse curriculum permissions');
 });
