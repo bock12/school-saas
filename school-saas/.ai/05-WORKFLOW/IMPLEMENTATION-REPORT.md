@@ -3576,3 +3576,39 @@ Total Security Tests: 17 passed / 17
 
 **Next Step:** Human / Supervisory Merge Authorization for TASK-0007 Phase 3C Cohort 4.
 
+
+
+## TASK-0007 Phase 3D-2 — Post-merge remediation and Issue #31 verification continuation
+**Date:** 2026-12-21  
+**Status:** PR #42 merged; Issue #31 remains OPEN; PR #43 behavioral-verification slice in progress  
+**Authority:** Owner explicitly authorized the PR #42 merge exception while accepting the outstanding behavioral-verification risk. This exception did not waive the Issue #31 acceptance criteria or clear Cohort 3D-3.
+
+### Merged remediation — PR #42
+- Repository: `bock12/school-saas`; target branch: `main`.
+- PR: https://github.com/bock12/school-saas/pull/42
+- Merge commit: `5b62666be0b219d7c0822221da38b394cf5de311`.
+- Dedicated `calendar.events.manage` permission and migration `060_calendar_events_permission.sql` added; calendar mutations no longer reuse the curriculum permission.
+- Calendar reads use the authenticated Supabase session client, remove privileged PostgreSQL fallback, and do not seed rows from a read action.
+- Subject offering actions now authorize before privileged access, use the trusted authorization tenant, tenant-scope related joins/prechecks/workload queries, and validate related-record ownership.
+- PapaParse upgraded to 5.7.1.
+- On PR #42 head `b0b220b`, the primary CI job (typecheck, security tests, production dependency audit, production build), CodeQL, and Dependency Review passed; the separate repository-wide lint baseline failed. The merge commit's push CI primary job and CodeQL subsequently passed; lint baseline remained failing. No live database migration was executed.
+
+### Issue #31 continuation — PR #43 (not merged)
+- PR: https://github.com/bock12/school-saas/pull/43
+- Branch: `security/task-0007-issue-31-behavioral-verification`.
+- Current reviewed head at report time: `ca3331732ecf93a8e374542f42bb5dbe29f029d9`.
+- Extracted the shared authorization decision logic into a `server-only` dependency-injectable core. Production wrappers still create the request-scoped Supabase client and bind canonical server resolvers; callers cannot provide a client.
+- Added behavioral tests for unauthenticated, inactive, insufficient-permission, missing-tenant, forged-tenant, foreign-resource, missing-resource, and authorized same-tenant cases. Denial tests assert protected work is not reached after the awaited guard.
+- Extracted `assertTenantOwnedRecords` into a server-only helper used by offering actions; added tests for same-tenant pass, foreign-tenant denial, missing optional IDs, and SQL parameterization.
+- Strengthened static contract checks for calendar mutation permission/guard ordering and offering action authorization ordering.
+- Static review of `040_academic_calendar_events.sql` confirms RLS is enabled, tenant users have tenant-scoped SELECT, and admin-role users have the management policy. Runtime two-tenant RLS/action integration proof remains outstanding.
+- Dependency Review passed on head `ca3331732ecf93a8e374542f42bb5dbe29f029d9`. CI and CodeQL were in progress at report time; no result is claimed until completed.
+
+### Remaining acceptance criteria / gate
+- Invoke exported calendar and offering Server Actions through action-level behavioral tests; prove unauthenticated, insufficient permission, forged tenant, foreign tenant, and foreign related-ID denial.
+- Prove denied action paths never reach privileged PostgreSQL/service-role operations; existing protected-action harness is not a substitute for end-to-end action invocation.
+- Complete safe schema review for composite tenant foreign keys/constraints and run tenant RLS integration tests only against a disposable PostgreSQL/Supabase test environment. No live database testing or migration is authorized by this report.
+- Complete final CI/typecheck/security tests/audit/build/CodeQL review; record lint baseline separately.
+- Finish review evidence, update task queue/control state, and explicitly approve or reject Cohort 3D-3.
+
+**Decision:** Issue #31 remains OPEN. Cohort 3D-3 and GRAD-001 remain BLOCKED. PR #43 must not be merged as a substitute for the complete gate.
