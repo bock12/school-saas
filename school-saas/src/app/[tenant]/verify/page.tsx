@@ -67,7 +67,7 @@ export default async function PublicCertificateVerifyPage({
             <XCircle className="w-8 h-8 mx-auto text-rose-400" />
             <p className="text-sm font-semibold text-rose-300">No Matching Certificate Found</p>
             <p className="text-xs text-[hsl(var(--text-secondary))]">
-              Check the exact code and ensure you are verifying on the issuing school&apos;s page.
+              Check the exact code and ensure you are verifying on the issuing school's page.
             </p>
           </div>
         )}

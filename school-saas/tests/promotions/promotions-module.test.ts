@@ -246,8 +246,26 @@ describe('Promotion Engine — Evaluator, RBAC, Safety & Live DB Wiring', () => 
     assert.match(portalAction, /pa\.profile_id\s*=\s*\$2/);
     assert.match(portalAction, /student_parents/);
 
-    assert.equal(fs.existsSync(path.join(ROOT, 'src/app/[tenant]/student/graduation/page.tsx')), true);
-    assert.equal(fs.existsSync(path.join(ROOT, 'src/app/[tenant]/parent/graduation/page.tsx')), true);
+    const tenantRoutes = [
+      'src/app/[tenant]/student/graduation/page.tsx',
+      'src/app/[tenant]/parent/graduation/page.tsx',
+      'src/app/[tenant]/verify/page.tsx',
+    ];
+    for (const route of tenantRoutes) {
+      assert.equal(fs.existsSync(path.join(ROOT, route)), true, `Missing tenant route: ${route}`);
+    }
+    const encodedRouteArtifacts = [
+      'src/app/%5Btenant%5D/student/graduation/page.tsx',
+      'src/app/%5Btenant%5D/parent/graduation/page.tsx',
+      'src/app/%5Btenant%5D/verify/page.tsx',
+      'src/app/%5Btenant%5D/admin/academics/graduation-rules/page.tsx',
+      'src/app/%5Btenant%5D/admin/students/graduation/page.tsx',
+      'src/app/%5Btenant%5D/admin/students/promotions/page.tsx',
+    ];
+    for (const route of encodedRouteArtifacts) {
+      assert.equal(fs.existsSync(path.join(ROOT, route)), false, `Unexpected encoded route artifact: ${route}`);
+    }
+
     assert.match(read('src/components/tenant/student-sidebar.tsx'), /\/student\/graduation/);
     assert.match(read('src/components/tenant/parent-sidebar.tsx'), /\/graduation/);
     assert.match(read('src/app/globals.css'), /@media print/);
