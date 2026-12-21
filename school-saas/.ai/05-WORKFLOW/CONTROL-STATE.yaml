@@ -10,10 +10,10 @@ active_task:
   id: TASK-0007-PHASE-3D-COHORT-2
   parent_task: TASK-0007
   status: ACTIVE
-  title: "Phase 3D Cohort 3D-2: remediation and post-merge verification"
-  branch: security/task-0007-cohort-3d-2-remediation
+  title: "Phase 3D Cohort 3D-2: post-merge authorization verification (Issue #31)"
+  branch: security/task-0007-issue-31-behavioral-verification
   target_migration: null
-  canonical_permissions: 47
+  canonical_permissions: 68
 last_completed_task:
   id: TASK-0007-PHASE-3D-COHORT-1
   status: MERGED_ON_MAIN
@@ -92,3 +92,5 @@ protocol:
     - COMPLETED
 
 # Updated 2026-12-19: current TypeScript registry verified at 47 permissions; earlier 46 count is historical.
+
+# Updated 2026-12-21: PR #42 merged to main; Issue #31 remains active and PR #43 tracks behavioral verification.
