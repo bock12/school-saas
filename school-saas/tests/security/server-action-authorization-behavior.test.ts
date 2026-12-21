@@ -135,10 +135,9 @@ test('authorized same-tenant school administrators proceed to protected work', a
   assert.deepEqual(h.counts(), { contextCalls: 1, targetCalls: 1, privilegedCalls: 1 });
 });
 
-
 test('inactive accounts are denied before target resolution or protected work', async () => {
   const h = harness({ authContext: context({ isActive: false }) });
-  await assert.rejects(h.runProtectedAction(tenantOptions), /User account is deactivated/);
+  await assert.rejects(h.runProtectedAction(tenantOptions), /User account is inactive/);
   assert.deepEqual(h.counts(), { contextCalls: 1, targetCalls: 0, privilegedCalls: 0 });
 });
 
