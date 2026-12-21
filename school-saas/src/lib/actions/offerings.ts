@@ -584,6 +584,11 @@ export async function getTeacherWorkload(
     const pool = getPgPool();
     if (!pool) return { success: false, error: 'Database unavailable.' };
 
+    await assertTenantOwnedRecords(pool, tenantId, [
+      { table: 'teachers', id: teacherId, label: 'Teacher' },
+      { table: 'academic_years', id: academicYearId, label: 'Academic year' },
+    ]);
+
     const res = await pool.query(
       `SELECT
           COALESCE(SUM(periods_per_week), 0) AS total_periods,
@@ -626,6 +631,11 @@ export async function getAllocationMatrix(
 
     const pool = getPgPool();
     if (!pool) return { success: false, data: [], sections: [], error: 'Database unavailable.' };
+
+    await assertTenantOwnedRecords(pool, tenantId, [
+      { table: 'academic_years', id: academicYearId, label: 'Academic year' },
+      { table: 'terms', id: termId, label: 'Term' },
+    ]);
 
     // Get all sections for this tenant/year
     const sectionsRes = await pool.query(
@@ -748,6 +758,10 @@ export async function getTeacherQualifications(
 
     const pool = getPgPool();
     if (!pool) return { success: false, data: [], error: 'Database unavailable.' };
+
+    await assertTenantOwnedRecords(pool, tenantId, [
+      { table: 'teachers', id: teacherId, label: 'Teacher' },
+    ]);
 
     const res = await pool.query(
       `SELECT tsq.subject_id, s.name AS subject_name, tsq.qualification_level, tsq.is_primary
