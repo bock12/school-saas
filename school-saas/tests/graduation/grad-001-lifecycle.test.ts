@@ -184,16 +184,18 @@ describe('GRAD-001 — Hybrid Eligibility, Lifecycle Separation & Migration 055'
     };
 
     const sql056 = read('supabase/migrations/056_alumni_network_module.sql');
+    const sql057 = read('supabase/migrations/057_medical_health_module.sql');
     const allSeeded = new Set([
       ...extractKeys(sql047),
       ...extractKeys(sql054),
       ...extractKeys(sql055),
       ...extractKeys(sql056),
+      ...extractKeys(sql057),
     ]);
     assert.deepEqual(
       [...allSeeded].sort(),
       [...CANONICAL_PERMISSIONS].sort(),
-      '047 + 054 + 055 + 056 permissions_catalog seed must match all 59 CANONICAL_PERMISSIONS exactly',
+      '047 + 054 + 055 + 056 + 057 permissions_catalog seed must match all 63 CANONICAL_PERMISSIONS exactly',
     );
 
     // Alumni table is explicitly deferred

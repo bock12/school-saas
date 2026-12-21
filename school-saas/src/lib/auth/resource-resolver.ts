@@ -504,6 +504,126 @@ export async function resolveTrustedAlumniDonationTarget(
   return createTrustedTarget({ tenantId: data.tenant_id });
 }
 
+/**
+ * Resolves authoritative student facts from public.students.
+ */
+export async function resolveTrustedStudentTarget(
+  supabase: SupabaseClient,
+  studentId: string
+): Promise<TrustedResourceTarget> {
+  if (!studentId || typeof studentId !== 'string') {
+    throw new ResourceResolutionError('Student ID must be a non-empty string.');
+  }
+  const { data, error } = await supabase
+    .from('students')
+    .select('id, tenant_id')
+    .eq('id', studentId)
+    .maybeSingle();
+  if (error) throw new ResourceResolutionError(`Database error resolving student: ${error.message}`);
+  if (!data) throw new ResourceNotFoundError('student', studentId);
+  return createTrustedTarget({ tenantId: data.tenant_id });
+}
+
+/**
+ * Resolves authoritative student health profile facts from public.student_health_profiles.
+ */
+export async function resolveTrustedHealthProfileTarget(
+  supabase: SupabaseClient,
+  profileId: string
+): Promise<TrustedResourceTarget> {
+  if (!profileId || typeof profileId !== 'string') {
+    throw new ResourceResolutionError('Health profile ID must be a non-empty string.');
+  }
+  const { data, error } = await supabase
+    .from('student_health_profiles')
+    .select('id, tenant_id')
+    .eq('id', profileId)
+    .maybeSingle();
+  if (error) throw new ResourceResolutionError(`Database error resolving health profile: ${error.message}`);
+  if (!data) throw new ResourceNotFoundError('health_profile', profileId);
+  return createTrustedTarget({ tenantId: data.tenant_id });
+}
+
+/**
+ * Resolves authoritative student allergy facts from public.student_allergies.
+ */
+export async function resolveTrustedStudentAllergyTarget(
+  supabase: SupabaseClient,
+  allergyId: string
+): Promise<TrustedResourceTarget> {
+  if (!allergyId || typeof allergyId !== 'string') {
+    throw new ResourceResolutionError('Allergy ID must be a non-empty string.');
+  }
+  const { data, error } = await supabase
+    .from('student_allergies')
+    .select('id, tenant_id')
+    .eq('id', allergyId)
+    .maybeSingle();
+  if (error) throw new ResourceResolutionError(`Database error resolving student allergy: ${error.message}`);
+  if (!data) throw new ResourceNotFoundError('student_allergy', allergyId);
+  return createTrustedTarget({ tenantId: data.tenant_id });
+}
+
+/**
+ * Resolves authoritative clinic visit facts from public.clinic_visits.
+ */
+export async function resolveTrustedClinicVisitTarget(
+  supabase: SupabaseClient,
+  visitId: string
+): Promise<TrustedResourceTarget> {
+  if (!visitId || typeof visitId !== 'string') {
+    throw new ResourceResolutionError('Clinic visit ID must be a non-empty string.');
+  }
+  const { data, error } = await supabase
+    .from('clinic_visits')
+    .select('id, tenant_id')
+    .eq('id', visitId)
+    .maybeSingle();
+  if (error) throw new ResourceResolutionError(`Database error resolving clinic visit: ${error.message}`);
+  if (!data) throw new ResourceNotFoundError('clinic_visit', visitId);
+  return createTrustedTarget({ tenantId: data.tenant_id });
+}
+
+/**
+ * Resolves authoritative student medication facts from public.student_medications.
+ */
+export async function resolveTrustedStudentMedicationTarget(
+  supabase: SupabaseClient,
+  medicationId: string
+): Promise<TrustedResourceTarget> {
+  if (!medicationId || typeof medicationId !== 'string') {
+    throw new ResourceResolutionError('Medication ID must be a non-empty string.');
+  }
+  const { data, error } = await supabase
+    .from('student_medications')
+    .select('id, tenant_id')
+    .eq('id', medicationId)
+    .maybeSingle();
+  if (error) throw new ResourceResolutionError(`Database error resolving student medication: ${error.message}`);
+  if (!data) throw new ResourceNotFoundError('student_medication', medicationId);
+  return createTrustedTarget({ tenantId: data.tenant_id });
+}
+
+/**
+ * Resolves authoritative student immunization facts from public.student_immunizations.
+ */
+export async function resolveTrustedStudentImmunizationTarget(
+  supabase: SupabaseClient,
+  immunizationId: string
+): Promise<TrustedResourceTarget> {
+  if (!immunizationId || typeof immunizationId !== 'string') {
+    throw new ResourceResolutionError('Immunization ID must be a non-empty string.');
+  }
+  const { data, error } = await supabase
+    .from('student_immunizations')
+    .select('id, tenant_id')
+    .eq('id', immunizationId)
+    .maybeSingle();
+  if (error) throw new ResourceResolutionError(`Database error resolving student immunization: ${error.message}`);
+  if (!data) throw new ResourceNotFoundError('student_immunization', immunizationId);
+  return createTrustedTarget({ tenantId: data.tenant_id });
+}
+
 export type SupportedResourceType =
   | 'tenant'
   | 'exam_session'
@@ -519,7 +639,13 @@ export type SupportedResourceType =
   | 'alumni_profile'
   | 'alumni_request'
   | 'alumni_event'
-  | 'alumni_donation';
+  | 'alumni_donation'
+  | 'student'
+  | 'health_profile'
+  | 'student_allergy'
+  | 'clinic_visit'
+  | 'student_medication'
+  | 'student_immunization';
 
 /**
  * Unified dispatcher to resolve an authoritative TrustedResourceTarget
@@ -560,6 +686,18 @@ export async function resolveTrustedResourceTarget(
       return resolveTrustedAlumniEventTarget(supabase, request.id);
     case 'alumni_donation':
       return resolveTrustedAlumniDonationTarget(supabase, request.id);
+    case 'student':
+      return resolveTrustedStudentTarget(supabase, request.id);
+    case 'health_profile':
+      return resolveTrustedHealthProfileTarget(supabase, request.id);
+    case 'student_allergy':
+      return resolveTrustedStudentAllergyTarget(supabase, request.id);
+    case 'clinic_visit':
+      return resolveTrustedClinicVisitTarget(supabase, request.id);
+    case 'student_medication':
+      return resolveTrustedStudentMedicationTarget(supabase, request.id);
+    case 'student_immunization':
+      return resolveTrustedStudentImmunizationTarget(supabase, request.id);
     default:
       throw new ResourceResolutionError(`Unsupported resource type: ${(request as any).type}`);
   }

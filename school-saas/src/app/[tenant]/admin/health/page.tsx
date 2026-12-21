@@ -1,116 +1,326 @@
-import { Stethoscope, Plus, AlertTriangle, Heart, Pill, Syringe, User, Calendar, FileText } from 'lucide-react';
+'use client';
 
-const clinicVisits = [
-  { id: '1', student: 'David Okafor', grade: 'Grade 11', complaint: 'Headache and fever', nurse: 'Nurse Mary Amponsah', date: 'Jul 2, 2026', time: '10:30 AM', action: 'Paracetamol prescribed, rest recommended', status: 'treated' },
-  { id: '2', student: 'Sarah Williams', grade: 'Grade 7', complaint: 'Stomach ache', nurse: 'Nurse Mary Amponsah', date: 'Jul 2, 2026', time: '2:15 PM', action: 'Under observation', status: 'observation' },
-  { id: '3', student: 'Michael Chen', grade: 'Grade 10', complaint: 'Sprained ankle during PE', nurse: 'Nurse Mary Amponsah', date: 'Jul 1, 2026', time: '11:00 AM', action: 'First aid applied, parent notified', status: 'treated' },
-  { id: '4', student: 'James Nguyen', grade: 'Grade 12', complaint: 'Asthma attack', nurse: 'Nurse Mary Amponsah', date: 'Jun 30, 2026', time: '9:45 AM', action: 'Inhaler administered, referred to hospital', status: 'referred' },
-];
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useParams } from 'next/navigation';
+import {
+  AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
+  HeartPulse,
+  Pill,
+  RefreshCw,
+  Stethoscope,
+  Syringe,
+  X,
+} from 'lucide-react';
+import {
+  getHealthOverview,
+  type HealthOverviewData,
+} from '@/lib/actions/health';
+import { isDateExpired, isDateExpiringSoon } from '@/lib/health/validation';
+import { HealthProfilesTab } from './_components/health-profiles-tab';
+import { HealthVisitsTab } from './_components/health-visits-tab';
+import { HealthMedicationsTab } from './_components/health-medications-tab';
+import { HealthImmunizationsTab } from './_components/health-immunizations-tab';
+import { BTN_SECONDARY_CLS } from './_components/health-shared';
 
-const medicalRecords = [
-  { student: 'Fatima Hassan', condition: 'Asthma', medication: 'Salbutamol Inhaler', allergy: 'Penicillin', bloodGroup: 'O+' },
-  { student: 'Emmanuel Adeyemi', condition: 'Epilepsy', medication: 'Carbamazepine', allergy: 'None', bloodGroup: 'A+' },
-  { student: 'Priya Sharma', condition: 'Diabetes Type 1', medication: 'Insulin', allergy: 'Sulfa drugs', bloodGroup: 'B+' },
-];
+type HealthTab = 'profiles' | 'visits' | 'medications' | 'immunizations';
 
-const statusConfig: Record<string, { color: string; bg: string }> = {
-  treated: { color: 'text-emerald-400', bg: 'bg-emerald-500/10 border-emerald-500/20' },
-  observation: { color: 'text-amber-400', bg: 'bg-amber-500/10 border-amber-500/20' },
-  referred: { color: 'text-red-400', bg: 'bg-red-500/10 border-red-500/20' },
+const EMPTY_OVERVIEW: HealthOverviewData = {
+  students: [],
+  profiles: [],
+  allergies: [],
+  visits: [],
+  medications: [],
+  administrationLogs: [],
+  immunizations: [],
+  studentsWithoutProfileCount: 0,
 };
 
-export default function HealthPage() {
+export default function HealthCenterPage() {
+  const params = useParams<{ tenant: string }>();
+  const tenantSlug = typeof params?.tenant === 'string' ? params.tenant : '';
+
+  const [activeTab, setActiveTab] = useState<HealthTab>('profiles');
+  const [data, setData] = useState<HealthOverviewData>(EMPTY_OVERVIEW);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(
+    null,
+  );
+
+  const loadOverview = useCallback(
+    async (isBackground = false) => {
+      if (!tenantSlug) return;
+      if (isBackground) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
+      }
+      setLoadError(null);
+
+      const res = await getHealthOverview(tenantSlug);
+      if (res.success && res.data) {
+        setData(res.data);
+      } else {
+        setLoadError(res.error || 'Unable to load Medical & Health Center records.');
+      }
+
+      setLoading(false);
+      setRefreshing(false);
+    },
+    [tenantSlug],
+  );
+
+  useEffect(() => {
+    void loadOverview(false);
+  }, [loadOverview]);
+
+  const handleFeedback = useCallback((type: 'success' | 'error', message: string) => {
+    setFeedback({ type, message });
+  }, []);
+
+  const metrics = useMemo(() => {
+    const activeAlerts = data.profiles.filter(
+      (p) => p.has_medical_alert || p.severe_allergy_count > 0,
+    ).length;
+    const underObservation = data.visits.filter((v) => v.disposition === 'observation').length;
+    const referredVisits = data.visits.filter((v) => v.disposition === 'referred').length;
+    const expiringMeds = data.medications.filter(
+      (m) => m.is_active && (isDateExpired(m.expires_on) || isDateExpiringSoon(m.expires_on, 30)),
+    ).length;
+    const overdueImm = data.immunizations.filter((i) => i.status === 'overdue').length;
+
+    return {
+      activeAlerts,
+      underObservation,
+      referredVisits,
+      expiringMeds,
+      overdueImm,
+    };
+  }, [data]);
+
+  const tabs: Array<{
+    id: HealthTab;
+    label: string;
+    count: number;
+    icon: typeof HeartPulse;
+  }> = [
+    { id: 'profiles', label: 'Profiles & Allergies', count: data.profiles.length, icon: HeartPulse },
+    { id: 'visits', label: 'Clinic Visits', count: data.visits.length, icon: Stethoscope },
+    { id: 'medications', label: 'Medications', count: data.medications.filter((m) => m.is_active).length, icon: Pill },
+    { id: 'immunizations', label: 'Immunizations', count: data.immunizations.length, icon: Syringe },
+  ];
+
   return (
-    <div className="space-y-6 max-w-[1600px]">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+    <div className="space-y-6 max-w-[1600px] animate-fade-in">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-[hsl(var(--text-primary))]">Health Center</h1>
-          <p className="text-sm text-[hsl(var(--text-secondary))] mt-1">Clinic visits, medical records and student health management</p>
+          <h1 className="text-2xl font-bold text-[hsl(var(--text-primary))]">
+            Medical &amp; Health Center
+          </h1>
+          <p className="text-sm text-[hsl(var(--text-secondary))] mt-1">
+            Confidential student health profiles, allergy alerts, clinic visits, medications, and immunization tracking.
+          </p>
         </div>
-        <button className="flex items-center gap-2 px-4 py-2 rounded-lg bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-sm font-medium hover:opacity-90 transition-opacity w-fit">
-          <Plus className="w-4 h-4" />Record Visit
+        <button
+          type="button"
+          onClick={() => void loadOverview(true)}
+          disabled={loading || refreshing}
+          className={BTN_SECONDARY_CLS}
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+          Refresh
         </button>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        {[
-          { label: 'Visits Today', value: clinicVisits.filter(v => v.date === 'Jul 2, 2026').length, color: 'text-blue-400', bg: 'bg-blue-500/10 border-blue-500/20', icon: Stethoscope },
-          { label: 'Under Observation', value: clinicVisits.filter(v => v.status === 'observation').length, color: 'text-amber-400', bg: 'bg-amber-500/10 border-amber-500/20', icon: Heart },
-          { label: 'Medical Conditions', value: medicalRecords.length, color: 'text-purple-400', bg: 'bg-purple-500/10 border-purple-500/20', icon: Pill },
-          { label: 'Referred Out', value: clinicVisits.filter(v => v.status === 'referred').length, color: 'text-red-400', bg: 'bg-red-500/10 border-red-500/20', icon: AlertTriangle },
-        ].map(s => {
-          const Icon = s.icon;
+      {/* Inline Feedback Banner */}
+      {feedback && (
+        <div
+          role="status"
+          className={`flex items-center justify-between gap-3 px-4 py-3 rounded-xl border text-xs font-medium ${
+            feedback.type === 'success'
+              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+              : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            {feedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0" />
+            )}
+            <span className="truncate">{feedback.message}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            aria-label="Dismiss notification"
+            className="p-1 rounded hover:bg-white/10 transition-colors"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* KPI Summary Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className="glass-card p-5 space-y-2">
+          <div className="flex items-center justify-between text-[hsl(var(--text-tertiary))]">
+            <span className="text-[11px] font-semibold uppercase tracking-wider">
+              Health Profiles
+            </span>
+            <HeartPulse className="w-4 h-4 text-[hsl(var(--accent))]" />
+          </div>
+          <div className="text-2xl font-bold text-[hsl(var(--text-primary))]">
+            {loading ? '—' : data.profiles.length}
+          </div>
+          <p className="text-[11px] text-[hsl(var(--text-secondary))]">
+            {data.studentsWithoutProfileCount > 0
+              ? `${data.studentsWithoutProfileCount} student${data.studentsWithoutProfileCount === 1 ? '' : 's'} pending profile`
+              : 'All enrolled students covered'}
+          </p>
+        </div>
+
+        <div className="glass-card p-5 space-y-2">
+          <div className="flex items-center justify-between text-[hsl(var(--text-tertiary))]">
+            <span className="text-[11px] font-semibold uppercase tracking-wider">
+              Severe Alerts
+            </span>
+            <AlertTriangle className="w-4 h-4 text-rose-400" />
+          </div>
+          <div className="text-2xl font-bold text-rose-400">
+            {loading ? '—' : metrics.activeAlerts}
+          </div>
+          <p className="text-[11px] text-[hsl(var(--text-secondary))]">
+            Active medical &amp; anaphylaxis flags
+          </p>
+        </div>
+
+        <div className="glass-card p-5 space-y-2">
+          <div className="flex items-center justify-between text-[hsl(var(--text-tertiary))]">
+            <span className="text-[11px] font-semibold uppercase tracking-wider">
+              Under Observation
+            </span>
+            <Stethoscope className="w-4 h-4 text-amber-400" />
+          </div>
+          <div className="text-2xl font-bold text-amber-400">
+            {loading ? '—' : metrics.underObservation}
+          </div>
+          <p className="text-[11px] text-[hsl(var(--text-secondary))]">
+            {metrics.referredVisits} referred visit{metrics.referredVisits === 1 ? '' : 's'} on record
+          </p>
+        </div>
+
+        <div className="glass-card p-5 space-y-2">
+          <div className="flex items-center justify-between text-[hsl(var(--text-tertiary))]">
+            <span className="text-[11px] font-semibold uppercase tracking-wider">
+              Action Needed
+            </span>
+            <Pill className="w-4 h-4 text-sky-400" />
+          </div>
+          <div className="text-2xl font-bold text-[hsl(var(--text-primary))]">
+            {loading ? '—' : metrics.expiringMeds + metrics.overdueImm}
+          </div>
+          <p className="text-[11px] text-[hsl(var(--text-secondary))]">
+            {metrics.expiringMeds} expiring meds · {metrics.overdueImm} overdue vaccines
+          </p>
+        </div>
+      </div>
+
+      {/* Navigation Tabs */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-1 border-b border-[hsl(var(--border))]">
+        {tabs.map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
           return (
-            <div key={s.label} className={`rounded-xl border p-4 flex items-center gap-3 ${s.bg}`}>
-              <Icon className={`w-6 h-6 flex-shrink-0 ${s.color}`} />
-              <div>
-                <p className={`text-xl font-bold ${s.color}`}>{s.value}</p>
-                <p className="text-xs text-[hsl(var(--text-tertiary))]">{s.label}</p>
-              </div>
-            </div>
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-t-lg text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
+                active
+                  ? 'border-[hsl(var(--accent))] text-[hsl(var(--text-primary))] bg-[hsl(var(--accent)/0.08)]'
+                  : 'border-transparent text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary)/0.4)]'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{tab.label}</span>
+              <span
+                className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                  active
+                    ? 'bg-[hsl(var(--accent)/0.2)] text-[hsl(var(--accent))]'
+                    : 'bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-tertiary))]'
+                }`}
+              >
+                {tab.count}
+              </span>
+            </button>
           );
         })}
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <div className="lg:col-span-2 glass-card overflow-hidden">
-          <div className="flex items-center justify-between p-5 border-b border-[hsl(var(--border))]">
-            <h2 className="text-base font-semibold text-[hsl(var(--text-primary))]">Recent Clinic Visits</h2>
-            <button className="text-xs text-[hsl(var(--accent))] hover:underline">View all</button>
-          </div>
-          <div className="divide-y divide-[hsl(var(--border)/0.5)]">
-            {clinicVisits.map(visit => {
-              const cfg = statusConfig[visit.status];
-              return (
-                <div key={visit.id} className="p-4 hover:bg-[hsl(var(--bg-tertiary)/0.3)] transition-colors">
-                  <div className="flex items-start justify-between gap-3 mb-2">
-                    <div>
-                      <p className="text-sm font-medium text-[hsl(var(--text-primary))]">{visit.student} <span className="font-normal text-[hsl(var(--text-tertiary))]">· {visit.grade}</span></p>
-                      <p className="text-xs text-[hsl(var(--text-secondary))] mt-0.5">{visit.complaint}</p>
-                    </div>
-                    <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border whitespace-nowrap ${cfg.bg} ${cfg.color}`}>{visit.status}</span>
-                  </div>
-                  <p className="text-xs text-[hsl(var(--text-tertiary))]">{visit.action}</p>
-                  <p className="text-[10px] text-[hsl(var(--text-tertiary))] mt-1 flex items-center gap-1"><Calendar className="w-3 h-3" />{visit.date} at {visit.time}</p>
-                </div>
-              );
-            })}
-          </div>
+      {/* Body Content */}
+      {loading ? (
+        <div className="glass-card p-10 text-center space-y-2">
+          <RefreshCw className="w-6 h-6 mx-auto animate-spin text-[hsl(var(--accent))]" />
+          <p className="text-xs text-[hsl(var(--text-secondary))]">
+            Loading Medical &amp; Health Center…
+          </p>
         </div>
-
-        <div className="glass-card overflow-hidden">
-          <div className="flex items-center justify-between p-5 border-b border-[hsl(var(--border))]">
-            <h2 className="text-base font-semibold text-[hsl(var(--text-primary))]">Chronic Conditions</h2>
-            <AlertTriangle className="w-4 h-4 text-amber-400" />
-          </div>
-          <div className="divide-y divide-[hsl(var(--border)/0.5)]">
-            {medicalRecords.map((rec, i) => (
-              <div key={i} className="p-4 hover:bg-[hsl(var(--bg-tertiary)/0.3)] transition-colors">
-                <div className="flex items-center gap-2 mb-2">
-                  <div className="w-7 h-7 rounded-full bg-red-500/10 flex items-center justify-center text-red-400 text-[10px] font-bold">
-                    {rec.student.split(' ').map(w => w[0]).join('').slice(0,2)}
-                  </div>
-                  <p className="text-sm font-medium text-[hsl(var(--text-primary))]">{rec.student}</p>
-                </div>
-                <div className="space-y-1">
-                  <div className="flex gap-2">
-                    <span className="text-[10px] text-[hsl(var(--text-tertiary))]">Condition:</span>
-                    <span className="text-[10px] font-medium text-red-400">{rec.condition}</span>
-                  </div>
-                  <div className="flex gap-2">
-                    <span className="text-[10px] text-[hsl(var(--text-tertiary))]">Allergy:</span>
-                    <span className="text-[10px] font-medium text-amber-400">{rec.allergy}</span>
-                  </div>
-                  <div className="flex gap-2">
-                    <span className="text-[10px] text-[hsl(var(--text-tertiary))]">Blood Group:</span>
-                    <span className="text-[10px] font-medium text-blue-400">{rec.bloodGroup}</span>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
+      ) : loadError ? (
+        <div className="glass-card p-8 text-center space-y-3 border border-rose-500/30">
+          <AlertCircle className="w-8 h-8 mx-auto text-rose-400" />
+          <p className="text-sm font-semibold text-[hsl(var(--text-primary))]">
+            Could not load Medical &amp; Health Center
+          </p>
+          <p className="text-xs text-[hsl(var(--text-secondary))] max-w-md mx-auto">{loadError}</p>
+          <button
+            type="button"
+            onClick={() => void loadOverview(false)}
+            className={BTN_SECONDARY_CLS}
+          >
+            Try Again
+          </button>
         </div>
-      </div>
+      ) : activeTab === 'profiles' ? (
+        <HealthProfilesTab
+          tenantSlug={tenantSlug}
+          students={data.students}
+          profiles={data.profiles}
+          allergies={data.allergies}
+          studentsWithoutProfileCount={data.studentsWithoutProfileCount}
+          onRefresh={() => loadOverview(true)}
+          onFeedback={handleFeedback}
+        />
+      ) : activeTab === 'visits' ? (
+        <HealthVisitsTab
+          tenantSlug={tenantSlug}
+          students={data.students}
+          visits={data.visits}
+          onRefresh={() => loadOverview(true)}
+          onFeedback={handleFeedback}
+        />
+      ) : activeTab === 'medications' ? (
+        <HealthMedicationsTab
+          tenantSlug={tenantSlug}
+          students={data.students}
+          medications={data.medications}
+          administrationLogs={data.administrationLogs}
+          onRefresh={() => loadOverview(true)}
+          onFeedback={handleFeedback}
+        />
+      ) : (
+        <HealthImmunizationsTab
+          tenantSlug={tenantSlug}
+          students={data.students}
+          immunizations={data.immunizations}
+          onRefresh={() => loadOverview(true)}
+          onFeedback={handleFeedback}
+        />
+      )}
     </div>
   );
 }

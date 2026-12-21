@@ -70,6 +70,10 @@ export const CANONICAL_PERMISSIONS = [
   'alumni.requests.manage',
   'alumni.events.manage',
   'alumni.donations.manage',
+  'health.records.view',
+  'health.records.manage',
+  'health.visits.manage',
+  'health.medications.manage',
 ] as const;
 
 export type CanonicalPermission = (typeof CANONICAL_PERMISSIONS)[number];
@@ -659,6 +663,42 @@ export const PERMISSIONS_CATALOG: Readonly<Record<CanonicalPermission, Permissio
     canonicalScope: 'school',
     allowedScopes: ['platform', 'organization', 'school'],
   },
+  'health.records.view': {
+    key: 'health.records.view',
+    module: 'health',
+    resource: 'records',
+    action: 'view',
+    description: 'View confidential student health profiles, allergies, clinic visits, medications, and immunizations',
+    canonicalScope: 'school',
+    allowedScopes: ['platform', 'organization', 'school'],
+  },
+  'health.records.manage': {
+    key: 'health.records.manage',
+    module: 'health',
+    resource: 'records',
+    action: 'manage',
+    description: 'Create, update, and verify student health profiles, allergies, and immunization records',
+    canonicalScope: 'school',
+    allowedScopes: ['platform', 'organization', 'school'],
+  },
+  'health.visits.manage': {
+    key: 'health.visits.manage',
+    module: 'health',
+    resource: 'visits',
+    action: 'manage',
+    description: 'Record clinic visits, vitals, treatments, parent notifications, and hospital referrals',
+    canonicalScope: 'school',
+    allowedScopes: ['platform', 'organization', 'school'],
+  },
+  'health.medications.manage': {
+    key: 'health.medications.manage',
+    module: 'health',
+    resource: 'medications',
+    action: 'manage',
+    description: 'Manage prescribed student medications and log medication administration events',
+    canonicalScope: 'school',
+    allowedScopes: ['platform', 'organization', 'school'],
+  },
 };
 
 // ----------------------------------------------------------------------------
@@ -743,6 +783,10 @@ export const BASE_ROLE_PERMISSIONS: Readonly<Record<BaseRole, readonly BaseRoleG
     { permission: 'alumni.requests.manage', scope: 'school' },
     { permission: 'alumni.events.manage', scope: 'school' },
     { permission: 'alumni.donations.manage', scope: 'school' },
+    { permission: 'health.records.view', scope: 'school' },
+    { permission: 'health.records.manage', scope: 'school' },
+    { permission: 'health.visits.manage', scope: 'school' },
+    { permission: 'health.medications.manage', scope: 'school' },
   ],
 
   /**
@@ -807,6 +851,10 @@ export const BASE_ROLE_PERMISSIONS: Readonly<Record<BaseRole, readonly BaseRoleG
     { permission: 'alumni.requests.manage', scope: 'school' },
     { permission: 'alumni.events.manage', scope: 'school' },
     { permission: 'alumni.donations.manage', scope: 'school' },
+    { permission: 'health.records.view', scope: 'school' },
+    { permission: 'health.records.manage', scope: 'school' },
+    { permission: 'health.visits.manage', scope: 'school' },
+    { permission: 'health.medications.manage', scope: 'school' },
   ],
 
   /**
@@ -1003,6 +1051,7 @@ export const FUNCTIONAL_ASSIGNMENT_PERMISSIONS: Readonly<
     { permission: 'graduation.eligibility.verify', scope: 'school', assignmentType: 'vice_principal' },
     { permission: 'graduation.records.view', scope: 'school', assignmentType: 'vice_principal' },
     { permission: 'alumni.records.view', scope: 'school', assignmentType: 'vice_principal' },
+    { permission: 'health.records.view', scope: 'school', assignmentType: 'vice_principal' },
   ],
 };
 

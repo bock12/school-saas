@@ -370,11 +370,18 @@ describe('Canonical Authorization Contract — Matrix-Driven Verification', () =
       'alumni.donations.manage',
     ];
 
-    test('canonical catalog contains exactly 59 permissions (33 Phase 3A + 6 Phase 3C + 6 ADR-0004 + 1 ADR-0005 + 1 exams.categories.manage + 7 GRAD-001 + 5 ALUMNI)', () => {
+    const HEALTH_PERMISSIONS: CanonicalPermission[] = [
+      'health.records.view',
+      'health.records.manage',
+      'health.visits.manage',
+      'health.medications.manage',
+    ];
+
+    test('canonical catalog contains exactly 63 permissions (33 Phase 3A + 6 Phase 3C + 6 ADR-0004 + 1 ADR-0005 + 1 exams.categories.manage + 7 GRAD-001 + 5 ALUMNI + 4 HEALTH)', () => {
       assert.equal(
         CANONICAL_PERMISSIONS.length,
-        59,
-        `Expected exactly 59 canonical permissions, but found ${CANONICAL_PERMISSIONS.length}`
+        63,
+        `Expected exactly 63 canonical permissions, but found ${CANONICAL_PERMISSIONS.length}`
       );
       assert.equal(PHASE_3A_PERMISSIONS.length, 33);
       assert.equal(PHASE_3C_NEW_PERMISSIONS.length, 6);
@@ -383,6 +390,7 @@ describe('Canonical Authorization Contract — Matrix-Driven Verification', () =
       assert.equal(EXAM_CATEGORIES_PERMISSIONS.length, 1);
       assert.equal(GRAD_001_PERMISSIONS.length, 7);
       assert.equal(ALUMNI_PERMISSIONS.length, 5);
+      assert.equal(HEALTH_PERMISSIONS.length, 4);
 
       // Verify every Phase 3A permission is present
       for (const p3aPerm of PHASE_3A_PERMISSIONS) {
@@ -437,6 +445,14 @@ describe('Canonical Authorization Contract — Matrix-Driven Verification', () =
         assert.ok(
           CANONICAL_PERMISSIONS.includes(alumniPerm),
           `Missing Alumni permission: ${alumniPerm}`
+        );
+      }
+
+      // Verify Medical & Health Center permissions are present
+      for (const healthPerm of HEALTH_PERMISSIONS) {
+        assert.ok(
+          CANONICAL_PERMISSIONS.includes(healthPerm),
+          `Missing Health permission: ${healthPerm}`
         );
       }
     });
