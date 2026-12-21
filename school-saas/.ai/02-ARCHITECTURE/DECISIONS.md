@@ -138,7 +138,7 @@ Academic calendar mutations currently reuse `curriculum.version.create`, which g
 
 ### Rollout and rollback
 
-Migration 056 is additive and idempotent. Rollback, if required, is a forward migration that marks the permission disabled or removes it only after confirming no deployed code still requires it. Do not rewrite prior migrations.
+Migration 059 is additive and idempotent. Rollback, if required, is a forward migration that marks the permission disabled or removes it only after confirming no deployed code still requires it. Do not rewrite prior migrations.
 
 ### Verification
 
