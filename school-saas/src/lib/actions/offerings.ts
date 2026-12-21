@@ -286,6 +286,24 @@ export async function createSubjectOffering(
       { table: 'curriculum_versions', id: payload.curriculum_version_id, label: 'Curriculum version' },
     ]);
 
+    if (payload.term_id) {
+      const term = await pool.query(
+        `SELECT id FROM terms WHERE id = $1 AND tenant_id = $2 AND academic_year_id = $3`,
+        [payload.term_id, tenantId, payload.academic_year_id],
+      );
+      if (term.rows.length === 0) throw new Error('Selected term does not belong to the selected academic year.');
+    }
+    if (payload.curriculum_version_id) {
+      const curriculumVersion = await pool.query(
+        `SELECT id FROM curriculum_versions
+         WHERE id = $1 AND tenant_id = $2 AND subject_id = $3 AND academic_year_id = $4`,
+        [payload.curriculum_version_id, tenantId, payload.subject_id, payload.academic_year_id],
+      );
+      if (curriculumVersion.rows.length === 0) {
+        throw new Error('Selected curriculum version does not match the subject and academic year.');
+      }
+    }
+
     const userId = await resolveUserId();
 
     let isOverloaded = false;
@@ -408,7 +426,7 @@ export async function updateSubjectOffering(
     const userId = await resolveUserId();
 
     const current = await pool.query(
-      `SELECT academic_year_id, periods_per_week, teacher_id
+      `SELECT academic_year_id, periods_per_week, teacher_id, subject_id
        FROM subject_offerings
        WHERE id = $1 AND tenant_id = $2`,
       [offeringId, tenantId],
@@ -420,6 +438,17 @@ export async function updateSubjectOffering(
       { table: 'teachers', id: payload.assistant_teacher_id, label: 'Assistant teacher' },
       { table: 'curriculum_versions', id: payload.curriculum_version_id, label: 'Curriculum version' },
     ]);
+
+    if (payload.curriculum_version_id) {
+      const curriculumVersion = await pool.query(
+        `SELECT id FROM curriculum_versions
+         WHERE id = $1 AND tenant_id = $2 AND subject_id = $3 AND academic_year_id = $4`,
+        [payload.curriculum_version_id, tenantId, current.rows[0].subject_id, current.rows[0].academic_year_id],
+      );
+      if (curriculumVersion.rows.length === 0) {
+        throw new Error('Selected curriculum version does not match the offering subject and academic year.');
+      }
+    }
 
     let isOverloaded = false;
 
@@ -602,7 +631,7 @@ export async function getAllocationMatrix(
     const sectionsRes = await pool.query(
       `SELECT sec.id, sec.name, cl.name AS class_name
        FROM sections sec
-       JOIN classes cl ON cl.id = sec.class_id
+       JOIN classes cl ON cl.id = sec.class_id AND cl.tenant_id = sec.tenant_id
        WHERE sec.tenant_id = $1
        ORDER BY cl.sort_order, sec.name`,
       [tenantId]
@@ -797,6 +826,9 @@ export async function getUnassignedSubjects(
 
     const pool = getPgPool();
     if (!pool) return { success: false, data: [], error: 'Database unavailable.' };
+    await assertTenantOwnedRecords(pool, tenantId, [
+      { table: 'academic_years', id: academicYearId, label: 'Academic year' },
+    ]);
 
     const res = await pool.query(
       `SELECT s.id AS subject_id, s.name AS subject_name, s.code AS subject_code
@@ -845,6 +877,14 @@ export async function generateTermOfferingsFromYear(
       { table: 'academic_years', id: academicYearId, label: 'Academic year' },
       { table: 'terms', id: termId, label: 'Term' },
     ]);
+
+    const termYear = await pool.query(
+      `SELECT id FROM terms WHERE id = $1 AND tenant_id = $2 AND academic_year_id = $3`,
+      [termId, tenantId, academicYearId],
+    );
+    if (termYear.rows.length === 0) {
+      throw new Error('Selected term does not belong to the selected academic year.');
+    }
 
     // Batch insert term offerings for all active subject offerings of the year that do not yet exist
     const res = await pool.query(
