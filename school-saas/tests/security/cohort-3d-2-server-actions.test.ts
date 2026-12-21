@@ -226,6 +226,7 @@ test('examination Server Actions fail closed on reads and fix SQL/tenant bugs', 
 test('migration 054 reconciles permissions_catalog to all 47 canonical permissions and hardens exam RLS', () => {
   const sql047 = read('supabase/migrations/047_rbac_database_foundation.sql');
   const sql054 = read('supabase/migrations/054_exam_rls_and_schema_alignment.sql');
+  const sql055 = read('supabase/migrations/055_calendar_events_permission.sql');
 
   const extractSeededKeys = (sql: string): string[] => {
     const blockMatch = sql.match(/INSERT INTO public\.permissions_catalog[\s\S]*?VALUES([\s\S]*?)ON CONFLICT/i);
@@ -235,7 +236,8 @@ test('migration 054 reconciles permissions_catalog to all 47 canonical permissio
 
   const keys047 = extractSeededKeys(sql047);
   const keys054 = extractSeededKeys(sql054);
-  const unionKeys = new Set([...keys047, ...keys054]);
+  const keys055 = extractSeededKeys(sql055);
+  const unionKeys = new Set([...keys047, ...keys054, ...keys055]);
   const preGradCanonical = CANONICAL_PERMISSIONS.filter(
     (k) =>
       !k.startsWith('graduation.') &&
@@ -247,10 +249,11 @@ test('migration 054 reconciles permissions_catalog to all 47 canonical permissio
 
   assert.equal(keys047.length, 33, '047 must remain untouched with its original 33 permissions');
   assert.equal(keys054.length, 14, '054 must add the 14 post-047 canonical permissions');
+  assert.equal(keys055.length, 1, '055 must add the dedicated calendar management permission');
   assert.deepEqual(
     [...unionKeys].sort(),
     [...expectedKeys].sort(),
-    '047 + 054 permissions_catalog seed must match all 47 pre-GRAD-001 canonical permissions exactly',
+    '047 + 054 + 055 permissions_catalog seed must match all 48 pre-GRAD-001 canonical permissions exactly',
   );
 
   // Missing tables created with RLS enabled
@@ -288,4 +291,18 @@ test('academic calendar has no arbitrary tenant fallback or module-level admin c
   assert.doesNotMatch(source, /SELECT id FROM tenants[\s\S]*?LIMIT 1/i);
   assert.doesNotMatch(source, /ILIKE '%|ilike\(.*%/i);
   assert.match(source, /requireServerActionAuthorization/);
+});
+
+
+test('academic calendar reads use authenticated RLS and never seed through privileged writes', () => {
+  const source = read('src/app/actions/academic-calendar.ts');
+  const start = source.indexOf('export async function getAcademicCalendarEvents(');
+  const end = source.indexOf('/**\\n * Create a new calendar event', start);
+  assert.ok(start >= 0 && end > start, 'getAcademicCalendarEvents must exist');
+  const body = source.slice(start, end);
+  assert.match(body, /supabase\\.auth\\.getUser\\(\\)/, 'calendar reads must require an authenticated session');
+  assert.match(body, /from\\('academic_calendar_events'\\)/, 'calendar reads must use the session Supabase client');
+  assert.doesNotMatch(body, /getPgPool\\(|createAdminClient\\(|INSERT INTO/i, 'calendar reads must not access privileged DB paths or seed rows');
+  assert.match(source, /permission: 'calendar\\.events\\.manage'/, 'calendar mutations must use the dedicated canonical permission');
+  assert.doesNotMatch(source, /permission: 'curriculum\\.version\\.create'/, 'calendar mutations must not reuse curriculum permissions');
 });
