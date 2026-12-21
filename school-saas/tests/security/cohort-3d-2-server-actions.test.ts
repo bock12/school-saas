@@ -67,7 +67,8 @@ test('Phase 3D-2 mutation and student read actions authorize before privileged D
       const requiresEveryFunction =
         relativePath === 'src/lib/actions/students.ts' ||
         relativePath === 'src/lib/actions/examinations.ts' ||
-        relativePath === 'src/lib/actions/graduation.ts';
+        relativePath === 'src/lib/actions/graduation.ts' ||
+        relativePath === 'src/lib/actions/offerings.ts';
       if (requiresEveryFunction) {
         assert.match(
           body,
@@ -305,4 +306,15 @@ test('academic calendar reads use authenticated RLS and never seed through privi
   assert.doesNotMatch(body, /getPgPool\(|createAdminClient\(|INSERT INTO/i, 'calendar reads must not access privileged DB paths or seed rows');
   assert.ok(source.includes("permission: 'calendar.events.manage'"), 'calendar mutations must use the dedicated canonical permission');
   assert.ok(!source.includes("permission: 'curriculum.version.create'"), 'calendar mutations must not reuse curriculum permissions');
+});
+
+
+test('offering Server Actions authorize before privileged access and tenant-scope related records', () => {
+  const source = read('src/lib/actions/offerings.ts');
+  assert.doesNotMatch(source, /async function resolveTenantId\\(/, 'offering actions must not resolve caller-selected tenants through privileged access');
+  assert.match(source, /async function assertTenantOwnedRecords\\(/, 'mutations must validate related record ownership');
+  assert.match(source, /WHERE id = \\$1 AND tenant_id = \\$2/, 'offering pre-checks must scope resource IDs to the authorized tenant');
+  assert.match(source, /sse\\.tenant_id = so\\.tenant_id/, 'enrollment checks must be scoped through tenant-owned offerings');
+  assert.match(source, /tro\\.tenant_id = \\$1/, 'term workload calculations must include the authorized tenant');
+  assert.match(source, /JOIN subject_offerings so ON so\\.id = tro\\.subject_offering_id AND so\\.tenant_id = tro\\.tenant_id/, 'term offering joins must enforce tenant equality');
 });
