@@ -4,7 +4,6 @@ import { createClient } from '@/lib/supabase/server';
 import { requireServerActionAuthorization } from '@/lib/auth/server-action-guard';
 import { getPgPool } from '@/lib/db/pg-fallback';
 import { revalidatePath } from 'next/cache';
-import { getAcademicSessions } from './academic-sessions';
 
 export interface AcademicCalendarEvent {
   id: string;
@@ -96,199 +95,56 @@ export async function getAcademicCalendarEvents(
   }
 ): Promise<{ success: boolean; data: AcademicCalendarEvent[]; error?: string }> {
   try {
-    const tenantId = await resolveTenantId(tenantSlug);
     const supabase = await createClient();
+    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    if (authError || !user) {
+      return { success: false, data: [], error: 'Authentication required.' };
+    }
+
+    const tenantId = await resolveTenantId(tenantSlug);
     if (!tenantId) {
       return { success: false, data: [], error: 'Tenant not found.' };
     }
 
-    const sessRes = await getAcademicSessions(tenantSlug);
-    const activeSession = sessRes.data?.find((s) => s.is_current) || sessRes.data?.[0];
-
-    const pool = getPgPool();
-    if (pool) {
-      let queryStr = `
-        SELECT e.*, ay.name as academic_year_name, t.name as term_name
-        FROM academic_calendar_events e
-        LEFT JOIN academic_years ay ON e.academic_year_id = ay.id
-        LEFT JOIN terms t ON e.term_id = t.id
-        WHERE e.tenant_id = $1
-      `;
-      const params: any[] = [tenantId];
-      let pIdx = 2;
-
-      const cleanedYearId = cleanUuid(filters?.academicYearId);
-      if (cleanedYearId) {
-        queryStr += ` AND e.academic_year_id = $${pIdx++}`;
-        params.push(cleanedYearId);
-      }
-      if (filters?.category && filters.category !== 'all') {
-        queryStr += ` AND e.category = $${pIdx++}`;
-        params.push(filters.category);
-      }
-
-      queryStr += ' ORDER BY e.start_date ASC';
-
-      try {
-        const pgRes = await pool.query(queryStr, params);
-        if (pgRes.rows.length > 0) {
-          const formatted: AcademicCalendarEvent[] = pgRes.rows.map((e: any) => ({
-            id: e.id,
-            tenant_id: e.tenant_id,
-            academic_year_id: e.academic_year_id,
-            academic_year_name: e.academic_year_name || 'All Sessions',
-            term_id: e.term_id,
-            term_name: e.term_name,
-            title: e.title,
-            description: e.description,
-            category: e.category,
-            start_date: formatDateStr(e.start_date),
-            end_date: formatDateStr(e.end_date),
-            start_time: e.start_time,
-            end_time: e.end_time,
-            is_all_day: !!e.is_all_day,
-            location: e.location,
-            audience: e.audience,
-            is_published: !!e.is_published,
-            color: e.color,
-            created_at: formatIsoStr(e.created_at),
-          }));
-          return { success: true, data: formatted };
-        }
-      } catch (qErr) {
-        console.warn('Direct PG query on academic_calendar_events returned:', qErr);
-      }
-    }
-
+    // Keep tenant-user reads on the session client so PostgreSQL RLS remains in force.
+    // A read action must never fall back to privileged PostgreSQL or seed records.
     let query = supabase
       .from('academic_calendar_events')
       .select('*, academic_years(name), terms(name)')
       .eq('tenant_id', tenantId);
 
     const cleanedYearId = cleanUuid(filters?.academicYearId);
-    if (cleanedYearId) {
-      query = query.eq('academic_year_id', cleanedYearId);
-    }
-    if (filters?.category && filters.category !== 'all') {
-      query = query.eq('category', filters.category);
+    if (cleanedYearId) query = query.eq('academic_year_id', cleanedYearId);
+    if (filters?.category && filters.category !== 'all') query = query.eq('category', filters.category);
+    if (filters?.year && filters?.month) {
+      const monthStart = `${filters.year}-${String(filters.month).padStart(2, '0')}-01`;
+      const monthEnd = new Date(filters.year, filters.month, 0).toISOString().slice(0, 10);
+      query = query.lte('start_date', monthEnd).gte('end_date', monthStart);
     }
 
     const { data: events, error } = await query.order('start_date', { ascending: true });
+    if (error) return { success: false, data: [], error: error.message };
 
-    if (!events || events.length === 0) {
-      // Seed default institutional events for active year
-      const yearName = activeSession?.name || '2026/2027';
-      const startYear = parseInt(yearName.split('/')[0]) || 2026;
-      const endYear = parseInt(yearName.split('/')[1]) || startYear + 1;
-
-      const defaultEvents = [
-        {
-          tenant_id: tenantId,
-          academic_year_id: activeSession?.id || null,
-          title: 'First Term Resumption & Staff Briefing',
-          description: 'Official academic resumption for all primary and secondary grade cohorts. General staff alignment meeting.',
-          category: 'Academic',
-          start_date: `${startYear}-09-01`,
-          end_date: `${startYear}-09-01`,
-          is_all_day: true,
-          location: 'Main School Auditorium',
-          audience: 'all',
-          is_published: true,
-          color: 'blue',
-        },
-        {
-          tenant_id: tenantId,
-          academic_year_id: activeSession?.id || null,
-          title: 'Mid-Term Break & Teacher Continuous Training',
-          description: 'Students recess period. Professional teacher development and continuous assessment score audit.',
-          category: 'Holiday',
-          start_date: `${startYear}-10-15`,
-          end_date: `${startYear}-10-18`,
-          is_all_day: true,
-          location: 'Campus Wide',
-          audience: 'all',
-          is_published: true,
-          color: 'rose',
-        },
-        {
-          tenant_id: tenantId,
-          academic_year_id: activeSession?.id || null,
-          title: 'Parent-Teacher Association (PTA) General Assembly',
-          description: 'Term 1 progress report review, student welfare updates, and infrastructure expansion discussions.',
-          category: 'Meeting',
-          start_date: `${startYear}-11-20`,
-          end_date: `${startYear}-11-20`,
-          start_time: '14:00',
-          end_time: '17:30',
-          is_all_day: false,
-          location: 'Assembly Hall / Online Stream',
-          audience: 'parents',
-          is_published: true,
-          color: 'purple',
-        },
-        {
-          tenant_id: tenantId,
-          academic_year_id: activeSession?.id || null,
-          title: 'First Term Terminal Examinations',
-          description: 'Comprehensive examinations for JSS and SSS streams across all core subjects and electives.',
-          category: 'Examinations',
-          start_date: `${startYear}-12-07`,
-          end_date: `${startYear}-12-18`,
-          is_all_day: true,
-          location: 'Examination Halls',
-          audience: 'students',
-          is_published: true,
-          color: 'amber',
-        },
-        {
-          tenant_id: tenantId,
-          academic_year_id: activeSession?.id || null,
-          title: 'Second Term Resumption',
-          description: 'Opening of the second academic term. Distribution of first term broadsheets and report cards.',
-          category: 'Academic',
-          start_date: `${endYear}-01-05`,
-          end_date: `${endYear}-01-05`,
-          is_all_day: true,
-          location: 'Campus Wide',
-          audience: 'all',
-          is_published: true,
-          color: 'blue',
-        },
-      ];
-
-      if (pool) {
-        for (const e of defaultEvents) {
-          await pool.query(
-            `INSERT INTO academic_calendar_events 
-             (tenant_id, academic_year_id, title, description, category, start_date, end_date, start_time, end_time, is_all_day, location, audience, is_published, color)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
-            [e.tenant_id, e.academic_year_id, e.title, e.description, e.category, e.start_date, e.end_date, (e as any).start_time || null, (e as any).end_time || null, e.is_all_day, e.location, e.audience, e.is_published, e.color]
-          );
-        }
-        return getAcademicCalendarEvents(tenantSlug, filters);
-      }
-    }
-
-    const formatted: AcademicCalendarEvent[] = (events || []).map((e: any) => ({
-      id: e.id,
-      tenant_id: e.tenant_id,
-      academic_year_id: e.academic_year_id,
-      academic_year_name: e.academic_years?.name || 'All Sessions',
-      term_id: e.term_id,
-      term_name: e.terms?.name,
-      title: e.title,
-      description: e.description,
-      category: e.category,
-      start_date: formatDateStr(e.start_date),
-      end_date: formatDateStr(e.end_date),
-      start_time: e.start_time,
-      end_time: e.end_time,
-      is_all_day: !!e.is_all_day,
-      location: e.location,
-      audience: e.audience,
-      is_published: !!e.is_published,
-      color: e.color,
-      created_at: formatIsoStr(e.created_at),
+    const formatted: AcademicCalendarEvent[] = (events || []).map((event: any) => ({
+      id: event.id,
+      tenant_id: event.tenant_id,
+      academic_year_id: event.academic_year_id,
+      academic_year_name: event.academic_years?.name || 'All Sessions',
+      term_id: event.term_id,
+      term_name: event.terms?.name,
+      title: event.title,
+      description: event.description,
+      category: event.category,
+      start_date: formatDateStr(event.start_date),
+      end_date: formatDateStr(event.end_date),
+      start_time: event.start_time,
+      end_time: event.end_time,
+      is_all_day: !!event.is_all_day,
+      location: event.location,
+      audience: event.audience,
+      is_published: !!event.is_published,
+      color: event.color,
+      created_at: formatIsoStr(event.created_at),
     }));
 
     return { success: true, data: formatted };
@@ -306,7 +162,7 @@ export async function createCalendarEvent(
   payload: CalendarEventPayload
 ): Promise<{ success: boolean; event?: AcademicCalendarEvent; error?: string }> {
   const authorization = await requireServerActionAuthorization({
-    permission: 'curriculum.version.create',
+    permission: 'calendar.events.manage',
     requestedTenantSlug: tenantSlug,
   });
   const authorizedSupabase = authorization.supabase;
@@ -390,7 +246,7 @@ export async function updateCalendarEvent(
   payload: CalendarEventPayload
 ): Promise<{ success: boolean; error?: string }> {
   const authorization = await requireServerActionAuthorization({
-    permission: 'curriculum.version.create',
+    permission: 'calendar.events.manage',
     requestedTenantSlug: tenantSlug,
   });
   const authorizedSupabase = authorization.supabase;
@@ -475,7 +331,7 @@ export async function deleteCalendarEvent(
   eventId: string
 ): Promise<{ success: boolean; error?: string }> {
   const authorization = await requireServerActionAuthorization({
-    permission: 'curriculum.version.create',
+    permission: 'calendar.events.manage',
     requestedTenantSlug: tenantSlug,
   });
   const authorizedSupabase = authorization.supabase;
