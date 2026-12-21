@@ -67,7 +67,8 @@ test('Phase 3D-2 mutation and student read actions authorize before privileged D
       const requiresEveryFunction =
         relativePath === 'src/lib/actions/students.ts' ||
         relativePath === 'src/lib/actions/examinations.ts' ||
-        relativePath === 'src/lib/actions/graduation.ts';
+        relativePath === 'src/lib/actions/graduation.ts' ||
+        relativePath === 'src/lib/actions/offerings.ts';
       if (requiresEveryFunction) {
         assert.match(
           body,
@@ -223,9 +224,10 @@ test('examination Server Actions fail closed on reads and fix SQL/tenant bugs', 
   }
 });
 
-test('migration 054 reconciles permissions_catalog to all 47 canonical permissions and hardens exam RLS', () => {
+test('migrations 047, 054 and 060 reconcile the canonical pre-GRAD permission catalog and harden exam RLS', () => {
   const sql047 = read('supabase/migrations/047_rbac_database_foundation.sql');
   const sql054 = read('supabase/migrations/054_exam_rls_and_schema_alignment.sql');
+  const sql060 = read('supabase/migrations/060_calendar_events_permission.sql');
 
   const extractSeededKeys = (sql: string): string[] => {
     const blockMatch = sql.match(/INSERT INTO public\.permissions_catalog[\s\S]*?VALUES([\s\S]*?)ON CONFLICT/i);
@@ -235,7 +237,8 @@ test('migration 054 reconciles permissions_catalog to all 47 canonical permissio
 
   const keys047 = extractSeededKeys(sql047);
   const keys054 = extractSeededKeys(sql054);
-  const unionKeys = new Set([...keys047, ...keys054]);
+  const keys060 = extractSeededKeys(sql060);
+  const unionKeys = new Set([...keys047, ...keys054, ...keys060]);
   const preGradCanonical = CANONICAL_PERMISSIONS.filter(
     (k) =>
       !k.startsWith('graduation.') &&
@@ -247,10 +250,11 @@ test('migration 054 reconciles permissions_catalog to all 47 canonical permissio
 
   assert.equal(keys047.length, 33, '047 must remain untouched with its original 33 permissions');
   assert.equal(keys054.length, 14, '054 must add the 14 post-047 canonical permissions');
+  assert.equal(keys060.length, 1, '060 must add the dedicated calendar management permission');
   assert.deepEqual(
     [...unionKeys].sort(),
     [...expectedKeys].sort(),
-    '047 + 054 permissions_catalog seed must match all 47 pre-GRAD-001 canonical permissions exactly',
+    '047 + 054 + 060 permissions_catalog seed must match all 48 pre-GRAD-001 canonical permissions exactly',
   );
 
   // Missing tables created with RLS enabled
@@ -288,4 +292,29 @@ test('academic calendar has no arbitrary tenant fallback or module-level admin c
   assert.doesNotMatch(source, /SELECT id FROM tenants[\s\S]*?LIMIT 1/i);
   assert.doesNotMatch(source, /ILIKE '%|ilike\(.*%/i);
   assert.match(source, /requireServerActionAuthorization/);
+});
+
+
+test('academic calendar reads use authenticated RLS and never seed through privileged writes', () => {
+  const source = read('src/app/actions/academic-calendar.ts');
+  const start = source.indexOf('export async function getAcademicCalendarEvents(');
+  const end = source.indexOf('Create a new calendar event', start);
+  assert.ok(start >= 0 && end > start, 'getAcademicCalendarEvents must exist');
+  const body = source.slice(start, end);
+  assert.ok(body.includes('supabase.auth.getUser()'), 'calendar reads must require an authenticated session');
+  assert.ok(body.includes(".from('academic_calendar_events')"), 'calendar reads must use the session Supabase client');
+  assert.doesNotMatch(body, /getPgPool\(|createAdminClient\(|INSERT INTO/i, 'calendar reads must not access privileged DB paths or seed rows');
+  assert.ok(source.includes("permission: 'calendar.events.manage'"), 'calendar mutations must use the dedicated canonical permission');
+  assert.ok(!source.includes("permission: 'curriculum.version.create'"), 'calendar mutations must not reuse curriculum permissions');
+});
+
+
+test('offering Server Actions authorize before privileged access and tenant-scope related records', () => {
+  const source = read('src/lib/actions/offerings.ts');
+  assert.ok(!source.includes('async function resolveTenantId('), 'offering actions must not resolve caller-selected tenants through privileged access');
+  assert.ok(source.includes('async function assertTenantOwnedRecords('), 'mutations must validate related record ownership');
+  assert.ok(source.includes('WHERE id = $1 AND tenant_id = $2'), 'offering pre-checks must scope resource IDs to the authorized tenant');
+  assert.ok(source.includes('sse.tenant_id = so.tenant_id'), 'enrollment checks must be scoped through tenant-owned offerings');
+  assert.ok(source.includes('tro.tenant_id = $1'), 'term workload calculations must include the authorized tenant');
+  assert.ok(source.includes('so.id = tro.subject_offering_id AND so.tenant_id = tro.tenant_id'), 'term offering joins must enforce tenant equality');
 });

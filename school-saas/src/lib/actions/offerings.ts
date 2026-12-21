@@ -2,7 +2,6 @@
 
 import { requireServerActionAuthorization } from '@/lib/auth/server-action-guard';
 import { getPgPool } from '@/lib/db/pg-fallback';
-import { createAdminClient } from '@/lib/supabase/admin';
 import { revalidatePath } from 'next/cache';
 
 // ─────────────────────────────────────────────────────────────
@@ -118,26 +117,33 @@ export interface AllocationMatrixRow {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Helper: resolve tenant UUID
+// Helper: tenant ownership validation
 // ─────────────────────────────────────────────────────────────
 
-async function resolveTenantId(slugOrId: string): Promise<string | null> {
-  // Fail closed - require valid tenant identifier
-  if (!slugOrId || slugOrId === 'undefined' || slugOrId === 'null') {
-    return null;
-  }
+type TenantOwnedTable =
+  | 'academic_years'
+  | 'terms'
+  | 'subjects'
+  | 'sections'
+  | 'curriculum_streams'
+  | 'teachers'
+  | 'curriculum_versions';
 
-  const pool = getPgPool();
-  if (pool) {
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(slugOrId);
-    if (isUuid) return slugOrId;
-    const res = await pool.query('SELECT id FROM tenants WHERE slug = $1 LIMIT 1', [slugOrId.toLowerCase().trim()]);
-    return res.rows[0]?.id || null;
+async function assertTenantOwnedRecords(
+  pool: NonNullable<ReturnType<typeof getPgPool>>,
+  tenantId: string,
+  records: Array<{ table: TenantOwnedTable; id?: string | null; label: string }>,
+): Promise<void> {
+  for (const record of records) {
+    if (!record.id) continue;
+    const result = await pool.query(
+      `SELECT id FROM public.${record.table} WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+      [record.id, tenantId],
+    );
+    if (result.rows.length === 0) {
+      throw new Error(`${record.label} does not belong to the authorized school.`);
+    }
   }
-
-  const admin = createAdminClient();
-  const { data } = await admin.from('tenants').select('id').eq('slug', slugOrId.toLowerCase().trim()).maybeSingle();
-  return data?.id || null;
 }
 
 async function resolveUserId(): Promise<string | null> {
@@ -166,8 +172,14 @@ export async function getSubjectOfferings(
     status?: string;
   } = {}
 ): Promise<{ success: boolean; data: SubjectOfferingRecord[]; error?: string }> {
+  const authorization = await requireServerActionAuthorization({
+    permission: 'staff.allocations.manage',
+    requestedTenantSlug: tenantSlug,
+  });
+  const tenantId = authorization.target.tenantId;
+
+
   try {
-    const tenantId = await resolveTenantId(tenantSlug);
     if (!tenantId) return { success: false, data: [], error: 'Tenant not found.' };
 
     const pool = getPgPool();
@@ -195,16 +207,16 @@ export async function getSubjectOfferings(
             (te.first_name || ' ' || te.last_name) AS teacher_name,
             (ate.first_name || ' ' || ate.last_name) AS assistant_teacher_name,
             (SELECT COUNT(*) FROM student_subject_enrollments sse
-              WHERE sse.offering_id = so.id AND sse.status = 'active') AS current_enrollment
+              WHERE sse.offering_id = so.id AND sse.tenant_id = so.tenant_id AND sse.status = 'active') AS current_enrollment
           FROM subject_offerings so
-          JOIN subjects s ON s.id = so.subject_id
-          JOIN sections sec ON sec.id = so.section_id
-          JOIN classes cl ON cl.id = sec.class_id
-          JOIN academic_years ay ON ay.id = so.academic_year_id
-          LEFT JOIN terms t ON t.id = so.term_id
-          LEFT JOIN curriculum_streams cs ON cs.id = so.stream_id
-          LEFT JOIN teachers te ON te.id = so.teacher_id
-          LEFT JOIN teachers ate ON ate.id = so.assistant_teacher_id
+          JOIN subjects s ON s.id = so.subject_id AND s.tenant_id = so.tenant_id
+          JOIN sections sec ON sec.id = so.section_id AND sec.tenant_id = so.tenant_id
+          JOIN classes cl ON cl.id = sec.class_id AND cl.tenant_id = sec.tenant_id
+          JOIN academic_years ay ON ay.id = so.academic_year_id AND ay.tenant_id = so.tenant_id
+          LEFT JOIN terms t ON t.id = so.term_id AND t.tenant_id = so.tenant_id
+          LEFT JOIN curriculum_streams cs ON cs.id = so.stream_id AND cs.tenant_id = so.tenant_id
+          LEFT JOIN teachers te ON te.id = so.teacher_id AND te.tenant_id = so.tenant_id
+          LEFT JOIN teachers ate ON ate.id = so.assistant_teacher_id AND ate.tenant_id = so.tenant_id
           WHERE ${conditions.join(' AND ')}
           ORDER BY cl.sort_order, sec.name, s.name`,
         params
@@ -214,7 +226,7 @@ export async function getSubjectOfferings(
     }
 
     // Supabase fallback
-    const query = createAdminClient()
+    const query = authorization.supabase
       .from('subject_offerings')
       .select(`*, subjects(name, code), sections(name), classes(name), academic_years(name), terms(name), curriculum_streams(name), teachers(first_name, last_name), assistant_teachers:assistant_teacher_id(first_name, last_name)`, { count: 'exact' })
       .eq('tenant_id', tenantId)
@@ -263,6 +275,35 @@ export async function createSubjectOffering(
     const pool = getPgPool();
     if (!pool) return { success: false, error: 'Database unavailable.' };
 
+    await assertTenantOwnedRecords(pool, tenantId, [
+      { table: 'academic_years', id: payload.academic_year_id, label: 'Academic year' },
+      { table: 'terms', id: payload.term_id, label: 'Term' },
+      { table: 'subjects', id: payload.subject_id, label: 'Subject' },
+      { table: 'sections', id: payload.section_id, label: 'Section' },
+      { table: 'curriculum_streams', id: payload.stream_id, label: 'Stream' },
+      { table: 'teachers', id: payload.teacher_id, label: 'Teacher' },
+      { table: 'teachers', id: payload.assistant_teacher_id, label: 'Assistant teacher' },
+      { table: 'curriculum_versions', id: payload.curriculum_version_id, label: 'Curriculum version' },
+    ]);
+
+    if (payload.term_id) {
+      const term = await pool.query(
+        `SELECT id FROM terms WHERE id = $1 AND tenant_id = $2 AND academic_year_id = $3`,
+        [payload.term_id, tenantId, payload.academic_year_id],
+      );
+      if (term.rows.length === 0) throw new Error('Selected term does not belong to the selected academic year.');
+    }
+    if (payload.curriculum_version_id) {
+      const curriculumVersion = await pool.query(
+        `SELECT id FROM curriculum_versions
+         WHERE id = $1 AND tenant_id = $2 AND subject_id = $3 AND academic_year_id = $4`,
+        [payload.curriculum_version_id, tenantId, payload.subject_id, payload.academic_year_id],
+      );
+      if (curriculumVersion.rows.length === 0) {
+        throw new Error('Selected curriculum version does not match the subject and academic year.');
+      }
+    }
+
     const userId = await resolveUserId();
 
     let isOverloaded = false;
@@ -278,7 +319,7 @@ export async function createSubjectOffering(
         if (projectedPeriods > maxPeriods) {
           isOverloaded = true;
           if (!payload.override_overload) {
-            const tRes = await pool.query('SELECT first_name, last_name FROM teachers WHERE id = $1', [payload.teacher_id]);
+            const tRes = await pool.query('SELECT first_name, last_name FROM teachers WHERE id = $1 AND tenant_id = $2', [payload.teacher_id, tenantId]);
             const teacherName = tRes.rows[0] ? `${tRes.rows[0].first_name} ${tRes.rows[0].last_name}` : 'Teacher';
             return {
               success: false,
@@ -384,14 +425,35 @@ export async function updateSubjectOffering(
 
     const userId = await resolveUserId();
 
+    const current = await pool.query(
+      `SELECT academic_year_id, periods_per_week, teacher_id, subject_id
+       FROM subject_offerings
+       WHERE id = $1 AND tenant_id = $2`,
+      [offeringId, tenantId],
+    );
+    if (current.rows.length === 0) return { success: false, error: 'Offering not found.' };
+
+    await assertTenantOwnedRecords(pool, tenantId, [
+      { table: 'teachers', id: payload.teacher_id, label: 'Teacher' },
+      { table: 'teachers', id: payload.assistant_teacher_id, label: 'Assistant teacher' },
+      { table: 'curriculum_versions', id: payload.curriculum_version_id, label: 'Curriculum version' },
+    ]);
+
+    if (payload.curriculum_version_id) {
+      const curriculumVersion = await pool.query(
+        `SELECT id FROM curriculum_versions
+         WHERE id = $1 AND tenant_id = $2 AND subject_id = $3 AND academic_year_id = $4`,
+        [payload.curriculum_version_id, tenantId, current.rows[0].subject_id, current.rows[0].academic_year_id],
+      );
+      if (curriculumVersion.rows.length === 0) {
+        throw new Error('Selected curriculum version does not match the offering subject and academic year.');
+      }
+    }
+
     let isOverloaded = false;
 
     // Re-validate workload if changing teacher or changing periods
     if (payload.teacher_id !== undefined && payload.teacher_id !== null) {
-      const current = await pool.query(
-        `SELECT academic_year_id, periods_per_week, teacher_id FROM subject_offerings WHERE id = $1`,
-        [offeringId]
-      );
       if (current.rows.length > 0) {
         const workload = await getTeacherWorkload(tenantSlug, payload.teacher_id, current.rows[0].academic_year_id);
         if (workload.success && workload.data) {
@@ -406,7 +468,7 @@ export async function updateSubjectOffering(
           if (netTotal > maxPeriods) {
             isOverloaded = true;
             if (!payload.override_overload) {
-              const tRes = await pool.query('SELECT first_name, last_name FROM teachers WHERE id = $1', [payload.teacher_id]);
+              const tRes = await pool.query('SELECT first_name, last_name FROM teachers WHERE id = $1 AND tenant_id = $2', [payload.teacher_id, tenantId]);
               const teacherName = tRes.rows[0] ? `${tRes.rows[0].first_name} ${tRes.rows[0].last_name}` : 'Teacher';
               return {
                 success: false,
@@ -480,8 +542,12 @@ export async function deleteSubjectOffering(
     if (!pool) return { success: false, error: 'Database unavailable.' };
 
     const enrollmentCheck = await pool.query(
-      `SELECT COUNT(*) FROM student_subject_enrollments WHERE offering_id = $1 AND status = 'active'`,
-      [offeringId]
+      `SELECT COUNT(*)
+       FROM student_subject_enrollments sse
+       JOIN subject_offerings so
+         ON so.id = sse.offering_id AND so.tenant_id = sse.tenant_id
+       WHERE sse.offering_id = $1 AND so.tenant_id = $2 AND sse.status = 'active'`,
+      [offeringId, tenantId]
     );
     if (parseInt(enrollmentCheck.rows[0].count) > 0) {
       return { success: false, error: 'Cannot remove offering with active student enrollments.' };
@@ -508,17 +574,28 @@ export async function getTeacherWorkload(
   teacherId: string,
   academicYearId: string
 ): Promise<{ success: boolean; data?: { total_periods: number; offering_count: number }; error?: string }> {
+  const authorization = await requireServerActionAuthorization({
+    permission: 'staff.allocations.manage',
+    requestedTenantSlug: tenantSlug,
+  });
+  const tenantId = authorization.target.tenantId;
+
   try {
     const pool = getPgPool();
     if (!pool) return { success: false, error: 'Database unavailable.' };
+
+    await assertTenantOwnedRecords(pool, tenantId, [
+      { table: 'teachers', id: teacherId, label: 'Teacher' },
+      { table: 'academic_years', id: academicYearId, label: 'Academic year' },
+    ]);
 
     const res = await pool.query(
       `SELECT
           COALESCE(SUM(periods_per_week), 0) AS total_periods,
           COUNT(*) AS offering_count
         FROM subject_offerings
-        WHERE teacher_id = $1 AND academic_year_id = $2 AND status = 'active'`,
-      [teacherId, academicYearId]
+        WHERE tenant_id = $1 AND teacher_id = $2 AND academic_year_id = $3 AND status = 'active'`,
+      [tenantId, teacherId, academicYearId]
     );
 
     return {
@@ -542,18 +619,29 @@ export async function getAllocationMatrix(
   academicYearId: string,
   termId?: string
 ): Promise<{ success: boolean; data: AllocationMatrixRow[]; sections: { id: string; name: string; class_name: string }[]; error?: string }> {
+  const authorization = await requireServerActionAuthorization({
+    permission: 'staff.allocations.manage',
+    requestedTenantSlug: tenantSlug,
+  });
+  const tenantId = authorization.target.tenantId;
+
+
   try {
-    const tenantId = await resolveTenantId(tenantSlug);
     if (!tenantId) return { success: false, data: [], sections: [], error: 'Tenant not found.' };
 
     const pool = getPgPool();
     if (!pool) return { success: false, data: [], sections: [], error: 'Database unavailable.' };
 
+    await assertTenantOwnedRecords(pool, tenantId, [
+      { table: 'academic_years', id: academicYearId, label: 'Academic year' },
+      { table: 'terms', id: termId, label: 'Term' },
+    ]);
+
     // Get all sections for this tenant/year
     const sectionsRes = await pool.query(
       `SELECT sec.id, sec.name, cl.name AS class_name
        FROM sections sec
-       JOIN classes cl ON cl.id = sec.class_id
+       JOIN classes cl ON cl.id = sec.class_id AND cl.tenant_id = sec.tenant_id
        WHERE sec.tenant_id = $1
        ORDER BY cl.sort_order, sec.name`,
       [tenantId]
@@ -565,7 +653,7 @@ export async function getAllocationMatrix(
       `SELECT t.id, (t.first_name || ' ' || t.last_name) AS teacher_name,
               t.employee_id, d.name AS department_name
        FROM teachers t
-       LEFT JOIN departments d ON d.id = t.department_id
+       LEFT JOIN departments d ON d.id = t.department_id AND d.tenant_id = t.tenant_id
        WHERE t.tenant_id = $1 AND t.is_active = true
        ORDER BY t.first_name, t.last_name`,
       [tenantId]
@@ -585,9 +673,9 @@ export async function getAllocationMatrix(
               s.name AS subject_name, s.code AS subject_code,
               sec.name AS section_name, cl.name AS class_name
        FROM subject_offerings so
-       JOIN subjects s ON s.id = so.subject_id
-       JOIN sections sec ON sec.id = so.section_id
-       JOIN classes cl ON cl.id = sec.class_id
+       JOIN subjects s ON s.id = so.subject_id AND s.tenant_id = so.tenant_id
+       JOIN sections sec ON sec.id = so.section_id AND sec.tenant_id = so.tenant_id
+       JOIN classes cl ON cl.id = sec.class_id AND cl.tenant_id = sec.tenant_id
        WHERE ${offeringsConditions.join(' AND ')} AND so.status = 'active'`,
       offeringsParams
     );
@@ -658,17 +746,27 @@ export async function getTeacherQualifications(
   tenantSlug: string,
   teacherId: string
 ): Promise<{ success: boolean; data: { subject_id: string; subject_name: string; qualification_level?: string; is_primary: boolean }[]; error?: string }> {
+  const authorization = await requireServerActionAuthorization({
+    permission: 'staff.allocations.manage',
+    requestedTenantSlug: tenantSlug,
+  });
+  const tenantId = authorization.target.tenantId;
+
+
   try {
-    const tenantId = await resolveTenantId(tenantSlug);
     if (!tenantId) return { success: false, data: [], error: 'Tenant not found.' };
 
     const pool = getPgPool();
     if (!pool) return { success: false, data: [], error: 'Database unavailable.' };
 
+    await assertTenantOwnedRecords(pool, tenantId, [
+      { table: 'teachers', id: teacherId, label: 'Teacher' },
+    ]);
+
     const res = await pool.query(
       `SELECT tsq.subject_id, s.name AS subject_name, tsq.qualification_level, tsq.is_primary
        FROM teacher_subject_qualifications tsq
-       JOIN subjects s ON s.id = tsq.subject_id
+       JOIN subjects s ON s.id = tsq.subject_id AND s.tenant_id = tsq.tenant_id
        WHERE tsq.teacher_id = $1 AND tsq.tenant_id = $2
        ORDER BY tsq.is_primary DESC, s.name`,
       [teacherId, tenantId]
@@ -702,6 +800,11 @@ export async function upsertTeacherQualification(
     const pool = getPgPool();
     if (!pool) return { success: false, error: 'Database unavailable.' };
 
+    await assertTenantOwnedRecords(pool, tenantId, [
+      { table: 'teachers', id: teacherId, label: 'Teacher' },
+      { table: 'subjects', id: subjectId, label: 'Subject' },
+    ]);
+
     await pool.query(
       `INSERT INTO teacher_subject_qualifications (tenant_id, teacher_id, subject_id, qualification_level, is_primary)
        VALUES ($1, $2, $3, $4, $5)
@@ -726,12 +829,21 @@ export async function getUnassignedSubjects(
   tenantSlug: string,
   academicYearId: string
 ): Promise<{ success: boolean; data: { subject_id: string; subject_name: string; subject_code?: string }[]; error?: string }> {
+  const authorization = await requireServerActionAuthorization({
+    permission: 'staff.allocations.manage',
+    requestedTenantSlug: tenantSlug,
+  });
+  const tenantId = authorization.target.tenantId;
+
+
   try {
-    const tenantId = await resolveTenantId(tenantSlug);
     if (!tenantId) return { success: false, data: [], error: 'Tenant not found.' };
 
     const pool = getPgPool();
     if (!pool) return { success: false, data: [], error: 'Database unavailable.' };
+    await assertTenantOwnedRecords(pool, tenantId, [
+      { table: 'academic_years', id: academicYearId, label: 'Academic year' },
+    ]);
 
     const res = await pool.query(
       `SELECT s.id AS subject_id, s.name AS subject_name, s.code AS subject_code
@@ -740,6 +852,7 @@ export async function getUnassignedSubjects(
          AND NOT EXISTS (
            SELECT 1 FROM subject_offerings so
            WHERE so.subject_id = s.id
+             AND so.tenant_id = s.tenant_id
              AND so.academic_year_id = $2
              AND so.teacher_id IS NOT NULL
              AND so.status = 'active'
@@ -775,6 +888,19 @@ export async function generateTermOfferingsFromYear(
     const pool = getPgPool();
     if (!pool) return { success: false, error: 'Database unavailable.' };
 
+    await assertTenantOwnedRecords(pool, tenantId, [
+      { table: 'academic_years', id: academicYearId, label: 'Academic year' },
+      { table: 'terms', id: termId, label: 'Term' },
+    ]);
+
+    const termYear = await pool.query(
+      `SELECT id FROM terms WHERE id = $1 AND tenant_id = $2 AND academic_year_id = $3`,
+      [termId, tenantId, academicYearId],
+    );
+    if (termYear.rows.length === 0) {
+      throw new Error('Selected term does not belong to the selected academic year.');
+    }
+
     // Batch insert term offerings for all active subject offerings of the year that do not yet exist
     const res = await pool.query(
       `INSERT INTO term_offerings (
@@ -796,6 +922,7 @@ export async function generateTermOfferingsFromYear(
        WHERE so.tenant_id = $2
          AND so.academic_year_id = $3
          AND so.status = 'active'
+         AND EXISTS (SELECT 1 FROM terms t WHERE t.id = $1 AND t.tenant_id = $2)
        ON CONFLICT (subject_offering_id, term_id) DO NOTHING
        RETURNING id`,
       [termId, tenantId, academicYearId]
@@ -824,8 +951,14 @@ export async function getTermOfferings(
     status?: string;
   } = {}
 ): Promise<{ success: boolean; data: TermOfferingRecord[]; error?: string }> {
+  const authorization = await requireServerActionAuthorization({
+    permission: 'staff.allocations.manage',
+    requestedTenantSlug: tenantSlug,
+  });
+  const tenantId = authorization.target.tenantId;
+
+
   try {
-    const tenantId = await resolveTenantId(tenantSlug);
     if (!tenantId) return { success: false, data: [], error: 'Tenant not found.' };
 
     const pool = getPgPool();
@@ -853,14 +986,14 @@ export async function getTermOfferings(
          COALESCE(tro.term_teacher_id, so.teacher_id) AS effective_teacher_id,
          (ate.first_name || ' ' || ate.last_name) AS assistant_teacher_name
        FROM term_offerings tro
-       JOIN subject_offerings so ON so.id = tro.subject_offering_id
-       JOIN subjects s ON s.id = so.subject_id
-       JOIN sections sec ON sec.id = so.section_id
-       JOIN classes cl ON cl.id = sec.class_id
-       JOIN terms t ON t.id = tro.term_id
-       LEFT JOIN teachers te ON te.id = tro.term_teacher_id
-       LEFT JOIN teachers ste ON ste.id = so.teacher_id
-       LEFT JOIN teachers ate ON ate.id = tro.assistant_teacher_id
+       JOIN subject_offerings so ON so.id = tro.subject_offering_id AND so.tenant_id = tro.tenant_id
+       JOIN subjects s ON s.id = so.subject_id AND s.tenant_id = so.tenant_id
+       JOIN sections sec ON sec.id = so.section_id AND sec.tenant_id = so.tenant_id
+       JOIN classes cl ON cl.id = sec.class_id AND cl.tenant_id = sec.tenant_id
+       JOIN terms t ON t.id = tro.term_id AND t.tenant_id = tro.tenant_id
+       LEFT JOIN teachers te ON te.id = tro.term_teacher_id AND te.tenant_id = tro.tenant_id
+       LEFT JOIN teachers ste ON ste.id = so.teacher_id AND ste.tenant_id = so.tenant_id
+       LEFT JOIN teachers ate ON ate.id = tro.assistant_teacher_id AND ate.tenant_id = tro.tenant_id
        WHERE ${conditions.join(' AND ')}
        ORDER BY cl.sort_order, sec.name, s.name`,
       params
@@ -903,19 +1036,39 @@ export async function updateTermOffering(
 
     const userId = await resolveUserId();
 
+    const current = await pool.query(
+      `SELECT tro.term_id, tro.periods_per_week, tro.term_teacher_id
+       FROM term_offerings tro
+       JOIN subject_offerings so
+         ON so.id = tro.subject_offering_id AND so.tenant_id = tro.tenant_id
+       WHERE tro.id = $1 AND tro.tenant_id = $2`,
+      [termOfferingId, tenantId],
+    );
+    if (current.rows.length === 0) return { success: false, error: 'Term offering not found.' };
+
+    await assertTenantOwnedRecords(pool, tenantId, [
+      { table: 'terms', id: current.rows[0].term_id, label: 'Term' },
+      { table: 'teachers', id: payload.term_teacher_id, label: 'Term teacher' },
+      { table: 'teachers', id: payload.assistant_teacher_id, label: 'Assistant teacher' },
+    ]);
+
     let isOverloaded = false;
 
     // Check term teacher workload if updating teacher
     if (payload.term_teacher_id) {
-      const current = await pool.query(
-        `SELECT term_id, periods_per_week, term_teacher_id FROM term_offerings WHERE id = $1`,
-        [termOfferingId]
-      );
       if (current.rows.length > 0) {
         const termId = current.rows[0].term_id;
         const wkRes = await pool.query(
-          `SELECT total_periods, is_overloaded FROM get_teacher_term_workload($1, $2, $3)`,
-          [payload.term_teacher_id, termId, termOfferingId]
+          `SELECT COALESCE(SUM(tro.periods_per_week), 0) AS total_periods,
+                  COALESCE(BOOL_OR(tro.overload_flag), false) AS is_overloaded
+           FROM term_offerings tro
+           JOIN subject_offerings so
+             ON so.id = tro.subject_offering_id AND so.tenant_id = tro.tenant_id
+           WHERE tro.tenant_id = $1
+             AND tro.term_id = $2
+             AND COALESCE(tro.term_teacher_id, so.teacher_id) = $3
+             AND tro.id <> $4`,
+          [tenantId, termId, payload.term_teacher_id, termOfferingId]
         );
         const currentLoad = parseInt(wkRes.rows[0]?.total_periods || '0');
         const added = payload.periods_per_week ?? current.rows[0].periods_per_week;
@@ -925,7 +1078,7 @@ export async function updateTermOffering(
         if (projected > maxPeriods) {
           isOverloaded = true;
           if (!payload.override_overload) {
-            const tRes = await pool.query('SELECT first_name, last_name FROM teachers WHERE id = $1', [payload.term_teacher_id]);
+            const tRes = await pool.query('SELECT first_name, last_name FROM teachers WHERE id = $1 AND tenant_id = $2', [payload.term_teacher_id, tenantId]);
             const teacherName = tRes.rows[0] ? `${tRes.rows[0].first_name} ${tRes.rows[0].last_name}` : 'Teacher';
             return {
               success: false,
@@ -985,14 +1138,32 @@ export async function getTeacherTermWorkloadDetailed(
   teacherId: string,
   termId: string
 ): Promise<{ success: boolean; data?: { total_periods: number; offering_count: number; is_overloaded: boolean }; error?: string }> {
+  const authorization = await requireServerActionAuthorization({
+    permission: 'staff.allocations.manage',
+    requestedTenantSlug: tenantSlug,
+  });
+  const tenantId = authorization.target.tenantId;
+
   try {
     const pool = getPgPool();
     if (!pool) return { success: false, error: 'Database unavailable.' };
 
+    await assertTenantOwnedRecords(pool, tenantId, [
+      { table: 'teachers', id: teacherId, label: 'Teacher' },
+      { table: 'terms', id: termId, label: 'Term' },
+    ]);
+
     const res = await pool.query(
-      `SELECT total_periods, offering_count, is_overloaded
-       FROM get_teacher_term_workload($1, $2, NULL)`,
-      [teacherId, termId]
+      `SELECT COALESCE(SUM(tro.periods_per_week), 0) AS total_periods,
+              COUNT(*) AS offering_count,
+              COALESCE(BOOL_OR(tro.overload_flag), false) AS is_overloaded
+       FROM term_offerings tro
+       JOIN subject_offerings so
+         ON so.id = tro.subject_offering_id AND so.tenant_id = tro.tenant_id
+       WHERE tro.tenant_id = $1
+         AND tro.term_id = $2
+         AND COALESCE(tro.term_teacher_id, so.teacher_id) = $3`,
+      [tenantId, termId, teacherId],
     );
 
     if (res.rows.length === 0) {

@@ -107,3 +107,39 @@ Define a dedicated canonical permission:
 
 ## ADR protocol
 New ADRs cover material architecture, schema/RLS, dependency, integration, boundary and compatibility choices. Record evidence, alternatives, decision, consequences, security/data impact, rollout/rollback, authority and links. Human acceptance is required for material operational decisions.
+
+
+## ADR-0006 — Academic Calendar Authorization
+
+**Date:** 2026-12-21  
+**Status:** Approved for implementation under user direction in MSG-0024  
+**Authority:** Human Project Owner / ChatGPT supervisory task authorization  
+**Related:** TASK-0007 Phase 3D Cohort 3D-2; Issues #31 and #33
+
+### Context
+
+Academic calendar mutations currently reuse `curriculum.version.create`, which grants authority over an unrelated domain. The calendar table's tenant RLS policy already permits authenticated tenant users to read calendar events, while mutation operations require an administrative boundary. The read Server Action also contained a privileged PostgreSQL path and inserted default events when no rows existed.
+
+### Decision
+
+1. Add canonical permission `calendar.events.manage` with canonical scope `school` and allowed scopes `platform`, `organization`, and `school`.
+2. Grant it to `super_admin` (platform scope through the automatic base-role grant), `org_admin` (school scope within its trusted organization subtree), and `school_admin` (own school only).
+3. Do not grant it to teacher, student, parent, or functional assignments by default.
+4. Require `calendar.events.manage` for create, update, and delete Server Actions.
+5. Keep calendar reads on the authenticated session Supabase client so the existing tenant RLS policy remains authoritative.
+6. Remove default-event seeding from the read operation. Any future seed workflow must be an explicit, separately authorized command.
+
+### Security and data implications
+
+- Removes an unrelated curriculum permission from calendar mutation authorization.
+- Preserves tenant-user calendar visibility while ensuring reads remain subject to RLS.
+- Removes an implicit privileged write from a read action.
+- No existing calendar rows are deleted or rewritten.
+
+### Rollout and rollback
+
+Migration 059 is additive and idempotent. Rollback, if required, is a forward migration that marks the permission disabled or removes it only after confirming no deployed code still requires it. Do not rewrite prior migrations.
+
+### Verification
+
+Require typecheck, security tests, dependency audit, production build, and negative authorization tests before merge. No live database migration is authorized by this ADR.

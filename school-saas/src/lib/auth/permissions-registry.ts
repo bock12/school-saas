@@ -48,6 +48,7 @@ export const CANONICAL_PERMISSIONS = [
   'finance.waivers.approve',
   'staff.directory.view',
   'staff.allocations.manage',
+  'calendar.events.manage',
   'staff.accounts.manage',
   'platform.tenants.manage',
   'platform.billing.manage',
@@ -469,6 +470,15 @@ export const PERMISSIONS_CATALOG: Readonly<Record<CanonicalPermission, Permissio
     canonicalScope: 'school',
     allowedScopes: ['platform', 'organization', 'school', 'department'],
   },
+  'calendar.events.manage': {
+    key: 'calendar.events.manage',
+    module: 'calendar',
+    resource: 'events',
+    action: 'manage',
+    description: 'Create, update, and delete school academic calendar events',
+    canonicalScope: 'school',
+    allowedScopes: ['platform', 'organization', 'school'],
+  },
   'staff.accounts.manage': {
     key: 'staff.accounts.manage',
     module: 'staff',
@@ -753,7 +763,7 @@ export interface BaseRoleGrant {
 export const BASE_ROLE_PERMISSIONS: Readonly<Record<BaseRole, readonly BaseRoleGrant[]>> = {
   /**
    * super_admin: Global platform operations.
-   * Holds ALL 33 permissions at 'platform' scope.
+   * Holds every registered canonical permission at 'platform' scope.
    */
   super_admin: CANONICAL_PERMISSIONS.map((perm) => ({
     permission: perm,
@@ -762,9 +772,8 @@ export const BASE_ROLE_PERMISSIONS: Readonly<Record<BaseRole, readonly BaseRoleG
 
   /**
    * org_admin: Multi-school network authority.
-   * Holds 31 permissions across owned child schools (excludes platform management).
-   * Notice: Permission resource scope remains 'school' or 'offering', while org_admin's
-   * reachable boundary is 'organization' (Supervisory Guardrail 4).
+   * Holds explicitly granted school-scoped permissions across its trusted child-school boundary.
+   * Platform-management permissions remain excluded.
    */
   org_admin: [
     { permission: 'admissions.applicants.view', scope: 'school' },
@@ -804,6 +813,7 @@ export const BASE_ROLE_PERMISSIONS: Readonly<Record<BaseRole, readonly BaseRoleG
     { permission: 'finance.waivers.approve', scope: 'school' },
     { permission: 'staff.directory.view', scope: 'school' },
     { permission: 'staff.allocations.manage', scope: 'school' },
+    { permission: 'calendar.events.manage', scope: 'school' },
     { permission: 'staff.accounts.manage', scope: 'school' },
     { permission: 'notifications.self.view', scope: 'self' },
     { permission: 'notifications.self.manage', scope: 'self' },
@@ -835,7 +845,7 @@ export const BASE_ROLE_PERMISSIONS: Readonly<Record<BaseRole, readonly BaseRoleG
 
   /**
    * school_admin: Institutional executive authority (Principal / Headmaster).
-   * Holds 29 permissions strictly within their own school tenant.
+   * Holds explicitly granted permissions strictly within their own school tenant.
    * Holds exams.results.approve & exams.results.publish.
    * Does NOT hold platform management or student appeals submission.
    */
@@ -876,6 +886,7 @@ export const BASE_ROLE_PERMISSIONS: Readonly<Record<BaseRole, readonly BaseRoleG
     { permission: 'finance.waivers.approve', scope: 'school' },
     { permission: 'staff.directory.view', scope: 'school' },
     { permission: 'staff.allocations.manage', scope: 'school' },
+    { permission: 'calendar.events.manage', scope: 'school' },
     { permission: 'staff.accounts.manage', scope: 'school' },
     { permission: 'notifications.self.view', scope: 'self' },
     { permission: 'notifications.self.manage', scope: 'self' },
