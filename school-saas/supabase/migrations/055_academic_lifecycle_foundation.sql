@@ -212,9 +212,32 @@ CREATE INDEX IF NOT EXISTS idx_cycle_completions_tenant_year
     ON public.academic_cycle_completions (tenant_id, academic_year_id, class_id);
 
 -- 3.4 Graduation Sessions (controlled lifecycle)
--- Note: Table already created in migration 054 - add column if missing for 055 schema
+CREATE TABLE IF NOT EXISTS public.graduation_sessions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+    academic_year_id UUID NOT NULL REFERENCES public.academic_years(id) ON DELETE RESTRICT,
+    policy_id UUID REFERENCES public.lifecycle_policies(id) ON DELETE RESTRICT,
+    name TEXT NOT NULL,
+    graduation_type TEXT NOT NULL DEFAULT 'formal_graduation',
+    stage_code TEXT,
+    eligible_class_ids UUID[] NOT NULL DEFAULT '{}'::uuid[],
+    completion_period TEXT,
+    approval_deadline DATE,
+    graduation_date DATE,
+    venue TEXT,
+    status public.graduation_session_status NOT NULL DEFAULT 'draft',
+    responsible_officer_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    cancellation_reason TEXT,
+    finalized_at TIMESTAMPTZ,
+    created_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Additive upgrade when table already existed from migration 054
 ALTER TABLE public.graduation_sessions
     ADD COLUMN IF NOT EXISTS policy_id UUID REFERENCES public.lifecycle_policies(id) ON DELETE RESTRICT,
+    ADD COLUMN IF NOT EXISTS graduation_type TEXT DEFAULT 'formal_graduation',
     ADD COLUMN IF NOT EXISTS stage_code TEXT,
     ADD COLUMN IF NOT EXISTS eligible_class_ids UUID[] DEFAULT '{}'::uuid[],
     ADD COLUMN IF NOT EXISTS completion_period TEXT,
@@ -244,11 +267,38 @@ CREATE INDEX IF NOT EXISTS idx_graduation_sessions_tenant_status
     ON public.graduation_sessions (tenant_id, status);
 
 -- 3.5 Graduation Candidates (distinct academic eligibility, clearance, and approval)
--- Note: Table already created in migration 054 - add columns if missing for 055 schema
+CREATE TABLE IF NOT EXISTS public.graduation_candidates (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+    graduation_session_id UUID NOT NULL REFERENCES public.graduation_sessions(id) ON DELETE RESTRICT,
+    student_id UUID NOT NULL REFERENCES public.students(id) ON DELETE RESTRICT,
+    academic_year_id UUID REFERENCES public.academic_years(id) ON DELETE RESTRICT,
+    class_id UUID NOT NULL REFERENCES public.classes(id) ON DELETE RESTRICT,
+    stage_code TEXT,
+    policy_id UUID REFERENCES public.lifecycle_policies(id) ON DELETE RESTRICT,
+    academic_eligibility TEXT NOT NULL DEFAULT 'incomplete',
+    clearance_summary TEXT NOT NULL DEFAULT 'pending',
+    approval_status TEXT NOT NULL DEFAULT 'pending',
+    eligibility_reasons JSONB NOT NULL DEFAULT '[]'::jsonb,
+    policy_snapshot JSONB NOT NULL DEFAULT '{}'::jsonb,
+    results_snapshot JSONB NOT NULL DEFAULT '{}'::jsonb,
+    override_reason TEXT,
+    verified_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    verified_at TIMESTAMPTZ,
+    approved_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    approved_at TIMESTAMPTZ,
+    is_finalized BOOLEAN NOT NULL DEFAULT false,
+    finalized_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Additive upgrade when table already existed from migration 054
 ALTER TABLE public.graduation_candidates
     ADD COLUMN IF NOT EXISTS academic_year_id UUID REFERENCES public.academic_years(id) ON DELETE RESTRICT,
     ADD COLUMN IF NOT EXISTS stage_code TEXT,
     ADD COLUMN IF NOT EXISTS policy_id UUID REFERENCES public.lifecycle_policies(id) ON DELETE RESTRICT,
+    ADD COLUMN IF NOT EXISTS academic_eligibility TEXT DEFAULT 'incomplete',
     ADD COLUMN IF NOT EXISTS clearance_summary TEXT DEFAULT 'pending',
     ADD COLUMN IF NOT EXISTS eligibility_reasons JSONB DEFAULT '[]'::jsonb,
     ADD COLUMN IF NOT EXISTS policy_snapshot JSONB DEFAULT '{}'::jsonb,
@@ -275,18 +325,32 @@ CREATE INDEX IF NOT EXISTS idx_graduation_candidates_session
     ON public.graduation_candidates (tenant_id, graduation_session_id);
 
 -- 3.6 Graduation Clearances
--- Note: Table already created in migration 054 with different schema
--- Extend the schema with new columns from migration 055 (additive approach to preserve data)
--- The 054 schema has: clearance_type, department_id, required, waived, waived_reason, waived_by, waived_at, completed_at, completed_by, notes, evidence_url, status
--- The 055 schema adds: category, label, cleared_by, cleared_at
+CREATE TABLE IF NOT EXISTS public.graduation_clearances (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+    candidate_id UUID NOT NULL REFERENCES public.graduation_candidates(id) ON DELETE CASCADE,
+    category TEXT NOT NULL
+        CHECK (category IN ('financial', 'library', 'laboratory', 'administrative', 'custom')),
+    label TEXT NOT NULL,
+    status public.clearance_status NOT NULL DEFAULT 'pending',
+    notes TEXT,
+    cleared_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    cleared_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uniq_graduation_clearance_item UNIQUE (tenant_id, candidate_id, category, label)
+);
 
--- First, add the new columns from 055 schema
+-- Additive upgrade when table already existed from migration 054
 ALTER TABLE public.graduation_clearances
     ADD COLUMN IF NOT EXISTS category TEXT
         CHECK (category IN ('financial', 'library', 'laboratory', 'administrative', 'custom')),
     ADD COLUMN IF NOT EXISTS label TEXT,
     ADD COLUMN IF NOT EXISTS cleared_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
     ADD COLUMN IF NOT EXISTS cleared_at TIMESTAMPTZ;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uniq_graduation_clearance_category_label
+    ON public.graduation_clearances (tenant_id, candidate_id, category, label);
 
 -- Populate new columns from the legacy 054 schema when it is present.
 -- The canonical 055 schema does not have clearance_type, so reference it

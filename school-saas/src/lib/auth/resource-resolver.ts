@@ -376,7 +376,7 @@ export async function resolveTrustedCertificateTarget(
   }
 
   const { data: certificate, error } = await supabase
-    .from('certificates')
+    .from('graduation_certificates')
     .select('id, tenant_id')
     .eq('id', certificateId)
     .maybeSingle();
@@ -395,7 +395,7 @@ export async function resolveTrustedCertificateTarget(
 }
 
 /**
- * Resolves authoritative completion record facts.
+ * Resolves authoritative completion record facts from public.academic_cycle_completions.
  */
 export async function resolveTrustedCompletionRecordTarget(
   supabase: SupabaseClient,
@@ -406,7 +406,7 @@ export async function resolveTrustedCompletionRecordTarget(
   }
 
   const { data: record, error } = await supabase
-    .from('completion_records')
+    .from('academic_cycle_completions')
     .select('id, tenant_id')
     .eq('id', recordId)
     .maybeSingle();

@@ -15,21 +15,20 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import {
-  listCompletionRecords,
-  listGraduationCandidates,
-  listCertificates,
-  listGraduationSessions,
-  updateCandidateEligibility,
-  updateClearance,
-  submitApproval,
-  issueCertificate,
-  listClearances,
-  finalizeCompletionRecord,
-  getSessionStats,
-  initializeClearances,
-  initializeApprovals,
-} from '@/app/[tenant]/admin/graduation/actions';
-import type { Certificate, CompletionRecord, GraduationCandidate, GraduationSession } from '@/lib/db/graduation-db';
+  finalizeAcademicCycleCompletion,
+  finalizeGraduationCandidate,
+  getAcademicCycleCompletions,
+  getGraduationCandidates,
+  getGraduationCertificates,
+  getGraduationSessions,
+  issueGraduationCertificate,
+  updateGraduationClearance,
+  verifyGraduationCandidate,
+  type CycleCompletionRecord,
+  type GraduationCandidateRecord,
+  type GraduationCertificateRecord,
+  type GraduationSessionRecord,
+} from '@/lib/actions/graduation';
 
 type ActiveTab = 'formal' | 'completion' | 'certificates';
 
@@ -69,17 +68,11 @@ export default function GraduationPage() {
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
-  const [stats, setStats] = useState<{
-    sessions: number;
-    candidates: number;
-    completions: number;
-    certificates: number;
-  }>({ sessions: 0, candidates: 0, certificates: 0, completions: 0 });
 
-  const [sessions, setSessions] = useState<GraduationSession[]>([]);
-  const [candidates, setCandidates] = useState<GraduationCandidate[]>([]);
-  const [completions, setCompletions] = useState<CompletionRecord[]>([]);
-  const [certificates, setCertificates] = useState<Certificate[]>([]);
+  const [sessions, setSessions] = useState<GraduationSessionRecord[]>([]);
+  const [candidates, setCandidates] = useState<GraduationCandidateRecord[]>([]);
+  const [completions, setCompletions] = useState<CycleCompletionRecord[]>([]);
+  const [certificates, setCertificates] = useState<GraduationCertificateRecord[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState<string>('');
 
   const loadData = useCallback(async () => {
@@ -87,16 +80,16 @@ export default function GraduationPage() {
     setLoading(true);
     setFeedback(null);
     const [sessionsRes, candidatesRes, completionsRes, certsRes] = await Promise.all([
-      listGraduationSessions(tenantSlug),
-      selectedSessionId ? listGraduationCandidates(tenantSlug, selectedSessionId) : { success: true, data: [], error: undefined },
-      listCompletionRecords(tenantSlug),
-      listCertificates(tenantSlug),
+      getGraduationSessions(tenantSlug),
+      getGraduationCandidates(tenantSlug, selectedSessionId || undefined),
+      getAcademicCycleCompletions(tenantSlug),
+      getGraduationCertificates(tenantSlug),
     ]);
 
-    if (sessionsRes.success) setSessions(sessionsRes.data || []);
-    if (candidatesRes.success) setCandidates(candidatesRes.data || []);
-    if (completionsRes.success) setCompletions(completionsRes.data || []);
-    if (certsRes.success) setCertificates(certsRes.data || []);
+    if (sessionsRes.success) setSessions(sessionsRes.data);
+    if (candidatesRes.success) setCandidates(candidatesRes.data);
+    if (completionsRes.success) setCompletions(completionsRes.data);
+    if (certsRes.success) setCertificates(certsRes.data);
 
     const firstErr =
       sessionsRes.error || candidatesRes.error || completionsRes.error || certsRes.error;
@@ -112,7 +105,7 @@ export default function GraduationPage() {
 
   const handleVerify = async (candidateId: string) => {
     setBusyId(candidateId);
-    const res = await updateCandidateEligibility(tenantSlug, candidateId, { eligibilityStatus: 'eligible' });
+    const res = await verifyGraduationCandidate(tenantSlug, candidateId, { outcome: 'verified' });
     setFeedback({
       type: res.success ? 'success' : 'error',
       message: res.success ? 'Candidate eligibility verified.' : res.error || 'Verification failed.',
@@ -123,19 +116,12 @@ export default function GraduationPage() {
 
   const handleClearFinance = async (candidateId: string) => {
     setBusyId(candidateId);
-    const clearancesRes = await listClearances(tenantSlug, candidateId);
-    if (!clearancesRes.success) {
-      setFeedback({ type: 'error', message: clearancesRes.error || 'Could not fetch clearances.' });
-      setBusyId(null);
-      return;
-    }
-    const financeClearance = clearancesRes.data?.find(c => c.clearanceType === 'financial');
-    if (!financeClearance) {
-      setFeedback({ type: 'error', message: 'Financial clearance not found for this candidate.' });
-      setBusyId(null);
-      return;
-    }
-    const res = await updateClearance(tenantSlug, financeClearance.id, { status: 'cleared' });
+    const res = await updateGraduationClearance(tenantSlug, {
+      candidate_id: candidateId,
+      category: 'financial',
+      label: 'Tuition & Fees',
+      status: 'cleared',
+    });
     setFeedback({
       type: res.success ? 'success' : 'error',
       message: res.success ? 'Financial clearance recorded.' : res.error || 'Could not update clearance.',
@@ -146,7 +132,7 @@ export default function GraduationPage() {
 
   const handleFinalizeGraduation = async (candidateId: string) => {
     setBusyId(candidateId);
-    const res = await updateCandidateEligibility(tenantSlug, candidateId, { eligibilityStatus: 'graduated' });
+    const res = await finalizeGraduationCandidate(tenantSlug, candidateId, 'finalize');
     setFeedback({
       type: res.success ? 'success' : 'error',
       message: res.success
@@ -157,37 +143,30 @@ export default function GraduationPage() {
     if (res.success) await loadData();
   };
 
-  const handleIssueCertificate = async (candidate: GraduationCandidate) => {
+  const handleIssueCertificate = async (candidate: GraduationCandidateRecord) => {
     setBusyId(candidate.id);
-    const res = await issueCertificate(tenantSlug, {
-      candidateId: candidate.id,
-      sessionId: candidate.sessionId,
-      certificateType: 'diploma',
-      title: candidate.className || 'Graduation Diploma',
-      awardedDate: new Date().toISOString().split('T')[0],
-      validFrom: new Date().toISOString().split('T')[0],
-      validTo: undefined,
-      studentName: candidate.studentName || '',
-      studentIdNumber: candidate.studentId,
-      admissionNumber: candidate.admissionNumber || undefined,
-      classAttended: candidate.className,
-      graduationGpa: candidate.cumulativeGpa || undefined,
-      totalCredits: candidate.totalCredits || undefined,
-      subjects: undefined,
+    const res = await issueGraduationCertificate(tenantSlug, {
+      candidate_id: candidate.id,
+      programme_name: candidate.class_name || candidate.stage_code,
+      graduation_date: new Date().toISOString().split('T')[0],
     });
     setFeedback({
       type: res.success ? 'success' : 'error',
       message: res.success
-        ? `Certificate ${res.data?.certificateNumber} issued.`
+        ? `Certificate ${res.certificate?.certificate_number} issued.`
         : res.error || 'Certificate issuance failed.',
     });
     setBusyId(null);
     if (res.success) await loadData();
   };
 
-  const handleFinalizeCompletion = async (completion: CompletionRecord) => {
+  const handleFinalizeCompletion = async (completion: CycleCompletionRecord) => {
     setBusyId(completion.id);
-    const res = await finalizeCompletionRecord(tenantSlug, completion.id);
+    const res = await finalizeAcademicCycleCompletion(
+      tenantSlug,
+      completion.id,
+      completion.final_outcome || completion.automated_outcome,
+    );
     setFeedback({
       type: res.success ? 'success' : 'error',
       message: res.success
@@ -335,38 +314,36 @@ export default function GraduationPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {candidates.map((c) => {
-                      const clearances = c.feeClearanceStatus === 'cleared' && c.attendanceClearanceStatus === 'cleared' && c.behaviorClearanceStatus === 'cleared';
-                      return (
+                      {candidates.map((c) => (
                         <tr
                           key={c.id}
                           className="border-b border-[hsl(var(--border)/0.5)] last:border-0 hover:bg-[hsl(var(--bg-tertiary)/0.3)]"
                         >
                           <td className="px-3 py-3">
                             <div className="text-sm font-semibold text-[hsl(var(--text-primary))]">
-                              {c.studentName || c.studentId}
+                              {c.student_name || c.student_id}
                             </div>
-                            {c.admissionNumber && (
+                            {c.admission_number && (
                               <div className="text-[11px] text-[hsl(var(--text-tertiary))]">
-                                {c.admissionNumber}
+                                {c.admission_number}
                               </div>
                             )}
                           </td>
                           <td className="px-3 py-3 text-xs text-[hsl(var(--text-secondary))]">
-                            {c.className}
+                            {c.class_name || c.stage_code}
                           </td>
                           <td className="px-3 py-3">
-                            <StatusBadge value={c.eligibilityStatus} />
+                            <StatusBadge value={c.academic_eligibility} />
                           </td>
                           <td className="px-3 py-3">
-                            <StatusBadge value={clearances ? 'cleared' : 'pending'} />
+                            <StatusBadge value={c.clearance_summary} />
                           </td>
                           <td className="px-3 py-3">
-                            <StatusBadge value={c.isFinalized ? 'finalized' : c.approvalStatus} />
+                            <StatusBadge value={c.is_finalized ? 'finalized' : c.approval_status} />
                           </td>
                           <td className="px-3 py-3">
                             <div className="flex flex-wrap gap-1.5">
-                              {!c.isFinalized && (
+                              {!c.is_finalized && (
                                 <>
                                   <button
                                     onClick={() => void handleVerify(c.id)}
@@ -391,7 +368,7 @@ export default function GraduationPage() {
                                   </button>
                                 </>
                               )}
-                              {c.isFinalized && c.approvalStatus === 'approved' && (
+                              {c.is_finalized && c.approval_status === 'finalized' && (
                                 <button
                                   onClick={() => void handleIssueCertificate(c)}
                                   disabled={busyId === c.id}
@@ -403,8 +380,7 @@ export default function GraduationPage() {
                             </div>
                           </td>
                         </tr>
-                      );
-                    })}
+                      ))}
                   </tbody>
                 </table>
               </div>
@@ -490,22 +466,22 @@ export default function GraduationPage() {
                   {completions.map((item) => (
                     <tr key={item.id} className="border-b border-[hsl(var(--border)/0.5)] last:border-0">
                       <td className="px-3 py-3 text-sm font-semibold text-[hsl(var(--text-primary))]">
-                        {item.studentName || item.studentId}
+                        {item.student_name || item.student_id}
                       </td>
                       <td className="px-3 py-3 text-xs text-[hsl(var(--text-secondary))]">
-                        {item.className || item.levelCompleted}
+                        {item.class_name || item.stage_code}
                       </td>
                       <td className="px-3 py-3">
-                        <StatusBadge value={item.automatedOutcome || 'pending'} />
+                        <StatusBadge value={item.automated_outcome} />
                       </td>
                       <td className="px-3 py-3">
-                        <StatusBadge value={item.finalOutcome || 'pending'} />
+                        <StatusBadge value={item.final_outcome} />
                       </td>
                       <td className="px-3 py-3">
-                        <StatusBadge value={item.isFinalized ? 'finalized' : 'pending'} />
+                        <StatusBadge value={item.is_finalized ? 'finalized' : 'pending'} />
                       </td>
                       <td className="px-3 py-3">
-                        {item.isFinalized ? (
+                        {item.is_finalized ? (
                           <span className="text-[11px] text-[hsl(var(--text-tertiary))]">Locked</span>
                         ) : (
                           <button
@@ -567,16 +543,16 @@ export default function GraduationPage() {
                   {certificates.map((cert) => (
                     <tr key={cert.id} className="border-b border-[hsl(var(--border)/0.5)] last:border-0">
                       <td className="px-3 py-3 text-sm font-semibold text-[hsl(var(--text-primary))]">
-                        {cert.certificateNumber}
+                        {cert.certificate_number}
                       </td>
                       <td className="px-3 py-3 text-xs text-[hsl(var(--text-secondary))]">
-                        {cert.title}
+                        {cert.programme_name}
                       </td>
                       <td className="px-3 py-3 text-xs text-[hsl(var(--text-secondary))]">
-                        {cert.awardedDate}
+                        {cert.graduation_date}
                       </td>
                       <td className="px-3 py-3 font-mono text-xs text-[hsl(var(--accent))]">
-                        {cert.verificationCode}
+                        {cert.verification_code}
                       </td>
                       <td className="px-3 py-3">
                         <StatusBadge value={cert.status} />

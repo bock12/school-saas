@@ -14,22 +14,33 @@
 --    Academic years/periods for graduation processing
 -- ============================================================
 
-CREATE TYPE graduation_status AS ENUM (
-  'not_configured',
-  'identifying_candidates',
-  'processing',
-  'approved',
-  'certificates_issued',
-  'completed',
-  'cancelled'
-);
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'graduation_status') THEN
+    CREATE TYPE graduation_status AS ENUM (
+      'not_configured',
+      'identifying_candidates',
+      'processing',
+      'approved',
+      'certificates_issued',
+      'completed',
+      'cancelled',
+      'draft',
+      'open',
+      'assessment',
+      'verification',
+      'approval',
+      'finalized'
+    );
+  END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS public.graduation_sessions (
   id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id       UUID NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
   academic_year_id  UUID NOT NULL REFERENCES public.academic_years(id) ON DELETE CASCADE,
   name            TEXT NOT NULL, -- e.g., "2024-2025 Graduation"
-  display_name    TEXT NOT NULL, -- e.g., "2024 Graduation Ceremony"
+  display_name    TEXT NOT NULL DEFAULT '', -- e.g., "2024 Graduation Ceremony"
   status          graduation_status NOT NULL DEFAULT 'not_configured',
   starts_at       TIMESTAMPTZ,
   ends_at         TIMESTAMPTZ,
@@ -50,22 +61,30 @@ CREATE INDEX IF NOT EXISTS idx_graduation_sessions_status ON public.graduation_s
 --    Students identified for graduation from a session
 -- ============================================================
 
-CREATE TYPE candidate_clearance_status AS ENUM (
-  'pending',
-  'in_progress',
-  'cleared',
-  'not_cleared',
-  'waived'
-);
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'candidate_clearance_status') THEN
+    CREATE TYPE candidate_clearance_status AS ENUM (
+      'pending',
+      'in_progress',
+      'cleared',
+      'not_cleared',
+      'hold',
+      'waived'
+    );
+  END IF;
 
-CREATE TYPE candidate_status AS ENUM (
-  'not_eligible',
-  'eligible',
-  'ineligible',
-  'on_hold',
-  'graduated',
-  'postponed'
-);
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'candidate_status') THEN
+    CREATE TYPE candidate_status AS ENUM (
+      'not_eligible',
+      'eligible',
+      'ineligible',
+      'on_hold',
+      'graduated',
+      'postponed'
+    );
+  END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS public.graduation_candidates (
   id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -216,6 +235,7 @@ CREATE TABLE IF NOT EXISTS public.graduation_approvals (
   decided_at        TIMESTAMPTZ,
 
   created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE(tenant_id, candidate_id, approval_step)
 );
 
@@ -229,8 +249,15 @@ CREATE INDEX IF NOT EXISTS idx_approvals_status ON public.graduation_approvals(s
 --    Issued graduation certificates and transcripts
 -- ============================================================
 
-CREATE TYPE certificate_type AS ENUM ('diploma', 'transcript', 'certification', 'provisional');
-CREATE TYPE certificate_status AS ENUM ('pending', 'generated', 'issued', 'revoked', 'reissued');
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'certificate_type') THEN
+    CREATE TYPE certificate_type AS ENUM ('diploma', 'transcript', 'certification', 'provisional');
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'certificate_status') THEN
+    CREATE TYPE certificate_status AS ENUM ('pending', 'generated', 'issued', 'revoked', 'reissued');
+  END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS public.certificates (
   id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -309,10 +336,20 @@ CREATE TABLE IF NOT EXISTS public.completion_records (
 
   -- Status
   is_graduating      BOOLEAN NOT NULL DEFAULT false, -- True for final graduation
+  automated_outcome  TEXT,
+  final_outcome      TEXT,
+  is_finalized       BOOLEAN NOT NULL DEFAULT false,
 
   created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT unique_completion_per_student_level UNIQUE (tenant_id, student_id, completion_type, level_completed)
 );
+
+ALTER TABLE public.completion_records
+  ADD COLUMN IF NOT EXISTS automated_outcome TEXT,
+  ADD COLUMN IF NOT EXISTS final_outcome TEXT,
+  ADD COLUMN IF NOT EXISTS is_finalized BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 
 CREATE INDEX IF NOT EXISTS idx_completion_records_student_id ON public.completion_records(student_id);
 CREATE INDEX IF NOT EXISTS idx_completion_records_complete_type ON public.completion_records(completion_type);
@@ -506,6 +543,8 @@ ALTER TABLE public.graduation_audit_log ENABLE ROW LEVEL SECURITY;
 -- Graduation Sessions RLS policies (aligned with 055_academic_lifecycle_foundation.sql)
 DROP POLICY IF EXISTS "Tenant admins view graduation_sessions" ON public.graduation_sessions;
 DROP POLICY IF EXISTS "School admins manage graduation_sessions" ON public.graduation_sessions;
+DROP POLICY IF EXISTS "Staff view graduation_sessions" ON public.graduation_sessions;
+DROP POLICY IF EXISTS "Admins manage graduation_sessions" ON public.graduation_sessions;
 CREATE POLICY "Staff view graduation_sessions"
   ON public.graduation_sessions FOR SELECT TO authenticated
   USING (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin() OR public.is_teacher()));
@@ -513,11 +552,13 @@ CREATE POLICY "Staff view graduation_sessions"
 CREATE POLICY "Admins manage graduation_sessions"
   ON public.graduation_sessions FOR ALL TO authenticated
   USING (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin()))
-  WITH CHECK (tenant_id = public.get_user_tenant_id());
+  WITH CHECK (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin()));
 
 -- Graduation Candidates RLS policies
 -- Note: Bursar-specific policies for fee clearance use permission-based auth (finance.invoices.manage)
 -- via server actions, not RLS. This aligns with DECISIONS.md: bursary operations use permissions, not roles.
+DROP POLICY IF EXISTS "Staff view graduation_candidates" ON public.graduation_candidates;
+DROP POLICY IF EXISTS "Admins manage graduation_candidates" ON public.graduation_candidates;
 CREATE POLICY "Staff view graduation_candidates"
   ON public.graduation_candidates FOR SELECT TO authenticated
   USING (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin() OR public.is_teacher()));
@@ -525,11 +566,13 @@ CREATE POLICY "Staff view graduation_candidates"
 CREATE POLICY "Admins manage graduation_candidates"
   ON public.graduation_candidates FOR ALL TO authenticated
   USING (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin()))
-  WITH CHECK (tenant_id = public.get_user_tenant_id());
+  WITH CHECK (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin()));
 
 -- Graduation Clearances RLS policies
 DROP POLICY IF EXISTS "School admins view clearances" ON public.graduation_clearances;
 DROP POLICY IF EXISTS "School admins manage clearances" ON public.graduation_clearances;
+DROP POLICY IF EXISTS "Admins view graduation_clearances" ON public.graduation_clearances;
+DROP POLICY IF EXISTS "Admins manage graduation_clearances" ON public.graduation_clearances;
 CREATE POLICY "Admins view graduation_clearances"
   ON public.graduation_clearances FOR SELECT TO authenticated
   USING (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin()));
@@ -537,53 +580,66 @@ CREATE POLICY "Admins view graduation_clearances"
 CREATE POLICY "Admins manage graduation_clearances"
   ON public.graduation_clearances FOR ALL TO authenticated
   USING (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin()))
-  WITH CHECK (tenant_id = public.get_user_tenant_id());
+  WITH CHECK (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin()));
 
 -- Graduation Approvals RLS policies
 -- Note: Bursar approver type is allowed via permission-based auth (finance.invoices.manage) server action
 DROP POLICY IF EXISTS "Approvers view approvals" ON public.graduation_approvals;
 DROP POLICY IF EXISTS "Approvers manage approvals" ON public.graduation_approvals;
+DROP POLICY IF EXISTS "Staff view graduation_approvals" ON public.graduation_approvals;
+DROP POLICY IF EXISTS "Admins manage graduation_approvals" ON public.graduation_approvals;
 CREATE POLICY "Staff view graduation_approvals"
   ON public.graduation_approvals FOR SELECT TO authenticated
   USING (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin() OR public.is_teacher()));
 
 CREATE POLICY "Admins manage graduation_approvals"
   ON public.graduation_approvals FOR ALL TO authenticated
-  USING (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() || public.is_org_admin() || public.is_super_admin()))
-  WITH CHECK (tenant_id = public.get_user_tenant_id());
+  USING (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin()))
+  WITH CHECK (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin()));
 
 -- Certificates RLS policies
 DROP POLICY IF EXISTS "School admins view certificates" ON public.certificates;
 DROP POLICY IF EXISTS "Admins issue certificates" ON public.certificates;
+DROP POLICY IF EXISTS "Admins view graduation_certificates" ON public.certificates;
+DROP POLICY IF EXISTS "Admins manage graduation_certificates" ON public.certificates;
 CREATE POLICY "Admins view graduation_certificates"
   ON public.certificates FOR SELECT TO authenticated
   USING (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin()));
 
 CREATE POLICY "Admins manage graduation_certificates"
   ON public.certificates FOR ALL TO authenticated
-  USING (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() || public.is_org_admin() || public.is_super_admin()))
-  WITH CHECK (tenant_id = public.get_user_tenant_id());
+  USING (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin()))
+  WITH CHECK (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin()));
 
 -- Completion Records RLS policies
 DROP POLICY IF EXISTS "School admins view completion_records" ON public.completion_records;
 DROP POLICY IF EXISTS "School admins manage completion_records" ON public.completion_records;
-CREATE POLICY "Admins view student_lifecycle_events"
+DROP POLICY IF EXISTS "Admins view completion_records" ON public.completion_records;
+DROP POLICY IF EXISTS "Admins manage completion_records" ON public.completion_records;
+DROP POLICY IF EXISTS "Admins view student_lifecycle_events" ON public.completion_records;
+DROP POLICY IF EXISTS "Admins insert student_lifecycle_events" ON public.completion_records;
+CREATE POLICY "Admins view completion_records"
   ON public.completion_records FOR SELECT TO authenticated
   USING (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin()));
 
-CREATE POLICY "Admins insert student_lifecycle_events"
-  ON public.completion_records FOR INSERT TO authenticated
-  WITH CHECK (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() || public.is_org_admin() || public.is_super_admin()));
+CREATE POLICY "Admins manage completion_records"
+  ON public.completion_records FOR ALL TO authenticated
+  USING (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin()))
+  WITH CHECK (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin()));
 
 -- Audit Log RLS policy
 DROP POLICY IF EXISTS "Super admins view audit_log" ON public.graduation_audit_log;
-CREATE POLICY "Admins view student_lifecycle_events"
+DROP POLICY IF EXISTS "Admins view graduation_audit_log" ON public.graduation_audit_log;
+DROP POLICY IF EXISTS "Admins insert graduation_audit_log" ON public.graduation_audit_log;
+DROP POLICY IF EXISTS "Admins view student_lifecycle_events" ON public.graduation_audit_log;
+DROP POLICY IF EXISTS "Admins insert student_lifecycle_events" ON public.graduation_audit_log;
+CREATE POLICY "Admins view graduation_audit_log"
   ON public.graduation_audit_log FOR SELECT TO authenticated
-  USING (public.is_school_admin() AND tenant_id = public.get_user_tenant_id());
+  USING (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin()));
 
-CREATE POLICY "Admins insert student_lifecycle_events"
+CREATE POLICY "Admins insert graduation_audit_log"
   ON public.graduation_audit_log FOR INSERT TO authenticated
-  WITH CHECK (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() || public.is_org_admin() || public.is_super_admin()));
+  WITH CHECK (tenant_id = public.get_user_tenant_id() AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin()));
 
 -- ============================================================
 -- 10. TRIGGERS FOR AUTOMATION
@@ -598,20 +654,29 @@ BEGIN
 END;
 $$;
 
+DROP TRIGGER IF EXISTS graduation_sessions_updated_at ON public.graduation_sessions;
 CREATE TRIGGER graduation_sessions_updated_at
   BEFORE UPDATE ON public.graduation_sessions
   FOR EACH ROW EXECUTE FUNCTION public.set_graduation_updated_at();
 
+DROP TRIGGER IF EXISTS graduation_candidates_updated_at ON public.graduation_candidates;
 CREATE TRIGGER graduation_candidates_updated_at
   BEFORE UPDATE ON public.graduation_candidates
   FOR EACH ROW EXECUTE FUNCTION public.set_graduation_updated_at();
 
+DROP TRIGGER IF EXISTS graduation_clearances_updated_at ON public.graduation_clearances;
 CREATE TRIGGER graduation_clearances_updated_at
   BEFORE UPDATE ON public.graduation_clearances
   FOR EACH ROW EXECUTE FUNCTION public.set_graduation_updated_at();
 
+DROP TRIGGER IF EXISTS graduation_approvals_updated_at ON public.graduation_approvals;
 CREATE TRIGGER graduation_approvals_updated_at
   BEFORE UPDATE ON public.graduation_approvals
+  FOR EACH ROW EXECUTE FUNCTION public.set_graduation_updated_at();
+
+DROP TRIGGER IF EXISTS completion_records_updated_at ON public.completion_records;
+CREATE TRIGGER completion_records_updated_at
+  BEFORE UPDATE ON public.completion_records
   FOR EACH ROW EXECUTE FUNCTION public.set_graduation_updated_at();
 
 -- ============================================================
