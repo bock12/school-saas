@@ -1,296 +1,402 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useParams } from 'next/navigation';
 import {
-  ArrowRightLeft,
-  Plus,
-  Calendar,
-  Search,
-  CheckCircle2,
-  Clock,
-  FileDown,
-  X,
   AlertCircle,
+  AlertTriangle,
   ArrowDownLeft,
+  ArrowRightLeft,
   ArrowUpRight,
+  Calendar,
+  CheckCircle2,
+  ClipboardCheck,
+  Clock,
+  Download,
   Eye,
+  FileDown,
   GraduationCap,
+  Loader2,
+  Plus,
+  Printer,
+  RefreshCw,
+  Search,
+  X,
 } from 'lucide-react';
+import {
+  createTransferRecord,
+  getTransfersWorkspace,
+  issueTransferCertificate,
+  updateTransferRecord,
+  type TransferRecordRow,
+  type TransfersWorkspaceData,
+} from '@/lib/actions/transfers';
+import {
+  csvEscapeCell,
+  validateTransferCompletion,
+  type ClearanceState,
+  type TransferDirection,
+  type TransferStatus,
+} from '@/lib/allocations/engine';
 
-type TransferType = 'Incoming' | 'Outgoing';
-type TransferStatus = 'Verification' | 'Approved' | 'Completed';
-type TransferFilter = 'All' | TransferType;
+type TransferFilter = 'all' | TransferDirection | 'cancelled';
 
-interface TransferRecord {
-  id: string;
-  studentCode: string;
-  name: string;
-  type: TransferType;
-  school: string;
-  date: string;
-  status: TransferStatus;
-  className: string;
-  notes?: string;
-}
+const STATUS_LABELS: Record<TransferStatus, string> = {
+  verification: 'Verification',
+  approved: 'Approved',
+  completed: 'Completed',
+  cancelled: 'Cancelled',
+};
 
-const CLASS_OPTIONS = [
-  'Grade 7',
-  'Grade 8',
-  'Grade 9',
-  'Grade 10',
-  'Grade 11',
-  'Grade 12',
-];
+const STATUS_TEXT_CLASS: Record<TransferStatus, string> = {
+  completed: 'text-emerald-400',
+  approved: 'text-sky-400',
+  verification: 'text-amber-400',
+  cancelled: 'text-rose-400',
+};
 
-const INITIAL_TRANSFERS: TransferRecord[] = [
-  {
-    id: '1',
-    studentCode: 'STU-2026-101',
-    name: 'Oliver Twist',
-    type: 'Incoming',
-    school: 'London Grammar School',
-    date: '2026-07-02',
-    status: 'Approved',
-    className: 'Grade 9',
-    notes: 'Transcripts and clearance letter verified.',
-  },
-  {
-    id: '2',
-    studentCode: 'STU-2026-008',
-    name: 'Emily Bronte',
-    type: 'Outgoing',
-    school: 'Yorkshire Academy',
-    date: '2026-06-28',
-    status: 'Completed',
-    className: 'Grade 10',
-    notes: 'Family relocation; library and fee clearance completed.',
-  },
-  {
-    id: '3',
-    studentCode: 'STU-2026-104',
-    name: 'Charles Dickens',
-    type: 'Incoming',
-    school: 'Victorian Public School',
-    date: '2026-06-20',
-    status: 'Verification',
-    className: 'Grade 8',
-    notes: 'Awaiting signed transfer certificate from previous school.',
-  },
-];
+const INPUT_CLS =
+  'w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]';
+const LABEL_CLS = 'block text-xs font-semibold text-[hsl(var(--text-secondary))] mb-1.5';
 
 function formatDate(isoDate: string): string {
-  const parsed = new Date(`${isoDate}T00:00:00`);
+  const parsed = new Date(`${isoDate.slice(0, 10)}T00:00:00`);
   if (Number.isNaN(parsed.getTime())) return isoDate;
-  return parsed.toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
+  return parsed.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 function getTodayIso(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-const STATUS_STYLE: Record<TransferStatus, string> = {
-  Completed: 'bg-emerald-500/12 text-emerald-400 border border-emerald-500/20',
-  Approved: 'bg-emerald-500/12 text-emerald-400 border border-emerald-500/20',
-  Verification: 'bg-amber-500/12 text-amber-400 border border-amber-500/20',
-};
-
 export default function TransfersPage() {
-  const [transfers, setTransfers] = useState<TransferRecord[]>(INITIAL_TRANSFERS);
-  const [transferFilter, setTransferFilter] = useState<TransferFilter>('All');
+  const params = useParams<{ tenant: string }>();
+  const tenantSlug = params?.tenant ?? '';
+
+  const [workspace, setWorkspace] = useState<TransfersWorkspaceData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  const [transferFilter, setTransferFilter] = useState<TransferFilter>('all');
   const [search, setSearch] = useState('');
 
   // Record Transfer modal state
   const [showRecordModal, setShowRecordModal] = useState(false);
-  const [formType, setFormType] = useState<TransferType>('Incoming');
+  const [formDirection, setFormDirection] = useState<TransferDirection>('incoming');
+  const [formStudentId, setFormStudentId] = useState('');
   const [formName, setFormName] = useState('');
   const [formStudentCode, setFormStudentCode] = useState('');
-  const [formClass, setFormClass] = useState('Grade 9');
+  const [formGender, setFormGender] = useState('');
+  const [formDob, setFormDob] = useState('');
+  const [formGuardianName, setFormGuardianName] = useState('');
+  const [formGuardianPhone, setFormGuardianPhone] = useState('');
+  const [formClassId, setFormClassId] = useState('');
+  const [formSectionId, setFormSectionId] = useState('');
+  const [formYearId, setFormYearId] = useState('');
   const [formSchool, setFormSchool] = useState('');
   const [formDate, setFormDate] = useState(getTodayIso);
-  const [formStatus, setFormStatus] = useState<TransferStatus>('Verification');
+  const [formReason, setFormReason] = useState('');
   const [formNotes, setFormNotes] = useState('');
+  const [formStatus, setFormStatus] = useState<TransferStatus>('verification');
+  const [formPrevVerified, setFormPrevVerified] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Outgoing certificate form & preview state
-  const [certStudentId, setCertStudentId] = useState<string>('2');
-  const [certDestination, setCertDestination] = useState<string>('Yorkshire Academy');
+  // Manage Clearances & Transition modal
+  const [managingRecord, setManagingRecord] = useState<TransferRecordRow | null>(null);
+  const [editFees, setEditFees] = useState<ClearanceState>('pending');
+  const [editLibrary, setEditLibrary] = useState<ClearanceState>('pending');
+  const [editDocs, setEditDocs] = useState<ClearanceState>('pending');
+  const [editPrevVerified, setEditPrevVerified] = useState(false);
+  const [editClassId, setEditClassId] = useState('');
+  const [editSectionId, setEditSectionId] = useState('');
+  const [editStatus, setEditStatus] = useState<TransferStatus>('verification');
+  const [editNotes, setEditNotes] = useState('');
+
+  // Outgoing Certificate generator & preview state
+  const [certTransferId, setCertTransferId] = useState('');
+  const [certDestination, setCertDestination] = useState('');
   const [previewCert, setPreviewCert] = useState<{
-    record: TransferRecord;
+    record: TransferRecordRow;
     destination: string;
+    certificateNumber: string;
     issuedOn: string;
   } | null>(null);
 
-  // Toast feedback
-  const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
-
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 4000);
-    return () => window.clearTimeout(timer);
+    const t = window.setTimeout(() => setToast(null), 4500);
+    return () => window.clearTimeout(t);
   }, [toast]);
 
+  const loadData = useCallback(async () => {
+    if (!tenantSlug) return;
+    setLoading(true);
+    setLoadError(null);
+    const res = await getTransfersWorkspace(tenantSlug);
+    if (!res.success) {
+      setLoadError(res.error || 'Failed to load transfers workspace.');
+    } else {
+      setWorkspace(res.data);
+      const currentYear =
+        res.data.academicYears.find((y) => y.is_current)?.id ?? res.data.academicYears[0]?.id ?? '';
+      if (currentYear) setFormYearId(currentYear);
+      const firstOutgoing = res.data.transfers.find(
+        (t) => t.direction === 'outgoing' && t.status !== 'cancelled',
+      );
+      if (firstOutgoing && !certTransferId) {
+        setCertTransferId(firstOutgoing.id);
+        setCertDestination(firstOutgoing.associatedSchool);
+      }
+    }
+    setLoading(false);
+  }, [tenantSlug, certTransferId]);
+
   useEffect(() => {
-    if (!showRecordModal && !previewCert) return;
+    loadData();
+  }, [loadData]);
+
+  useEffect(() => {
+    if (!showRecordModal && !managingRecord && !previewCert) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (previewCert) setPreviewCert(null);
+        else if (managingRecord) setManagingRecord(null);
         else setShowRecordModal(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showRecordModal, previewCert]);
+  }, [showRecordModal, managingRecord, previewCert]);
 
   const outgoingTransfers = useMemo(
-    () => transfers.filter((t) => t.type === 'Outgoing'),
-    [transfers]
+    () => (workspace?.transfers ?? []).filter((t) => t.direction === 'outgoing' && t.status !== 'cancelled'),
+    [workspace],
   );
 
   const stats = useMemo(() => {
-    const incoming = transfers.filter((t) => t.type === 'Incoming').length;
-    const outgoing = transfers.filter((t) => t.type === 'Outgoing').length;
-    const pending = transfers.filter((t) => t.status === 'Verification').length;
-    return { incoming, outgoing, pending };
-  }, [transfers]);
+    const all = workspace?.transfers ?? [];
+    return {
+      incoming: all.filter((t) => t.direction === 'incoming' && t.status !== 'cancelled').length,
+      outgoing: all.filter((t) => t.direction === 'outgoing' && t.status !== 'cancelled').length,
+      pending: all.filter((t) => t.status === 'verification' || t.status === 'approved').length,
+      completed: all.filter((t) => t.status === 'completed').length,
+    };
+  }, [workspace]);
 
   const filteredTransfers = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return transfers.filter((t) => {
-      if (transferFilter !== 'All' && t.type !== transferFilter) return false;
+    return (workspace?.transfers ?? []).filter((t) => {
+      if (transferFilter === 'cancelled' && t.status !== 'cancelled') return false;
+      if (transferFilter === 'incoming' && (t.direction !== 'incoming' || t.status === 'cancelled')) return false;
+      if (transferFilter === 'outgoing' && (t.direction !== 'outgoing' || t.status === 'cancelled')) return false;
       if (!q) return true;
       return (
-        t.name.toLowerCase().includes(q) ||
-        t.studentCode.toLowerCase().includes(q) ||
-        t.school.toLowerCase().includes(q) ||
-        t.className.toLowerCase().includes(q) ||
-        t.status.toLowerCase().includes(q)
+        t.studentName.toLowerCase().includes(q) ||
+        (t.studentCode ?? '').toLowerCase().includes(q) ||
+        t.transferNumber.toLowerCase().includes(q) ||
+        t.associatedSchool.toLowerCase().includes(q) ||
+        t.classLabel.toLowerCase().includes(q)
       );
     });
-  }, [transfers, transferFilter, search]);
+  }, [workspace, transferFilter, search]);
 
-  const openRecordModal = (presetType?: TransferType) => {
-    setFormType(presetType ?? (transferFilter === 'Outgoing' ? 'Outgoing' : 'Incoming'));
+  const selectedOutgoingStudent = useMemo(
+    () => (workspace?.students ?? []).find((s) => s.id === formStudentId) ?? null,
+    [workspace, formStudentId],
+  );
+
+  const openRecordModal = (preset?: TransferDirection) => {
+    setFormDirection(preset ?? (transferFilter === 'outgoing' ? 'outgoing' : 'incoming'));
+    setFormStudentId('');
     setFormName('');
     setFormStudentCode('');
-    setFormClass('Grade 9');
+    setFormGender('');
+    setFormDob('');
+    setFormGuardianName('');
+    setFormGuardianPhone('');
+    setFormClassId(workspace?.classes[0]?.id ?? '');
+    setFormSectionId('');
     setFormSchool('');
     setFormDate(getTodayIso());
-    setFormStatus('Verification');
+    setFormReason('');
     setFormNotes('');
+    setFormStatus('verification');
+    setFormPrevVerified(false);
     setFormError(null);
     setShowRecordModal(true);
   };
 
-  const handleRecordSubmit = (e: React.FormEvent) => {
+  const handleRecordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const name = formName.trim();
-    const school = formSchool.trim();
-    if (!name) {
+    setFormError(null);
+
+    if (formDirection === 'outgoing' && !formStudentId) {
+      setFormError('Select an enrolled student for an outgoing transfer.');
+      return;
+    }
+    if (formDirection === 'incoming' && !formName.trim()) {
       setFormError('Please enter the student full name.');
       return;
     }
-    if (!school) {
+    if (!formSchool.trim()) {
       setFormError(
-        formType === 'Incoming'
+        formDirection === 'incoming'
           ? 'Please enter the previous school name.'
-          : 'Please enter the destination school name.'
+          : 'Please enter the destination school name.',
       );
       return;
     }
 
-    const nextId = `${Date.now()}`;
-    const generatedCode =
-      formStudentCode.trim() ||
-      `STU-${new Date().getFullYear()}-${String(Math.floor(100 + Math.random() * 899))}`;
-
-    const newRecord: TransferRecord = {
-      id: nextId,
-      studentCode: generatedCode,
-      name,
-      type: formType,
-      school,
-      date: formDate || getTodayIso(),
+    setSubmitting(true);
+    const res = await createTransferRecord(tenantSlug, {
+      direction: formDirection,
+      studentId: formDirection === 'outgoing' ? formStudentId : null,
+      studentName: formDirection === 'incoming' ? formName.trim() : undefined,
+      studentCode: formDirection === 'incoming' ? formStudentCode.trim() || null : undefined,
+      gender: formDirection === 'incoming' ? formGender || null : undefined,
+      dateOfBirth: formDirection === 'incoming' ? formDob || null : undefined,
+      guardianName: formDirection === 'incoming' ? formGuardianName.trim() || null : undefined,
+      guardianPhone: formDirection === 'incoming' ? formGuardianPhone.trim() || null : undefined,
+      targetClassId: formDirection === 'incoming' ? formClassId || null : undefined,
+      targetSectionId: formDirection === 'incoming' ? formSectionId || null : undefined,
+      academicYearId: formYearId || null,
+      associatedSchool: formSchool.trim(),
+      transferDate: formDate || getTodayIso(),
+      reason: formReason.trim() || null,
+      notes: formNotes.trim() || null,
       status: formStatus,
-      className: formClass,
-      notes: formNotes.trim() || undefined,
-    };
+      previousRecordsVerified: formPrevVerified,
+    });
+    setSubmitting(false);
 
-    setTransfers((prev) => [newRecord, ...prev]);
-    if (transferFilter !== 'All' && transferFilter !== formType) {
-      setTransferFilter(formType);
+    if (!res.success) {
+      setFormError(res.error || 'Failed to save transfer.');
+      return;
     }
-    if (formType === 'Outgoing') {
-      setCertStudentId(nextId);
-      setCertDestination(school);
-    }
+
     setShowRecordModal(false);
     setToast({
       type: 'success',
-      message: `${formType} transfer recorded for ${name}.`,
+      message: `${formDirection === 'incoming' ? 'Incoming' : 'Outgoing'} transfer recorded.`,
     });
+    await loadData();
   };
 
-  const handleStatusChange = (id: string, nextStatus: TransferStatus) => {
-    setTransfers((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, status: nextStatus } : item))
-    );
-    setToast({
-      type: 'success',
-      message: `Transfer status updated to ${nextStatus}.`,
+  const openManageModal = (rec: TransferRecordRow) => {
+    setManagingRecord(rec);
+    setEditFees(rec.clearanceFees);
+    setEditLibrary(rec.clearanceLibrary);
+    setEditDocs(rec.clearanceDocuments);
+    setEditPrevVerified(rec.previousRecordsVerified);
+    setEditClassId(rec.targetClassId || '');
+    setEditSectionId(rec.targetSectionId || '');
+    setEditStatus(rec.status);
+    setEditNotes(rec.notes || '');
+  };
+
+  const handleUpdateTransfer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!managingRecord) return;
+
+    const check = validateTransferCompletion({
+      direction: managingRecord.direction,
+      nextStatus: editStatus,
+      clearanceFees: editFees,
+      clearanceLibrary: editLibrary,
+      clearanceDocuments: editDocs,
+      previousRecordsVerified: editPrevVerified,
     });
-  };
-
-  const handleCertStudentChange = (studentId: string) => {
-    setCertStudentId(studentId);
-    const match = outgoingTransfers.find((t) => t.id === studentId);
-    if (match) setCertDestination(match.school);
-  };
-
-  const handleOpenCertPreview = (record?: TransferRecord) => {
-    const target = record ?? outgoingTransfers.find((t) => t.id === certStudentId);
-    if (!target) {
-      setToast({ type: 'error', message: 'Please select an outgoing student first.' });
+    if (!check.ok) {
+      setToast({ type: 'error', message: check.error || 'Clearance requirements not met.' });
       return;
     }
-    const destination = record ? record.school : certDestination.trim() || target.school;
-    if (record) {
-      setCertStudentId(record.id);
-      setCertDestination(record.school);
+
+    setSubmitting(true);
+    const res = await updateTransferRecord(tenantSlug, {
+      transferId: managingRecord.id,
+      status: editStatus,
+      clearanceFees: editFees,
+      clearanceLibrary: editLibrary,
+      clearanceDocuments: editDocs,
+      previousRecordsVerified: editPrevVerified,
+      targetClassId: managingRecord.direction === 'incoming' ? editClassId || null : undefined,
+      targetSectionId: managingRecord.direction === 'incoming' ? editSectionId || null : undefined,
+      notes: editNotes,
+    });
+    setSubmitting(false);
+
+    if (!res.success) {
+      setToast({ type: 'error', message: res.error || 'Failed to update transfer.' });
+      return;
     }
+
+    setManagingRecord(null);
+    setToast({ type: 'success', message: 'Transfer record updated.' });
+    await loadData();
+  };
+
+  const handleOpenCertPreview = async (recordOverride?: TransferRecordRow) => {
+    const target =
+      recordOverride ?? outgoingTransfers.find((t) => t.id === certTransferId);
+    if (!target) {
+      setToast({ type: 'error', message: 'Please select an outgoing transfer first.' });
+      return;
+    }
+
+    const destination = recordOverride
+      ? recordOverride.associatedSchool
+      : certDestination.trim() || target.associatedSchool;
+
+    setSubmitting(true);
+    const certRes = await issueTransferCertificate(tenantSlug, target.id, destination);
+    setSubmitting(false);
+
+    if (!certRes.success || !certRes.certificateNumber) {
+      setToast({ type: 'error', message: certRes.error || 'Unable to generate certificate.' });
+      return;
+    }
+
+    setCertTransferId(target.id);
+    setCertDestination(destination);
     setPreviewCert({
       record: target,
       destination,
+      certificateNumber: certRes.certificateNumber,
       issuedOn: getTodayIso(),
     });
+    await loadData();
   };
 
-  const handleDownloadCertificate = (override?: {
-    record: TransferRecord;
+  const handleDownloadCertificateText = (override?: {
+    record: TransferRecordRow;
     destination: string;
+    certificateNumber: string;
     issuedOn: string;
   }) => {
-    const selected = override?.record ?? outgoingTransfers.find((t) => t.id === certStudentId);
-    if (!selected) {
-      setToast({ type: 'error', message: 'Please select an outgoing student first.' });
+    const target = override?.record ?? outgoingTransfers.find((t) => t.id === certTransferId);
+    if (!target) {
+      setToast({ type: 'error', message: 'Select an outgoing transfer first.' });
       return;
     }
-    const destination = override?.destination ?? (certDestination.trim() || selected.school);
+    const certNo = override?.certificateNumber ?? target.certificateNumber ?? `TC-${target.studentCode || target.transferNumber}`;
+    const destination = override?.destination ?? (certDestination.trim() || target.associatedSchool);
     const issuedOn = override?.issuedOn ?? getTodayIso();
+
     const content = [
-      'OFFICIAL STUDENT TRANSFER CERTIFICATE',
-      '======================================',
-      `Certificate No.    : TC-${selected.studentCode}`,
-      `Student Name       : ${selected.name}`,
-      `Student ID         : ${selected.studentCode}`,
-      `Class / Grade      : ${selected.className}`,
+      `${(workspace?.tenantName || tenantSlug).toUpperCase()} — OFFICIAL STUDENT TRANSFER CERTIFICATE`,
+      '========================================================================',
+      `Certificate No.    : ${certNo}`,
+      `Transfer Ref       : ${target.transferNumber}`,
+      `Student Name       : ${target.studentName}`,
+      `Admission No.      : ${target.studentCode || 'N/A'}`,
+      `Class / Grade      : ${target.classLabel}`,
       `Destination School : ${destination}`,
-      `Transfer Date      : ${formatDate(selected.date)}`,
-      `Clearance Status   : ${selected.status}`,
-      selected.notes ? `Notes              : ${selected.notes}` : null,
+      `Transfer Date      : ${formatDate(target.transferDate)}`,
+      `Status             : ${STATUS_LABELS[target.status]}`,
+      `Clearances         : Fees=${target.clearanceFees}, Library=${target.clearanceLibrary}, Docs=${target.clearanceDocuments}`,
+      target.notes ? `Notes              : ${target.notes}` : null,
       '',
       `Issued On          : ${formatDate(issuedOn)}`,
     ]
@@ -301,21 +407,64 @@ export default function TransfersPage() {
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;
-    anchor.download = `transfer-certificate-${selected.studentCode.toLowerCase()}.txt`;
+    anchor.download = `transfer-certificate-${certNo.toLowerCase()}.txt`;
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
     URL.revokeObjectURL(url);
-
-    setToast({
-      type: 'success',
-      message: `Transfer certificate downloaded for ${selected.name}.`,
-    });
+    setToast({ type: 'success', message: `Certificate ${certNo} downloaded.` });
   };
+
+  const handleExportTransfersCsv = () => {
+    const header = [
+      'Transfer No.',
+      'Direction',
+      'Student Name',
+      'Student ID',
+      'Class',
+      'Associated School',
+      'Transfer Date',
+      'Status',
+      'Fees Clearance',
+      'Library Clearance',
+      'Documents Clearance',
+      'Certificate No.',
+    ];
+    const lines = [header.join(',')];
+    for (const t of filteredTransfers) {
+      lines.push(
+        [
+          csvEscapeCell(t.transferNumber),
+          csvEscapeCell(t.direction),
+          csvEscapeCell(t.studentName),
+          csvEscapeCell(t.studentCode || ''),
+          csvEscapeCell(t.classLabel),
+          csvEscapeCell(t.associatedSchool),
+          csvEscapeCell(t.transferDate),
+          csvEscapeCell(STATUS_LABELS[t.status]),
+          csvEscapeCell(t.clearanceFees),
+          csvEscapeCell(t.clearanceLibrary),
+          csvEscapeCell(t.clearanceDocuments),
+          csvEscapeCell(t.certificateNumber || ''),
+        ].join(','),
+      );
+    }
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `student-transfers-${tenantSlug || 'school'}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const canManage = workspace?.permissions.canManage ?? false;
 
   return (
     <>
-      <div className="space-y-4 sm:space-y-6 max-w-[1600px] animate-fade-in">
+      <div className="space-y-4 sm:space-y-6 max-w-[1600px] animate-fade-in no-print">
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
           <div className="min-w-0">
@@ -323,60 +472,88 @@ export default function TransfersPage() {
               Transfers Management
             </h1>
             <p className="text-sm text-[hsl(var(--text-secondary))] mt-1">
-              Record and manage incoming transfers from other schools or outbound withdrawals and relocations.
+              Manage incoming student admissions, outgoing withdrawals, fee/library clearances, and official transfer certificates.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => openRecordModal()}
-            className="w-full sm:w-auto min-h-[42px] sm:min-h-[40px] flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-sm font-semibold hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-4 h-4" /> Record Transfer
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleExportTransfersCsv}
+              className="min-h-[40px] px-3.5 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" /> Export CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => loadData()}
+              disabled={loading}
+              className="min-h-[40px] px-3 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
+            </button>
+            {canManage && (
+              <button
+                type="button"
+                onClick={() => openRecordModal()}
+                className="min-h-[40px] flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-[hsl(var(--accent))] text-white text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-4 h-4" /> Record Transfer
+              </button>
+            )}
+          </div>
         </div>
 
+        {workspace?.migrationNotice && (
+          <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-300 flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{workspace.migrationNotice}</span>
+          </div>
+        )}
+
+        {loadError && (
+          <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-400 flex items-center gap-2.5">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{loadError}</span>
+          </div>
+        )}
+
         {/* Horizontal Summary Stat Cards */}
-        <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
-          <div className="glass-card p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 min-w-0">
-            <div className="min-w-0">
-              <p className="text-xs font-medium text-[hsl(var(--text-tertiary))] truncate">
-                Incoming
-              </p>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
+          <div className="glass-card p-3.5 sm:p-4 flex items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-medium text-[hsl(var(--text-tertiary))]">Incoming</p>
               <p className="text-xl sm:text-2xl font-bold text-[hsl(var(--text-primary))] tabular-nums mt-0.5">
                 {stats.incoming}
               </p>
             </div>
-            <div className="hidden sm:flex w-9 h-9 rounded-lg bg-[hsl(var(--accent)/0.12)] items-center justify-center shrink-0">
-              <ArrowDownLeft className="w-4 h-4 text-[hsl(var(--accent))]" />
-            </div>
+            <ArrowDownLeft className="w-5 h-5 text-[hsl(var(--accent))] hidden sm:block" />
           </div>
-
-          <div className="glass-card p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 min-w-0">
-            <div className="min-w-0">
-              <p className="text-xs font-medium text-[hsl(var(--text-tertiary))] truncate">
-                Outgoing
-              </p>
+          <div className="glass-card p-3.5 sm:p-4 flex items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-medium text-[hsl(var(--text-tertiary))]">Outgoing</p>
               <p className="text-xl sm:text-2xl font-bold text-[hsl(var(--text-primary))] tabular-nums mt-0.5">
                 {stats.outgoing}
               </p>
             </div>
-            <div className="hidden sm:flex w-9 h-9 rounded-lg bg-emerald-500/12 items-center justify-center shrink-0">
-              <ArrowUpRight className="w-4 h-4 text-emerald-400" />
-            </div>
+            <ArrowUpRight className="w-5 h-5 text-emerald-400 hidden sm:block" />
           </div>
-
-          <div className="glass-card p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 min-w-0">
-            <div className="min-w-0">
-              <p className="text-xs font-medium text-[hsl(var(--text-tertiary))] truncate">
-                Pending
-              </p>
+          <div className="glass-card p-3.5 sm:p-4 flex items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-medium text-[hsl(var(--text-tertiary))]">In Progress</p>
               <p className="text-xl sm:text-2xl font-bold text-amber-400 tabular-nums mt-0.5">
                 {stats.pending}
               </p>
             </div>
-            <div className="hidden sm:flex w-9 h-9 rounded-lg bg-amber-500/12 items-center justify-center shrink-0">
-              <Clock className="w-4 h-4 text-amber-400" />
+            <Clock className="w-5 h-5 text-amber-400 hidden sm:block" />
+          </div>
+          <div className="glass-card p-3.5 sm:p-4 flex items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-medium text-[hsl(var(--text-tertiary))]">Completed</p>
+              <p className="text-xl sm:text-2xl font-bold text-emerald-400 tabular-nums mt-0.5">
+                {stats.completed}
+              </p>
             </div>
+            <CheckCircle2 className="w-5 h-5 text-emerald-400 hidden sm:block" />
           </div>
         </div>
 
@@ -384,32 +561,32 @@ export default function TransfersPage() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div
             role="tablist"
-            aria-label="Filter transfers by direction"
-            className="glass-card p-1 grid grid-cols-3 sm:inline-flex sm:w-fit gap-1 w-full"
+            aria-label="Filter transfers"
+            className="glass-card p-1 grid grid-cols-4 sm:inline-flex sm:w-fit gap-1 w-full"
           >
-            {(['All', 'Incoming', 'Outgoing'] as const).map((tab) => {
-              const active = transferFilter === tab;
-              const count =
-                tab === 'All'
-                  ? transfers.length
-                  : tab === 'Incoming'
-                  ? stats.incoming
-                  : stats.outgoing;
+            {(
+              [
+                { id: 'all', label: 'All' },
+                { id: 'incoming', label: 'Incoming' },
+                { id: 'outgoing', label: 'Outgoing' },
+                { id: 'cancelled', label: 'Cancelled' },
+              ] as const
+            ).map((tab) => {
+              const active = transferFilter === tab.id;
               return (
                 <button
-                  key={tab}
+                  key={tab.id}
                   role="tab"
                   type="button"
                   aria-selected={active}
-                  onClick={() => setTransferFilter(tab)}
-                  className={`min-h-[40px] sm:min-h-[36px] px-2.5 sm:px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap flex items-center justify-center gap-1.5 tabular-nums ${
+                  onClick={() => setTransferFilter(tab.id)}
+                  className={`min-h-[38px] px-2.5 sm:px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap flex items-center justify-center ${
                     active
                       ? 'bg-[hsl(var(--accent)/0.14)] text-[hsl(var(--accent))] border border-[hsl(var(--accent)/0.2)]'
                       : 'text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] border border-transparent'
                   }`}
                 >
-                  <span>{tab}</span>
-                  <span className="opacity-75">({count})</span>
+                  {tab.label}
                 </button>
               );
             })}
@@ -421,287 +598,246 @@ export default function TransfersPage() {
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search student, class, school..."
+              placeholder="Search student, ref #, school..."
               aria-label="Search transfers"
-              className="w-full h-10 sm:h-9 pl-9 pr-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs text-[hsl(var(--text-primary))] placeholder:text-[hsl(var(--text-tertiary))] focus:outline-none focus:border-[hsl(var(--accent))]"
+              className="w-full h-10 sm:h-9 pl-9 pr-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs text-[hsl(var(--text-primary))] placeholder:text-[hsl(var(--text-tertiary))]"
             />
           </div>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
-          {/* Transfers list (cards on mobile/tablet, table on desktop) */}
+          {/* Transfers Table / Cards */}
           <div className="lg:col-span-2 glass-card overflow-hidden min-w-0">
             <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[hsl(var(--border))] flex items-center justify-between gap-2">
               <h2 className="text-base font-semibold text-[hsl(var(--text-primary))] flex items-center gap-2">
                 <ArrowRightLeft className="w-4 h-4 text-[hsl(var(--accent))] shrink-0" />
-                {transferFilter === 'All' ? 'All Transfers' : `${transferFilter} Transfers`}
+                Transfer Register
               </h2>
               <span className="text-xs text-[hsl(var(--text-tertiary))] tabular-nums">
                 {filteredTransfers.length} {filteredTransfers.length === 1 ? 'record' : 'records'}
               </span>
             </div>
 
-            {/* Mobile & Tablet Card Grid */}
-            <div className="lg:hidden grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 p-3 sm:p-4">
-              {filteredTransfers.length === 0 ? (
-                <div className="col-span-full py-10 text-center space-y-3">
-                  <p className="text-sm text-[hsl(var(--text-tertiary))]">
-                    {search.trim()
-                      ? 'No transfer records match your search.'
-                      : 'No transfers recorded in this category yet.'}
-                  </p>
-                  {!search.trim() && (
-                    <button
-                      type="button"
-                      onClick={() => openRecordModal()}
-                      className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 py-2 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--border))]"
-                    >
-                      <Plus className="w-3.5 h-3.5" /> Record First Transfer
-                    </button>
-                  )}
-                </div>
-              ) : (
-                filteredTransfers.map((t) => (
-                  <div
-                    key={t.id}
-                    className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary)/0.5)] p-4 flex flex-col gap-3 min-w-0"
-                  >
-                    <div className="flex items-start justify-between gap-2 min-w-0">
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-[hsl(var(--text-primary))] truncate">
-                          {t.name}
-                        </p>
-                        <p className="text-xs text-[hsl(var(--text-tertiary))] font-mono tabular-nums mt-0.5">
-                          {t.studentCode}
-                        </p>
-                      </div>
-                      <span
-                        className={`inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-md whitespace-nowrap shrink-0 ${STATUS_STYLE[t.status]}`}
-                      >
-                        {t.status}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 pt-2.5 border-t border-[hsl(var(--border)/0.6)] text-xs">
-                      <div className="min-w-0">
-                        <p className="text-[hsl(var(--text-tertiary))] mb-0.5">Direction</p>
-                        <p className="text-[hsl(var(--text-secondary))] font-medium inline-flex items-center gap-1">
-                          {t.type === 'Incoming' ? (
-                            <ArrowDownLeft className="w-3.5 h-3.5 text-[hsl(var(--accent))]" />
-                          ) : (
-                            <ArrowUpRight className="w-3.5 h-3.5 text-emerald-400" />
-                          )}
-                          {t.type}
-                        </p>
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-[hsl(var(--text-tertiary))] mb-0.5">Class</p>
-                        <p className="text-[hsl(var(--text-secondary))] font-medium truncate">
-                          {t.className}
-                        </p>
-                      </div>
-                      <div className="col-span-2 min-w-0">
-                        <p className="text-[hsl(var(--text-tertiary))] mb-0.5">
-                          {t.type === 'Incoming' ? 'Previous School' : 'Destination School'}
-                        </p>
-                        <p className="text-[hsl(var(--text-primary))] font-medium truncate">
-                          {t.school}
-                        </p>
-                      </div>
-                      <div className="col-span-2 min-w-0">
-                        <p className="text-[hsl(var(--text-tertiary))] mb-0.5">Transfer Date</p>
-                        <p className="text-[hsl(var(--text-secondary))] tabular-nums inline-flex items-center gap-1.5">
-                          <Calendar className="w-3.5 h-3.5 text-[hsl(var(--text-tertiary))]" />
-                          {formatDate(t.date)}
-                        </p>
-                      </div>
-                      {t.notes && (
-                        <div className="col-span-2 min-w-0">
-                          <p className="text-[hsl(var(--text-tertiary))] mb-0.5">Notes</p>
-                          <p className="text-[hsl(var(--text-secondary))] line-clamp-2 leading-relaxed">
-                            {t.notes}
-                          </p>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="mt-auto pt-2.5 border-t border-[hsl(var(--border)/0.6)] flex items-center gap-2">
-                      <label htmlFor={`transfer-status-m-${t.id}`} className="sr-only">
-                        Update status for {t.name}
-                      </label>
-                      <select
-                        id={`transfer-status-m-${t.id}`}
-                        value={t.status}
-                        onChange={(e) => handleStatusChange(t.id, e.target.value as TransferStatus)}
-                        className="flex-1 min-w-0 h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-medium text-[hsl(var(--text-primary))]"
-                      >
-                        <option value="Verification">Status: Verification</option>
-                        <option value="Approved">Status: Approved</option>
-                        <option value="Completed">Status: Completed</option>
-                      </select>
-                      {t.type === 'Outgoing' && (
+            {loading && !workspace ? (
+              <div className="p-10 flex items-center justify-center gap-2 text-xs text-[hsl(var(--text-secondary))]">
+                <Loader2 className="w-4 h-4 animate-spin" /> Loading transfers...
+              </div>
+            ) : (
+              <>
+                {/* Mobile Cards */}
+                <div className="lg:hidden grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 sm:p-4">
+                  {filteredTransfers.length === 0 ? (
+                    <div className="col-span-full py-10 text-center space-y-3">
+                      <p className="text-sm text-[hsl(var(--text-tertiary))]">
+                        {search.trim()
+                          ? 'No transfer records match your search.'
+                          : 'No transfers recorded yet.'}
+                      </p>
+                      {canManage && !search.trim() && (
                         <button
                           type="button"
-                          onClick={() => handleOpenCertPreview(t)}
-                          className="min-h-[40px] px-3 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--bg-tertiary))] text-xs font-semibold text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--border))] transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+                          onClick={() => openRecordModal()}
+                          className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-primary))]"
                         >
-                          <Eye className="w-3.5 h-3.5" /> Preview
+                          <Plus className="w-3.5 h-3.5" /> Record First Transfer
                         </button>
                       )}
                     </div>
-                  </div>
-                ))
-              )}
-            </div>
-
-            {/* Desktop Table */}
-            <div className="hidden lg:block overflow-x-auto">
-              <table className="w-full">
-                <thead>
-                  <tr className="border-b border-[hsl(var(--border))]">
-                    {[
-                      'Student',
-                      'Direction',
-                      'Class',
-                      'Associated School',
-                      'Transfer Date',
-                      'Status',
-                    ].map((h) => (
-                      <th
-                        key={h}
-                        className="text-left text-xs font-medium text-[hsl(var(--text-tertiary))] px-5 py-3 whitespace-nowrap"
-                      >
-                        {h}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredTransfers.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={6}
-                        className="px-5 py-10 text-center text-sm text-[hsl(var(--text-tertiary))]"
-                      >
-                        {search.trim()
-                          ? 'No transfer records match your search.'
-                          : 'No transfers recorded in this category yet.'}
-                      </td>
-                    </tr>
                   ) : (
                     filteredTransfers.map((t) => (
-                      <tr
+                      <div
                         key={t.id}
-                        className="border-b border-[hsl(var(--border)/0.5)] table-row-hover transition-colors"
+                        className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary)/0.5)] p-4 flex flex-col gap-2.5 min-w-0"
                       >
-                        <td className="px-5 py-3.5">
-                          <p className="text-sm font-semibold text-[hsl(var(--text-primary))]">
-                            {t.name}
-                          </p>
-                          <p className="text-xs text-[hsl(var(--text-tertiary))] font-mono tabular-nums">
-                            {t.studentCode}
-                          </p>
-                        </td>
-                        <td className="px-5 py-3.5 text-xs font-medium text-[hsl(var(--text-secondary))] whitespace-nowrap">
-                          <span className="inline-flex items-center gap-1">
-                            {t.type === 'Incoming' ? (
-                              <ArrowDownLeft className="w-3.5 h-3.5 text-[hsl(var(--accent))]" />
-                            ) : (
-                              <ArrowUpRight className="w-3.5 h-3.5 text-emerald-400" />
-                            )}
-                            {t.type}
-                          </span>
-                        </td>
-                        <td className="px-5 py-3.5 text-sm text-[hsl(var(--text-secondary))] whitespace-nowrap">
-                          {t.className}
-                        </td>
-                        <td className="px-5 py-3.5 text-xs text-[hsl(var(--text-secondary))]">
-                          <p className="font-medium text-[hsl(var(--text-primary))]">{t.school}</p>
-                          {t.notes && (
-                            <p className="text-[hsl(var(--text-tertiary))] truncate max-w-[240px] mt-0.5">
-                              {t.notes}
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-[hsl(var(--text-primary))] truncate">
+                              {t.studentName}
                             </p>
-                          )}
-                        </td>
-                        <td className="px-5 py-3.5 text-xs text-[hsl(var(--text-tertiary))] tabular-nums whitespace-nowrap">
-                          <span className="inline-flex items-center gap-1.5">
-                            <Calendar className="w-3.5 h-3.5" />
-                            {formatDate(t.date)}
-                          </span>
-                        </td>
-                        <td className="px-5 py-3.5 whitespace-nowrap">
-                          <div className="flex items-center gap-2">
-                            <label htmlFor={`transfer-status-d-${t.id}`} className="sr-only">
-                              Update status for {t.name}
-                            </label>
-                            <select
-                              id={`transfer-status-d-${t.id}`}
-                              value={t.status}
-                              onChange={(e) =>
-                                handleStatusChange(t.id, e.target.value as TransferStatus)
-                              }
-                              className={`h-8 px-2.5 rounded-md text-xs font-semibold cursor-pointer focus:outline-none ${STATUS_STYLE[t.status]}`}
-                            >
-                              <option value="Verification">Verification</option>
-                              <option value="Approved">Approved</option>
-                              <option value="Completed">Completed</option>
-                            </select>
-                            {t.type === 'Outgoing' && (
-                              <button
-                                type="button"
-                                onClick={() => handleOpenCertPreview(t)}
-                                title={`Preview certificate for ${t.name}`}
-                                aria-label={`Preview transfer certificate for ${t.name}`}
-                                className="h-8 w-8 rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--border))] transition-colors inline-flex items-center justify-center shrink-0"
-                              >
-                                <Eye className="w-3.5 h-3.5" />
-                              </button>
-                            )}
+                            <p className="text-xs font-mono tabular-nums text-[hsl(var(--text-tertiary))]">
+                              {t.transferNumber} · {t.studentCode || 'New'}
+                            </p>
                           </div>
-                        </td>
-                      </tr>
+                          <span className={`text-xs font-semibold shrink-0 ${STATUS_TEXT_CLASS[t.status]}`}>
+                            {STATUS_LABELS[t.status]}
+                          </span>
+                        </div>
+                        <div className="text-xs text-[hsl(var(--text-secondary))] space-y-1 pt-2 border-t border-[hsl(var(--border)/0.5)]">
+                          <p>
+                            {t.direction === 'incoming' ? 'From: ' : 'To: '}
+                            <strong className="text-[hsl(var(--text-primary))]">{t.associatedSchool}</strong>
+                          </p>
+                          <p className="tabular-nums">
+                            {t.classLabel} · {formatDate(t.transferDate)}
+                          </p>
+                          <p className="text-[hsl(var(--text-tertiary))]">
+                            Clearance: Fees {t.clearanceFees} · Lib {t.clearanceLibrary} · Docs {t.clearanceDocuments}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 pt-2">
+                          {canManage && (
+                            <button
+                              type="button"
+                              onClick={() => openManageModal(t)}
+                              className="flex-1 min-h-[38px] px-3 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--bg-tertiary))] text-xs font-semibold text-[hsl(var(--text-primary))]"
+                            >
+                              Manage
+                            </button>
+                          )}
+                          {t.direction === 'outgoing' && t.status !== 'cancelled' && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenCertPreview(t)}
+                              className="min-h-[38px] px-3 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-primary))] inline-flex items-center gap-1"
+                            >
+                              <Eye className="w-3.5 h-3.5" /> Cert
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     ))
                   )}
-                </tbody>
-              </table>
-            </div>
+                </div>
+
+                {/* Desktop Table */}
+                <div className="hidden lg:block overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b border-[hsl(var(--border))] text-[hsl(var(--text-tertiary))]">
+                        <th className="text-left px-4 py-3 font-medium">Student / Ref</th>
+                        <th className="text-left px-4 py-3 font-medium">Direction</th>
+                        <th className="text-left px-4 py-3 font-medium">Class</th>
+                        <th className="text-left px-4 py-3 font-medium">School &amp; Clearances</th>
+                        <th className="text-left px-4 py-3 font-medium">Date</th>
+                        <th className="text-left px-4 py-3 font-medium">Status</th>
+                        <th className="text-right px-4 py-3 font-medium">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredTransfers.length === 0 ? (
+                        <tr>
+                          <td colSpan={7} className="px-4 py-10 text-center text-sm text-[hsl(var(--text-tertiary))]">
+                            {search.trim()
+                              ? 'No transfer records match your search.'
+                              : 'No transfers recorded in this filter yet.'}
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredTransfers.map((t) => (
+                          <tr
+                            key={t.id}
+                            className="border-b border-[hsl(var(--border)/0.45)] table-row-hover"
+                          >
+                            <td className="px-4 py-3.5">
+                              <p className="text-sm font-semibold text-[hsl(var(--text-primary))]">
+                                {t.studentName}
+                              </p>
+                              <p className="font-mono tabular-nums text-[hsl(var(--text-tertiary))]">
+                                {t.transferNumber} · {t.studentCode || 'Pending ID'}
+                              </p>
+                            </td>
+                            <td className="px-4 py-3.5 whitespace-nowrap">
+                              <span className="inline-flex items-center gap-1 font-medium text-[hsl(var(--text-secondary))]">
+                                {t.direction === 'incoming' ? (
+                                  <ArrowDownLeft className="w-3.5 h-3.5 text-[hsl(var(--accent))]" />
+                                ) : (
+                                  <ArrowUpRight className="w-3.5 h-3.5 text-emerald-400" />
+                                )}
+                                {t.direction === 'incoming' ? 'Incoming' : 'Outgoing'}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3.5 whitespace-nowrap text-[hsl(var(--text-secondary))]">
+                              {t.classLabel}
+                            </td>
+                            <td className="px-4 py-3.5">
+                              <p className="font-medium text-[hsl(var(--text-primary))]">{t.associatedSchool}</p>
+                              <p className="text-[hsl(var(--text-tertiary))] mt-0.5">
+                                {t.direction === 'outgoing'
+                                  ? `Fees: ${t.clearanceFees} · Lib: ${t.clearanceLibrary} · Docs: ${t.clearanceDocuments}`
+                                  : t.previousRecordsVerified
+                                  ? 'Previous records verified'
+                                  : 'Awaiting record verification'}
+                              </p>
+                            </td>
+                            <td className="px-4 py-3.5 whitespace-nowrap tabular-nums text-[hsl(var(--text-tertiary))]">
+                              <span className="inline-flex items-center gap-1.5">
+                                <Calendar className="w-3.5 h-3.5" />
+                                {formatDate(t.transferDate)}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3.5 whitespace-nowrap">
+                              <span className={`font-semibold ${STATUS_TEXT_CLASS[t.status]}`}>
+                                {STATUS_LABELS[t.status]}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3.5 whitespace-nowrap text-right">
+                              <div className="inline-flex items-center gap-1.5">
+                                {canManage && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openManageModal(t)}
+                                    className="px-2.5 py-1.5 rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-primary))] font-semibold hover:bg-[hsl(var(--border))]"
+                                  >
+                                    Manage
+                                  </button>
+                                )}
+                                {t.direction === 'outgoing' && t.status !== 'cancelled' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenCertPreview(t)}
+                                    title={`Preview transfer certificate for ${t.studentName}`}
+                                    aria-label={`Preview transfer certificate for ${t.studentName}`}
+                                    className="h-8 w-8 rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] inline-flex items-center justify-center"
+                                  >
+                                    <Eye className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
           </div>
 
-          {/* Generate Outgoing Certificate panel */}
+          {/* Outgoing Transfer Certificate Panel */}
           <div className="glass-card p-4 sm:p-5 space-y-4 h-fit min-w-0">
             <h2 className="text-base font-semibold text-[hsl(var(--text-primary))] pb-2 border-b border-[hsl(var(--border))]">
-              Generate Outgoing Certificate
+              Outgoing Transfer Certificate
             </h2>
             <div className="space-y-3">
               <div>
-                <label
-                  htmlFor="cert-student"
-                  className="block text-xs font-semibold text-[hsl(var(--text-secondary))] mb-1.5"
-                >
+                <label htmlFor="cert-student" className={LABEL_CLS}>
                   Select Outgoing Student
                 </label>
                 <select
                   id="cert-student"
-                  value={certStudentId}
-                  onChange={(e) => handleCertStudentChange(e.target.value)}
-                  className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
+                  value={certTransferId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setCertTransferId(id);
+                    const m = outgoingTransfers.find((t) => t.id === id);
+                    if (m) setCertDestination(m.associatedSchool);
+                  }}
+                  className={INPUT_CLS}
                 >
                   {outgoingTransfers.length === 0 ? (
                     <option value="">No outgoing transfers available</option>
                   ) : (
                     outgoingTransfers.map((t) => (
                       <option key={t.id} value={t.id}>
-                        {t.name} ({t.studentCode})
+                        {t.studentName} ({t.studentCode || t.transferNumber})
                       </option>
                     ))
                   )}
                 </select>
               </div>
               <div>
-                <label
-                  htmlFor="cert-destination"
-                  className="block text-xs font-semibold text-[hsl(var(--text-secondary))] mb-1.5"
-                >
+                <label htmlFor="cert-destination" className={LABEL_CLS}>
                   Destination School
                 </label>
                 <input
@@ -709,28 +845,26 @@ export default function TransfersPage() {
                   type="text"
                   value={certDestination}
                   onChange={(e) => setCertDestination(e.target.value)}
-                  placeholder="e.g. Yorkshire Academy"
-                  className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
+                  placeholder="Destination school name"
+                  className={INPUT_CLS}
                 />
               </div>
               <div className="flex flex-col gap-2 pt-1">
                 <button
                   type="button"
-                  disabled={outgoingTransfers.length === 0}
+                  disabled={!canManage || submitting || outgoingTransfers.length === 0}
                   onClick={() => handleOpenCertPreview()}
-                  className="w-full min-h-[44px] sm:min-h-[40px] px-4 py-2.5 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-primary))] text-xs font-semibold hover:bg-[hsl(var(--border))] disabled:opacity-50 transition-colors inline-flex items-center justify-center gap-2"
+                  className="w-full min-h-[42px] px-4 py-2 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-primary))] text-xs font-semibold hover:bg-[hsl(var(--border))] disabled:opacity-50 inline-flex items-center justify-center gap-2"
                 >
-                  <Eye className="w-4 h-4" />
-                  Preview Certificate
+                  <Eye className="w-4 h-4" /> Issue &amp; Preview Certificate
                 </button>
                 <button
                   type="button"
                   disabled={outgoingTransfers.length === 0}
-                  onClick={() => handleDownloadCertificate()}
-                  className="w-full min-h-[44px] sm:min-h-[40px] px-4 py-2.5 rounded-lg bg-[hsl(var(--accent))] text-white text-xs font-semibold hover:opacity-95 disabled:opacity-50 transition-opacity inline-flex items-center justify-center gap-2"
+                  onClick={() => handleDownloadCertificateText()}
+                  className="w-full min-h-[42px] px-4 py-2 rounded-lg bg-[hsl(var(--accent))] text-white text-xs font-semibold hover:opacity-95 disabled:opacity-50 inline-flex items-center justify-center gap-2"
                 >
-                  <FileDown className="w-4 h-4" />
-                  Download Transfer Certificate
+                  <FileDown className="w-4 h-4" /> Download Text Copy
                 </button>
               </div>
             </div>
@@ -744,7 +878,7 @@ export default function TransfersPage() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="record-transfer-title"
-          className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-50 animate-fade-in"
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-50 no-print"
           onClick={(e) => {
             if (e.target === e.currentTarget) setShowRecordModal(false);
           }}
@@ -755,157 +889,222 @@ export default function TransfersPage() {
           >
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h2
-                  id="record-transfer-title"
-                  className="text-base font-semibold text-[hsl(var(--text-primary))] flex items-center gap-2"
-                >
-                  <ArrowRightLeft className="w-4 h-4 text-[hsl(var(--accent))]" />
+                <h2 id="record-transfer-title" className="text-base font-semibold text-[hsl(var(--text-primary))]">
                   Record Student Transfer
                 </h2>
                 <p className="text-xs text-[hsl(var(--text-secondary))] mt-0.5">
-                  Log a new incoming transfer or outbound student withdrawal.
+                  Log an incoming admission transfer or an outgoing withdrawal.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowRecordModal(false)}
                 aria-label="Close modal"
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-[hsl(var(--text-tertiary))] hover:bg-[hsl(var(--bg-tertiary))] shrink-0"
+                className="p-2 rounded-lg text-[hsl(var(--text-tertiary))] hover:bg-[hsl(var(--bg-tertiary))]"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             {formError && (
-              <div
-                role="alert"
-                className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/25 text-xs text-rose-400 flex items-center gap-2"
-              >
+              <div role="alert" className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/25 text-xs text-rose-400 flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0" />
                 <span>{formError}</span>
               </div>
             )}
 
-            {/* Transfer Direction Toggle */}
-            <div className="space-y-1.5">
-              <span className="block text-xs font-semibold text-[hsl(var(--text-secondary))]">
-                Transfer Type
-              </span>
-              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))]">
-                {(['Incoming', 'Outgoing'] as const).map((type) => {
-                  const active = formType === type;
-                  return (
-                    <button
-                      key={type}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => setFormType(type)}
-                      className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 ${
-                        active
-                          ? 'bg-[hsl(var(--bg-primary))] text-[hsl(var(--text-primary))] shadow-sm border border-[hsl(var(--border))]'
-                          : 'text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-secondary))] border border-transparent'
-                      }`}
-                    >
-                      {type === 'Incoming' ? (
-                        <ArrowDownLeft className="w-3.5 h-3.5" />
-                      ) : (
-                        <ArrowUpRight className="w-3.5 h-3.5" />
-                      )}
-                      {type}
-                    </button>
-                  );
-                })}
-              </div>
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))]">
+              {(['incoming', 'outgoing'] as const).map((dir) => (
+                <button
+                  key={dir}
+                  type="button"
+                  onClick={() => {
+                    setFormDirection(dir);
+                    setFormError(null);
+                  }}
+                  className={`min-h-[38px] px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 ${
+                    formDirection === dir
+                      ? 'bg-[hsl(var(--bg-primary))] text-[hsl(var(--text-primary))] border border-[hsl(var(--border))]'
+                      : 'text-[hsl(var(--text-tertiary))]'
+                  }`}
+                >
+                  {dir === 'incoming' ? <ArrowDownLeft className="w-3.5 h-3.5" /> : <ArrowUpRight className="w-3.5 h-3.5" />}
+                  {dir === 'incoming' ? 'Incoming Transfer' : 'Outgoing Transfer'}
+                </button>
+              ))}
             </div>
+
+            {formDirection === 'outgoing' ? (
+              <div className="space-y-3.5">
+                <div>
+                  <label htmlFor="out-student" className={LABEL_CLS}>
+                    Select Enrolled Student *
+                  </label>
+                  <select
+                    id="out-student"
+                    value={formStudentId}
+                    onChange={(e) => setFormStudentId(e.target.value)}
+                    className={INPUT_CLS}
+                  >
+                    <option value="">Choose student...</option>
+                    {(workspace?.students ?? [])
+                      .filter((s) => s.isActive)
+                      .map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.fullName} {s.admissionNumber ? `(${s.admissionNumber})` : ''}{' '}
+                          {s.className ? `· ${s.className}` : ''}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
+                {selectedOutgoingStudent && selectedOutgoingStudent.outstandingBalance > 0 && (
+                  <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/25 text-xs text-amber-300">
+                    Outstanding fee balance detected:{' '}
+                    <strong className="tabular-nums">
+                      {selectedOutgoingStudent.outstandingBalance.toLocaleString()}
+                    </strong>
+                    . Fee clearance will start on Hold until settled or waived.
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div className="sm:col-span-2">
+                  <label htmlFor="rec-student-name" className={LABEL_CLS}>
+                    Student Full Name *
+                  </label>
+                  <input
+                    id="rec-student-name"
+                    type="text"
+                    value={formName}
+                    onChange={(e) => setFormName(e.target.value)}
+                    placeholder="e.g. Samuel Koroma"
+                    className={INPUT_CLS}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="rec-student-code" className={LABEL_CLS}>
+                    Admission No. (optional)
+                  </label>
+                  <input
+                    id="rec-student-code"
+                    type="text"
+                    value={formStudentCode}
+                    onChange={(e) => setFormStudentCode(e.target.value)}
+                    placeholder="Auto-generated on completion"
+                    className={`${INPUT_CLS} font-mono`}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="rec-gender" className={LABEL_CLS}>
+                    Gender
+                  </label>
+                  <select
+                    id="rec-gender"
+                    value={formGender}
+                    onChange={(e) => setFormGender(e.target.value)}
+                    className={INPUT_CLS}
+                  >
+                    <option value="">Unspecified</option>
+                    <option value="Male">Male</option>
+                    <option value="Female">Female</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="rec-class" className={LABEL_CLS}>
+                    Target Class
+                  </label>
+                  <select
+                    id="rec-class"
+                    value={formClassId}
+                    onChange={(e) => {
+                      setFormClassId(e.target.value);
+                      setFormSectionId('');
+                    }}
+                    className={INPUT_CLS}
+                  >
+                    <option value="">Pending Placement</option>
+                    {(workspace?.classes ?? []).map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="rec-section" className={LABEL_CLS}>
+                    Target Section (optional)
+                  </label>
+                  <select
+                    id="rec-section"
+                    value={formSectionId}
+                    onChange={(e) => setFormSectionId(e.target.value)}
+                    className={INPUT_CLS}
+                  >
+                    <option value="">Assign later</option>
+                    {(workspace?.sections ?? [])
+                      .filter((s) => !formClassId || s.class_id === formClassId)
+                      .map((s) => (
+                        <option key={s.id} value={s.id}>
+                          Section {s.name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="rec-guardian" className={LABEL_CLS}>
+                    Guardian Name
+                  </label>
+                  <input
+                    id="rec-guardian"
+                    type="text"
+                    value={formGuardianName}
+                    onChange={(e) => setFormGuardianName(e.target.value)}
+                    className={INPUT_CLS}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="rec-guardian-phone" className={LABEL_CLS}>
+                    Guardian Phone
+                  </label>
+                  <input
+                    id="rec-guardian-phone"
+                    type="text"
+                    value={formGuardianPhone}
+                    onChange={(e) => setFormGuardianPhone(e.target.value)}
+                    className={INPUT_CLS}
+                  />
+                </div>
+                <label className="sm:col-span-2 flex items-center gap-2 text-xs text-[hsl(var(--text-secondary))] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={formPrevVerified}
+                    onChange={(e) => setFormPrevVerified(e.target.checked)}
+                    className="w-4 h-4 accent-[hsl(var(--accent))]"
+                  />
+                  <span>Previous school transcript &amp; transfer records verified</span>
+                </label>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div className="sm:col-span-2">
-                <label
-                  htmlFor="rec-student-name"
-                  className="block text-xs font-semibold text-[hsl(var(--text-secondary))] mb-1.5"
-                >
-                  Student Full Name *
-                </label>
-                <input
-                  id="rec-student-name"
-                  type="text"
-                  value={formName}
-                  onChange={(e) => {
-                    setFormName(e.target.value);
-                    if (formError) setFormError(null);
-                  }}
-                  placeholder="e.g. Samuel Koroma"
-                  className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="rec-student-code"
-                  className="block text-xs font-semibold text-[hsl(var(--text-secondary))] mb-1.5"
-                >
-                  Student ID (optional)
-                </label>
-                <input
-                  id="rec-student-code"
-                  type="text"
-                  value={formStudentCode}
-                  onChange={(e) => setFormStudentCode(e.target.value)}
-                  placeholder="Auto-generated if blank"
-                  className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm font-mono text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="rec-class"
-                  className="block text-xs font-semibold text-[hsl(var(--text-secondary))] mb-1.5"
-                >
-                  {formType === 'Incoming' ? 'Target Class' : 'Current Class'}
-                </label>
-                <select
-                  id="rec-class"
-                  value={formClass}
-                  onChange={(e) => setFormClass(e.target.value)}
-                  className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
-                >
-                  {CLASS_OPTIONS.map((cls) => (
-                    <option key={cls} value={cls}>
-                      {cls}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="sm:col-span-2">
-                <label
-                  htmlFor="rec-school"
-                  className="block text-xs font-semibold text-[hsl(var(--text-secondary))] mb-1.5"
-                >
-                  {formType === 'Incoming' ? 'Previous School *' : 'Destination School *'}
+                <label htmlFor="rec-school" className={LABEL_CLS}>
+                  {formDirection === 'incoming' ? 'Previous School *' : 'Destination School *'}
                 </label>
                 <input
                   id="rec-school"
                   type="text"
                   value={formSchool}
-                  onChange={(e) => {
-                    setFormSchool(e.target.value);
-                    if (formError) setFormError(null);
-                  }}
-                  placeholder={
-                    formType === 'Incoming'
-                      ? 'e.g. St. Edwards High School'
-                      : 'e.g. Greenfield Academy'
-                  }
-                  className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
+                  onChange={(e) => setFormSchool(e.target.value)}
+                  placeholder={formDirection === 'incoming' ? 'Previous school name' : 'Destination school name'}
+                  className={INPUT_CLS}
                 />
               </div>
-
               <div>
-                <label
-                  htmlFor="rec-date"
-                  className="block text-xs font-semibold text-[hsl(var(--text-secondary))] mb-1.5"
-                >
+                <label htmlFor="rec-date" className={LABEL_CLS}>
                   Transfer Date
                 </label>
                 <input
@@ -913,198 +1112,350 @@ export default function TransfersPage() {
                   type="date"
                   value={formDate}
                   onChange={(e) => setFormDate(e.target.value)}
-                  className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] tabular-nums focus:outline-none focus:border-[hsl(var(--accent))]"
+                  className={`${INPUT_CLS} tabular-nums`}
                 />
               </div>
-
               <div>
-                <label
-                  htmlFor="rec-status"
-                  className="block text-xs font-semibold text-[hsl(var(--text-secondary))] mb-1.5"
-                >
-                  Initial Status
+                <label htmlFor="rec-status" className={LABEL_CLS}>
+                  Initial Stage
                 </label>
                 <select
                   id="rec-status"
                   value={formStatus}
                   onChange={(e) => setFormStatus(e.target.value as TransferStatus)}
-                  className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
+                  className={INPUT_CLS}
                 >
-                  <option value="Verification">Verification</option>
-                  <option value="Approved">Approved</option>
-                  <option value="Completed">Completed</option>
+                  <option value="verification">Verification</option>
+                  <option value="approved">Approved</option>
+                  {formDirection === 'incoming' && formPrevVerified && (
+                    <option value="completed">Completed (Enroll Now)</option>
+                  )}
                 </select>
               </div>
-
               <div className="sm:col-span-2">
-                <label
-                  htmlFor="rec-notes"
-                  className="block text-xs font-semibold text-[hsl(var(--text-secondary))] mb-1.5"
-                >
-                  Reason / Clearance Notes (optional)
+                <label htmlFor="rec-reason" className={LABEL_CLS}>
+                  Reason (optional)
+                </label>
+                <input
+                  id="rec-reason"
+                  type="text"
+                  value={formReason}
+                  onChange={(e) => setFormReason(e.target.value)}
+                  placeholder="e.g. Family relocation"
+                  className={INPUT_CLS}
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="rec-notes" className={LABEL_CLS}>
+                  Notes (optional)
                 </label>
                 <textarea
                   id="rec-notes"
                   value={formNotes}
                   onChange={(e) => setFormNotes(e.target.value)}
-                  placeholder="Add transcript status, relocation reason, or fee clearance notes..."
-                  className="w-full min-h-[84px] p-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] placeholder:text-[hsl(var(--text-tertiary))] focus:outline-none focus:border-[hsl(var(--accent))]"
+                  className="w-full min-h-[76px] p-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
                 />
               </div>
             </div>
 
-            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 pt-2">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setShowRecordModal(false)}
-                className="w-full sm:w-auto min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] flex items-center justify-center"
+                className="min-h-[40px] px-4 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))]"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="w-full sm:w-auto min-h-[44px] sm:min-h-[38px] px-5 py-2 rounded-lg bg-[hsl(var(--accent))] text-white text-xs font-semibold hover:opacity-90 flex items-center justify-center gap-1.5"
+                disabled={submitting}
+                className="min-h-[40px] px-5 rounded-lg bg-[hsl(var(--accent))] text-white text-xs font-semibold hover:opacity-90 disabled:opacity-50"
               >
-                <Plus className="w-3.5 h-3.5" /> Save Transfer
+                {submitting ? 'Saving...' : 'Save Transfer'}
               </button>
             </div>
           </form>
         </div>
       )}
 
-      {/* Transfer Certificate Preview Modal */}
+      {/* Manage Clearances & Status Modal */}
+      {managingRecord && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-50 no-print"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setManagingRecord(null);
+          }}
+        >
+          <form
+            onSubmit={handleUpdateTransfer}
+            className="bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-2xl shadow-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-5 space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-[hsl(var(--text-primary))] flex items-center gap-2">
+                  <ClipboardCheck className="w-4 h-4 text-[hsl(var(--accent))]" />
+                  Manage Transfer Clearances &amp; Stage
+                </h2>
+                <p className="text-xs text-[hsl(var(--text-secondary))] mt-0.5">
+                  {managingRecord.studentName} · {managingRecord.transferNumber}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setManagingRecord(null)}
+                className="p-2 rounded-lg text-[hsl(var(--text-tertiary))] hover:bg-[hsl(var(--bg-tertiary))]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {managingRecord.direction === 'outgoing' ? (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className={LABEL_CLS}>Fees Clearance</label>
+                  <select
+                    value={editFees}
+                    onChange={(e) => setEditFees(e.target.value as ClearanceState)}
+                    className={INPUT_CLS}
+                  >
+                    <option value="pending">Pending</option>
+                    <option value="cleared">Cleared</option>
+                    <option value="hold">On Hold</option>
+                    <option value="waived">Waived</option>
+                  </select>
+                </div>
+                <div>
+                  <label className={LABEL_CLS}>Library Clearance</label>
+                  <select
+                    value={editLibrary}
+                    onChange={(e) => setEditLibrary(e.target.value as ClearanceState)}
+                    className={INPUT_CLS}
+                  >
+                    <option value="pending">Pending</option>
+                    <option value="cleared">Cleared</option>
+                    <option value="hold">On Hold</option>
+                    <option value="waived">Waived</option>
+                  </select>
+                </div>
+                <div>
+                  <label className={LABEL_CLS}>Documents Clearance</label>
+                  <select
+                    value={editDocs}
+                    onChange={(e) => setEditDocs(e.target.value as ClearanceState)}
+                    className={INPUT_CLS}
+                  >
+                    <option value="pending">Pending</option>
+                    <option value="cleared">Cleared</option>
+                    <option value="hold">On Hold</option>
+                    <option value="waived">Waived</option>
+                  </select>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className={LABEL_CLS}>Target Class</label>
+                    <select
+                      value={editClassId}
+                      onChange={(e) => {
+                        setEditClassId(e.target.value);
+                        setEditSectionId('');
+                      }}
+                      className={INPUT_CLS}
+                    >
+                      <option value="">Pending Placement</option>
+                      {(workspace?.classes ?? []).map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className={LABEL_CLS}>Target Section</label>
+                    <select
+                      value={editSectionId}
+                      onChange={(e) => setEditSectionId(e.target.value)}
+                      className={INPUT_CLS}
+                    >
+                      <option value="">Assign later</option>
+                      {(workspace?.sections ?? [])
+                        .filter((s) => !editClassId || s.class_id === editClassId)
+                        .map((s) => (
+                          <option key={s.id} value={s.id}>
+                            Section {s.name}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                </div>
+                <label className="flex items-center gap-2 text-xs text-[hsl(var(--text-secondary))] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editPrevVerified}
+                    onChange={(e) => setEditPrevVerified(e.target.checked)}
+                    className="w-4 h-4 accent-[hsl(var(--accent))]"
+                  />
+                  <span>Previous school transcripts &amp; records verified</span>
+                </label>
+              </div>
+            )}
+
+            <div>
+              <label className={LABEL_CLS}>Transfer Stage</label>
+              <select
+                value={editStatus}
+                disabled={managingRecord.status === 'completed'}
+                onChange={(e) => setEditStatus(e.target.value as TransferStatus)}
+                className={INPUT_CLS}
+              >
+                <option value="verification">Verification</option>
+                <option value="approved">Approved</option>
+                <option value="completed">
+                  {managingRecord.direction === 'outgoing'
+                    ? 'Completed (Deactivate & Archive Enrollment)'
+                    : 'Completed (Create & Enroll Student)'}
+                </option>
+                <option value="cancelled">Cancelled</option>
+              </select>
+            </div>
+
+            <div>
+              <label className={LABEL_CLS}>Notes</label>
+              <textarea
+                value={editNotes}
+                onChange={(e) => setEditNotes(e.target.value)}
+                className="w-full min-h-[76px] p-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setManagingRecord(null)}
+                className="min-h-[40px] px-4 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))]"
+              >
+                Close
+              </button>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="min-h-[40px] px-5 rounded-lg bg-[hsl(var(--accent))] text-white text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+              >
+                {submitting ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Printable Transfer Certificate Modal */}
       {previewCert && (
         <div
           role="dialog"
           aria-modal="true"
           aria-labelledby="cert-preview-title"
-          className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4 z-[60] animate-fade-in"
+          className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4 z-[60]"
           onClick={(e) => {
             if (e.target === e.currentTarget) setPreviewCert(null);
           }}
         >
           <div className="bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-2xl shadow-2xl max-w-2xl w-full max-h-[92vh] flex flex-col overflow-hidden">
-            {/* Modal Header */}
-            <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-[hsl(var(--border))] flex items-center justify-between gap-3 shrink-0">
+            <div className="px-5 py-3.5 border-b border-[hsl(var(--border))] flex items-center justify-between gap-3 shrink-0 no-print">
               <div className="min-w-0">
-                <h2
-                  id="cert-preview-title"
-                  className="text-base font-semibold text-[hsl(var(--text-primary))] truncate"
-                >
+                <h2 id="cert-preview-title" className="text-base font-semibold text-[hsl(var(--text-primary))] truncate">
                   Transfer Certificate Preview
                 </h2>
                 <p className="text-xs text-[hsl(var(--text-tertiary))] font-mono tabular-nums mt-0.5">
-                  TC-{previewCert.record.studentCode}
+                  {previewCert.certificateNumber}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setPreviewCert(null)}
                 aria-label="Close certificate preview"
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-[hsl(var(--text-tertiary))] hover:bg-[hsl(var(--bg-tertiary))] shrink-0"
+                className="p-2 rounded-lg text-[hsl(var(--text-tertiary))] hover:bg-[hsl(var(--bg-tertiary))]"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {/* Paper Certificate Preview */}
             <div className="p-3 sm:p-6 overflow-y-auto flex-1 bg-[hsl(var(--bg-tertiary)/0.45)]">
-              <div className="bg-white text-slate-900 rounded-xl shadow-md border border-slate-200 p-5 sm:p-8 space-y-6">
-                {/* Certificate Top Banner */}
+              <div className="printable-certificate bg-white text-slate-900 rounded-xl shadow-md border border-slate-200 p-6 sm:p-8 space-y-6">
                 <div className="text-center pb-5 border-b-2 border-slate-800 space-y-1.5">
                   <div className="w-11 h-11 rounded-full bg-slate-900 text-white flex items-center justify-center mx-auto mb-2">
                     <GraduationCap className="w-5 h-5" />
                   </div>
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-500">
-                    Office of the Registrar
+                  <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">
+                    {workspace?.tenantName || tenantSlug} · Office of the Registrar
                   </p>
                   <h3 className="text-lg sm:text-2xl font-bold tracking-tight text-slate-900">
                     Official Student Transfer Certificate
                   </h3>
                   <p className="text-xs text-slate-500 tabular-nums">
-                    Certificate No. <span className="font-mono font-semibold text-slate-700">TC-{previewCert.record.studentCode}</span>
+                    Certificate No.{' '}
+                    <span className="font-mono font-semibold text-slate-700">
+                      {previewCert.certificateNumber}
+                    </span>
                     {' · '}
                     Issued {formatDate(previewCert.issuedOn)}
                   </p>
                 </div>
 
-                {/* Formal Attestation Statement */}
-                <p className="text-sm text-slate-700 leading-relaxed text-center sm:text-left">
+                <p className="text-sm text-slate-700 leading-relaxed">
                   This is to certify that{' '}
-                  <strong className="text-slate-900">{previewCert.record.name}</strong>{' '}
-                  (Student ID:{' '}
+                  <strong className="text-slate-900">{previewCert.record.studentName}</strong> (Admission ID:{' '}
                   <span className="font-mono font-semibold text-slate-900">
-                    {previewCert.record.studentCode}
+                    {previewCert.record.studentCode || previewCert.record.transferNumber}
                   </span>
                   ), enrolled in{' '}
-                  <strong className="text-slate-900">{previewCert.record.className}</strong>,
-                  is hereby cleared for transfer to{' '}
+                  <strong className="text-slate-900">{previewCert.record.classLabel}</strong>, is cleared for transfer to{' '}
                   <strong className="text-slate-900">{previewCert.destination}</strong>.
                 </p>
 
-                {/* Details Grid */}
                 <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3.5 text-sm border-y border-slate-200 py-5">
                   <div>
-                    <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                      Student Name
-                    </dt>
-                    <dd className="font-semibold text-slate-900 mt-0.5">
-                      {previewCert.record.name}
-                    </dd>
+                    <dt className="text-xs font-semibold text-slate-500">Student Name</dt>
+                    <dd className="font-semibold text-slate-900 mt-0.5">{previewCert.record.studentName}</dd>
                   </div>
                   <div>
-                    <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                      Student ID
-                    </dt>
+                    <dt className="text-xs font-semibold text-slate-500">Admission ID</dt>
                     <dd className="font-mono font-semibold text-slate-900 tabular-nums mt-0.5">
-                      {previewCert.record.studentCode}
+                      {previewCert.record.studentCode || previewCert.record.transferNumber}
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                      Class / Grade
-                    </dt>
-                    <dd className="font-medium text-slate-800 mt-0.5">
-                      {previewCert.record.className}
-                    </dd>
+                    <dt className="text-xs font-semibold text-slate-500">Class / Grade</dt>
+                    <dd className="font-medium text-slate-800 mt-0.5">{previewCert.record.classLabel}</dd>
                   </div>
                   <div>
-                    <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                      Destination School
-                    </dt>
-                    <dd className="font-medium text-slate-800 mt-0.5">
-                      {previewCert.destination}
-                    </dd>
+                    <dt className="text-xs font-semibold text-slate-500">Destination School</dt>
+                    <dd className="font-medium text-slate-800 mt-0.5">{previewCert.destination}</dd>
                   </div>
                   <div>
-                    <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                      Transfer Date
-                    </dt>
+                    <dt className="text-xs font-semibold text-slate-500">Transfer Date</dt>
                     <dd className="font-medium text-slate-800 tabular-nums mt-0.5">
-                      {formatDate(previewCert.record.date)}
+                      {formatDate(previewCert.record.transferDate)}
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                      Clearance Status
-                    </dt>
+                    <dt className="text-xs font-semibold text-slate-500">Clearance Summary</dt>
                     <dd className="font-semibold text-slate-900 mt-0.5">
-                      {previewCert.record.status}
+                      Fees: {previewCert.record.clearanceFees} · Library: {previewCert.record.clearanceLibrary} · Docs:{' '}
+                      {previewCert.record.clearanceDocuments}
                     </dd>
                   </div>
                   {previewCert.record.notes && (
                     <div className="sm:col-span-2">
-                      <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                        Remarks / Clearance Notes
-                      </dt>
-                      <dd className="text-slate-700 mt-0.5 leading-relaxed">
-                        {previewCert.record.notes}
-                      </dd>
+                      <dt className="text-xs font-semibold text-slate-500">Remarks</dt>
+                      <dd className="text-slate-700 mt-0.5">{previewCert.record.notes}</dd>
                     </div>
                   )}
                 </dl>
 
-                {/* Signature Lines */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-8 pt-6 text-center text-xs text-slate-600">
                   <div>
                     <div className="border-b border-slate-400 h-10 mb-2" />
@@ -1120,36 +1471,39 @@ export default function TransfersPage() {
               </div>
             </div>
 
-            {/* Modal Footer */}
-            <div className="px-4 sm:px-6 py-3 sm:py-4 border-t border-[hsl(var(--border))] flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 shrink-0 bg-[hsl(var(--bg-secondary))]">
+            <div className="px-5 py-3.5 border-t border-[hsl(var(--border))] flex flex-wrap justify-end gap-2 shrink-0 bg-[hsl(var(--bg-secondary))] no-print">
               <button
                 type="button"
                 onClick={() => setPreviewCert(null)}
-                className="w-full sm:w-auto min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] flex items-center justify-center"
+                className="min-h-[38px] px-4 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))]"
               >
                 Close
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  handleDownloadCertificate(previewCert);
-                }}
-                className="w-full sm:w-auto min-h-[44px] sm:min-h-[38px] px-5 py-2 rounded-lg bg-[hsl(var(--accent))] text-white text-xs font-semibold hover:opacity-90 flex items-center justify-center gap-2"
+                onClick={() => handleDownloadCertificateText(previewCert)}
+                className="min-h-[38px] px-4 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-primary))] inline-flex items-center gap-1.5"
               >
-                <FileDown className="w-4 h-4" />
-                Download Certificate
+                <FileDown className="w-4 h-4" /> Download Text
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="min-h-[38px] px-5 rounded-lg bg-[hsl(var(--accent))] text-white text-xs font-semibold hover:opacity-90 inline-flex items-center gap-1.5"
+              >
+                <Printer className="w-4 h-4" /> Print / Save PDF
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Toast notification */}
+      {/* Toast */}
       {toast && (
         <div
           role="status"
           aria-live="polite"
-          className={`fixed bottom-4 left-4 right-4 sm:left-auto sm:right-5 sm:bottom-5 z-[70] sm:max-w-sm px-4 py-3 rounded-xl border shadow-xl text-xs font-medium flex items-center gap-3 animate-fade-in ${
+          className={`fixed bottom-4 left-4 right-4 sm:left-auto sm:right-5 sm:bottom-5 z-[70] sm:max-w-sm px-4 py-3 rounded-xl border shadow-xl text-xs font-medium flex items-center gap-3 no-print ${
             toast.type === 'success'
               ? 'bg-[hsl(var(--bg-secondary))] border-emerald-500/40 text-emerald-400'
               : 'bg-[hsl(var(--bg-secondary))] border-rose-500/40 text-rose-400'
