@@ -1,218 +1,664 @@
 'use client';
 
-import { useState } from 'react';
-import { GraduationCap, Plus, Search, ArrowLeft, X, Users, Layers } from 'lucide-react';
+import { useState, useEffect, useCallback } from 'react';
+import {
+  GraduationCap, Plus, Search, ArrowLeft, X, Edit3, Trash2,
+  Loader2, AlertCircle, CheckCircle2, Layers
+} from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
+import {
+  getClassesRegistry,
+  saveClassLevel,
+  deleteClassLevel,
+  addClassSection,
+  deleteClassSection,
+  type ClassRecord,
+  type ClassTeacherOption,
+} from '@/app/actions/academics-hub';
 
-const mockClasses = [
-  { class_id: 'JSS 1', level: 'Junior Secondary', capacity: 120, currentEnrollment: 114, streams: ['Arm A', 'Arm B', 'Arm C'], coordinator: 'Mr. Joseph Tucker' },
-  { class_id: 'JSS 2', level: 'Junior Secondary', capacity: 120, currentEnrollment: 108, streams: ['Arm A', 'Arm B', 'Arm C'], coordinator: 'Mrs. Hawa Conteh' },
-  { class_id: 'JSS 3', level: 'Junior Secondary', capacity: 120, currentEnrollment: 118, streams: ['Arm A', 'Arm B', 'Arm C'], coordinator: 'Mr. David Koroma' },
-  { class_id: 'SS 1', level: 'Senior Secondary', capacity: 150, currentEnrollment: 142, streams: ['Science', 'Arts', 'Commercial', 'Technical'], coordinator: 'Mr. Amara Kamara' },
-  { class_id: 'SS 2', level: 'Senior Secondary', capacity: 150, currentEnrollment: 135, streams: ['Science', 'Arts', 'Commercial'], coordinator: 'Mrs. Rachel Johnson' },
-  { class_id: 'SS 3', level: 'Senior Secondary', capacity: 150, currentEnrollment: 148, streams: ['Science', 'Arts', 'Commercial'], coordinator: 'Dr. Raymond Koroma' }
+const ACADEMIC_TIERS = [
+  'Pre-Primary / Nursery',
+  'Primary School',
+  'Junior Secondary',
+  'Senior Secondary',
+  'TVET / Technical',
 ];
 
 export default function ClassesPage() {
   const params = useParams();
   const tenant = (params?.tenant as string) || '';
-  const [search, setSearch] = useState('');
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [newClass, setNewClass] = useState({ name: '', level: 'Senior Secondary', capacity: 40, coordinator: '' });
 
-  const filtered = mockClasses.filter(c =>
-    c.class_id.toLowerCase().includes(search.toLowerCase()) ||
-    c.coordinator.toLowerCase().includes(search.toLowerCase())
-  );
+  const [classes, setClasses] = useState<ClassRecord[]>([]);
+  const [teachers, setTeachers] = useState<ClassTeacherOption[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
+  const [migrationNotice, setMigrationNotice] = useState<string | null>(null);
+
+  // Class create/edit modal
+  const [isClassModalOpen, setIsClassModalOpen] = useState(false);
+  const [savingClass, setSavingClass] = useState(false);
+  const [classForm, setClassForm] = useState({
+    id: '',
+    name: '',
+    short_name: '',
+    level: 'Senior Secondary',
+    capacity: 40,
+    sort_order: 0,
+    supervisor_teacher_id: '',
+  });
+
+  // Add section arm modal
+  const [sectionTarget, setSectionTarget] = useState<ClassRecord | null>(null);
+  const [savingSection, setSavingSection] = useState(false);
+  const [sectionForm, setSectionForm] = useState({
+    name: '',
+    capacity: 40,
+    class_teacher_id: '',
+  });
+
+  // Delete confirmation
+  const [deleteTarget, setDeleteTarget] = useState<{ kind: 'class' | 'section'; id: string; label: string } | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const loadData = useCallback(async () => {
+    if (!tenant) return;
+    setLoading(true);
+    const res = await getClassesRegistry(tenant);
+    if (res.success) {
+      setClasses(res.data);
+      setTeachers(res.teachers);
+      setMigrationNotice(res.migrationNotice || null);
+    } else {
+      setFeedback({ type: 'error', message: res.error || 'Failed to load classes.' });
+    }
+    setLoading(false);
+  }, [tenant]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const filtered = classes.filter(c => {
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      c.name.toLowerCase().includes(q) ||
+      c.level.toLowerCase().includes(q) ||
+      (c.supervisor_name || '').toLowerCase().includes(q) ||
+      c.sections.some(s => s.name.toLowerCase().includes(q))
+    );
+  });
+
+  const openCreateClass = () => {
+    setClassForm({
+      id: '',
+      name: '',
+      short_name: '',
+      level: 'Senior Secondary',
+      capacity: 40,
+      sort_order: classes.length + 1,
+      supervisor_teacher_id: '',
+    });
+    setIsClassModalOpen(true);
+  };
+
+  const openEditClass = (cls: ClassRecord) => {
+    setClassForm({
+      id: cls.id,
+      name: cls.name,
+      short_name: cls.short_name || '',
+      level: cls.level || 'Senior Secondary',
+      capacity: cls.capacity,
+      sort_order: cls.sort_order,
+      supervisor_teacher_id: cls.supervisor_teacher_id || '',
+    });
+    setIsClassModalOpen(true);
+  };
+
+  const handleSaveClass = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!classForm.name.trim()) return;
+    setSavingClass(true);
+    setFeedback(null);
+    const selectedTeacher = teachers.find(t => t.id === classForm.supervisor_teacher_id);
+    const res = await saveClassLevel(tenant, {
+      id: classForm.id || undefined,
+      name: classForm.name,
+      short_name: classForm.short_name || undefined,
+      level: classForm.level,
+      capacity: classForm.capacity,
+      sort_order: classForm.sort_order,
+      supervisor_teacher_id: classForm.supervisor_teacher_id || null,
+      supervisor_name: selectedTeacher?.full_name || undefined,
+    });
+    setSavingClass(false);
+    if (res.success) {
+      setIsClassModalOpen(false);
+      setFeedback({ type: 'success', message: classForm.id ? 'Class level updated.' : 'Class level created.' });
+      await loadData();
+    } else {
+      setFeedback({ type: 'error', message: res.error || 'Could not save class level.' });
+    }
+  };
+
+  const handleAddSection = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sectionTarget || !sectionForm.name.trim()) return;
+    setSavingSection(true);
+    setFeedback(null);
+    const res = await addClassSection(tenant, {
+      class_id: sectionTarget.id,
+      name: sectionForm.name,
+      capacity: sectionForm.capacity,
+      class_teacher_id: sectionForm.class_teacher_id || null,
+    });
+    setSavingSection(false);
+    if (res.success) {
+      setSectionTarget(null);
+      setSectionForm({ name: '', capacity: 40, class_teacher_id: '' });
+      setFeedback({ type: 'success', message: 'Section arm added.' });
+      await loadData();
+    } else {
+      setFeedback({ type: 'error', message: res.error || 'Could not add section arm.' });
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    const res =
+      deleteTarget.kind === 'class'
+        ? await deleteClassLevel(tenant, deleteTarget.id)
+        : await deleteClassSection(tenant, deleteTarget.id);
+    setDeleting(false);
+    setDeleteTarget(null);
+    if (res.success) {
+      setFeedback({ type: 'success', message: `${deleteTarget.kind === 'class' ? 'Class' : 'Section'} deleted.` });
+      await loadData();
+    } else {
+      setFeedback({ type: 'error', message: res.error || 'Delete failed.' });
+    }
+  };
+
+  const totalSections = classes.reduce((sum, c) => sum + c.sections.length, 0);
+  const totalEnrolled = classes.reduce((sum, c) => sum + c.enrollment_count, 0);
+  const totalCapacity = classes.reduce((sum, c) => sum + c.capacity, 0);
 
   return (
-    <div className="space-y-6 max-w-[1680px] mx-auto animate-fade-in w-full pb-10">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-[hsl(var(--border))]">
-        <div className="space-y-1">
+    <div className="space-y-5 sm:space-y-6 max-w-[1600px] mx-auto animate-fade-in w-full pb-10 min-w-0">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-[hsl(var(--border))]">
+        <div className="space-y-1 min-w-0">
           <Link
             href={`/${tenant}/admin/academics`}
-            className="inline-flex items-center gap-1.5 text-xs font-bold text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--accent))] transition-colors mb-1"
+            className="inline-flex items-center gap-1.5 text-xs font-bold text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--accent))] transition-colors"
           >
             <ArrowLeft className="w-3.5 h-3.5" /> Back to Academic Hub
           </Link>
-          <h1 className="text-xl sm:text-2xl lg:text-3xl font-black text-[hsl(var(--text-primary))] flex items-center gap-2.5">
-            <GraduationCap className="w-7 h-7 text-[hsl(var(--accent))]" />
-            Classes & Grade Levels Registry
+          <h1 className="text-xl sm:text-2xl lg:text-[28px] font-black text-[hsl(var(--text-primary))] flex items-center gap-2.5">
+            <GraduationCap className="w-6 h-6 sm:w-7 sm:h-7 text-[hsl(var(--accent))] shrink-0" />
+            <span>Classes &amp; Grade Levels</span>
           </h1>
           <p className="text-xs sm:text-sm text-[hsl(var(--text-secondary))]">
-            Configure grade categories, stream groupings, capacity limits, and grade level supervisors.
+            Manage grade levels, section arms, capacities, and class supervisors stored in your school registry.
           </p>
         </div>
 
         <button
           type="button"
-          onClick={() => setIsModalOpen(true)}
-          className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-2xl bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-xs font-bold shadow-md hover:opacity-90 transition-opacity w-full sm:w-auto self-start sm:self-auto"
+          onClick={openCreateClass}
+          className="flex items-center justify-center gap-2 min-h-[44px] sm:min-h-[40px] px-4 rounded-xl bg-[hsl(var(--accent))] hover:bg-[hsl(var(--accent-hover))] text-white text-xs font-bold transition-colors w-full sm:w-auto shrink-0 whitespace-nowrap"
         >
           <Plus className="w-4 h-4" /> Create Grade Level
         </button>
       </div>
 
-      <div className="glass-card p-4 rounded-3xl">
-        <div className="relative">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[hsl(var(--text-tertiary))]" />
-          <input
-            type="text"
-            placeholder="Search classes or grade coordinators..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full h-11 pl-10 pr-4 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs sm:text-sm font-semibold text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))] transition-colors"
-          />
+      {migrationNotice && (
+        <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 flex items-start gap-2.5 text-xs text-amber-800 dark:text-amber-300">
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{migrationNotice}</span>
         </div>
+      )}
+
+      {feedback && (
+        <div
+          className={`rounded-xl border p-3.5 flex items-center justify-between gap-3 text-xs font-semibold ${
+            feedback.type === 'success'
+              ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
+              : 'border-rose-500/35 bg-rose-500/10 text-rose-800 dark:text-rose-300'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            {feedback.type === 'success' ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
+            {feedback.message}
+          </span>
+          <button type="button" onClick={() => setFeedback(null)} aria-label="Dismiss notification">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Summary Strip */}
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-2.5 sm:gap-4">
+        {[
+          { label: 'Grade Levels', value: classes.length },
+          { label: 'Section Arms', value: totalSections },
+          { label: 'Enrolled Students', value: totalEnrolled },
+          { label: 'Total Capacity', value: totalCapacity },
+        ].map(stat => (
+          <div key={stat.label} className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] p-3 sm:p-4">
+            <p className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-[hsl(var(--text-tertiary))]">{stat.label}</p>
+            <p className="text-lg sm:text-2xl font-black text-[hsl(var(--text-primary))] tabular-nums mt-1">{stat.value.toLocaleString()}</p>
+          </div>
+        ))}
       </div>
 
-      {/* Desktop Table View */}
-      <div className="hidden md:block glass-card overflow-hidden rounded-3xl border border-[hsl(var(--border))] shadow-sm">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-[hsl(var(--border))] bg-[hsl(var(--bg-tertiary)/0.4)]">
-                {['Class Level', 'Tier / Division', 'Supervisor', 'Capacity', 'Streams Arms', 'Enrollment Ratio'].map(h => (
-                  <th key={h} className="text-[10px] font-black text-[hsl(var(--text-tertiary))] uppercase tracking-widest px-5 py-4 whitespace-nowrap">
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[hsl(var(--border)/0.4)] text-xs">
-              {filtered.map(c => {
-                const percent = Math.round((c.currentEnrollment / c.capacity) * 100);
-                return (
-                  <tr key={c.class_id} className="hover:bg-[hsl(var(--bg-tertiary)/0.3)] transition-colors">
-                    <td className="px-5 py-4 font-black text-sm text-[hsl(var(--text-primary))] flex items-center gap-2">
-                      <GraduationCap className="w-4 h-4 text-[hsl(var(--accent))]" /> {c.class_id}
-                    </td>
-                    <td className="px-5 py-4 text-[hsl(var(--text-secondary))] font-medium">{c.level}</td>
-                    <td className="px-5 py-4 font-bold text-[hsl(var(--text-primary))]">{c.coordinator}</td>
-                    <td className="px-5 py-4 text-[hsl(var(--text-secondary))] font-bold">{c.capacity} Students</td>
-                    <td className="px-5 py-4">
-                      <div className="flex gap-1.5 flex-wrap">
-                        {c.streams.map(str => (
-                          <span key={str} className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))]">
-                            {str}
-                          </span>
-                        ))}
-                      </div>
-                    </td>
-                    <td className="px-5 py-4">
-                      <div className="flex items-center gap-2.5">
-                        <div className="h-2 w-24 rounded-full bg-[hsl(var(--bg-tertiary))] overflow-hidden">
-                          <div className="h-full bg-[hsl(var(--accent))]" style={{ width: `${percent}%` }} />
-                        </div>
-                        <span className="font-bold text-[hsl(var(--text-primary))]">{c.currentEnrollment}/{c.capacity} ({percent}%)</span>
-                      </div>
-                    </td>
+      {/* Search */}
+      <div className="relative">
+        <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[hsl(var(--text-tertiary))] pointer-events-none" />
+        <input
+          type="search"
+          placeholder="Search classes, tiers, section arms, or supervisors..."
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          className="w-full min-h-[44px] sm:min-h-[40px] pl-10 pr-4 rounded-xl bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] text-base sm:text-xs font-medium text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
+        />
+      </div>
+
+      {loading ? (
+        <div className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] py-16 flex items-center justify-center gap-2 text-sm text-[hsl(var(--text-secondary))]">
+          <Loader2 className="w-4 h-4 animate-spin" /> Loading classes registry…
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] py-14 px-4 text-center space-y-2.5">
+          <p className="text-sm font-bold text-[hsl(var(--text-primary))]">
+            {classes.length === 0 ? 'No grade levels created yet' : 'No matching grade levels'}
+          </p>
+          <p className="text-xs text-[hsl(var(--text-secondary))]">
+            {classes.length === 0
+              ? 'Create your first grade level (e.g. JSS 1, SS 1) and then add section arms.'
+              : 'Try adjusting your search filter.'}
+          </p>
+          {classes.length === 0 && (
+            <button
+              type="button"
+              onClick={openCreateClass}
+              className="mt-1 inline-flex items-center gap-2 min-h-[40px] px-4 rounded-xl bg-[hsl(var(--accent))] text-white text-xs font-bold"
+            >
+              <Plus className="w-4 h-4" /> Create Grade Level
+            </button>
+          )}
+        </div>
+      ) : (
+        <>
+          {/* Desktop Table View */}
+          <div className="hidden md:block rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[hsl(var(--border))] bg-[hsl(var(--bg-tertiary)/0.45)]">
+                    {['Class Level', 'Tier / Division', 'Supervisor', 'Section Arms', 'Enrollment', 'Actions'].map(h => (
+                      <th key={h} className="text-[11px] font-bold text-[hsl(var(--text-tertiary))] uppercase tracking-wider px-5 py-3.5 whitespace-nowrap">
+                        {h}
+                      </th>
+                    ))}
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Mobile Card Grid View */}
-      <div className="grid grid-cols-1 gap-3 md:hidden">
-        {filtered.map(c => {
-          const percent = Math.round((c.currentEnrollment / c.capacity) * 100);
-          return (
-            <div key={c.class_id} className="glass-card p-4 rounded-2xl border border-[hsl(var(--border))] space-y-3">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <h4 className="font-black text-base text-[hsl(var(--text-primary))] flex items-center gap-1.5">
-                    <GraduationCap className="w-4 h-4 text-[hsl(var(--accent))]" /> {c.class_id}
-                  </h4>
-                  <p className="text-xs text-[hsl(var(--text-tertiary))] mt-0.5">{c.level} · Supervisor: {c.coordinator}</p>
-                </div>
-                <span className="text-[10px] font-bold text-[hsl(var(--accent))] px-2 py-0.5 rounded-lg bg-[hsl(var(--accent)/0.1)] shrink-0">
-                  {percent}% Full
-                </span>
-              </div>
-
-              <div className="flex gap-1.5 flex-wrap">
-                {c.streams.map(str => (
-                  <span key={str} className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))]">
-                    {str}
-                  </span>
-                ))}
-              </div>
-
-              <div className="pt-2 border-t border-[hsl(var(--border)/0.5)] flex items-center justify-between text-xs font-bold text-[hsl(var(--text-secondary))]">
-                <span>Total Enrollment:</span>
-                <span className="text-[hsl(var(--text-primary))]">{c.currentEnrollment} / {c.capacity} Students</span>
-              </div>
+                </thead>
+                <tbody className="divide-y divide-[hsl(var(--border)/0.6)] text-xs">
+                  {filtered.map(c => {
+                    const percent = c.capacity > 0 ? Math.min(100, Math.round((c.enrollment_count / c.capacity) * 100)) : 0;
+                    return (
+                      <tr key={c.id} className="hover:bg-[hsl(var(--bg-tertiary)/0.3)] transition-colors">
+                        <td className="px-5 py-4">
+                          <div className="flex items-center gap-2 font-bold text-sm text-[hsl(var(--text-primary))]">
+                            <GraduationCap className="w-4 h-4 text-[hsl(var(--accent))] shrink-0" />
+                            <span>{c.name}</span>
+                            {c.short_name && (
+                              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-tertiary))]">
+                                {c.short_name}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-5 py-4 text-[hsl(var(--text-secondary))] font-medium">{c.level}</td>
+                        <td className="px-5 py-4 text-[hsl(var(--text-primary))] font-semibold">
+                          {c.supervisor_name || <span className="text-[hsl(var(--text-tertiary))] font-normal">Unassigned</span>}
+                        </td>
+                        <td className="px-5 py-4">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {c.sections.map(sec => (
+                              <span
+                                key={sec.id}
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))]"
+                              >
+                                {sec.name}
+                                <button
+                                  type="button"
+                                  onClick={() => setDeleteTarget({ kind: 'section', id: sec.id, label: `${c.name} ${sec.name}` })}
+                                  aria-label={`Remove section ${sec.name}`}
+                                  className="text-[hsl(var(--text-tertiary))] hover:text-rose-500"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </span>
+                            ))}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSectionTarget(c);
+                                setSectionForm({ name: '', capacity: 40, class_teacher_id: '' });
+                              }}
+                              className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md border border-dashed border-[hsl(var(--accent)/0.5)] text-[hsl(var(--accent))] hover:bg-[hsl(var(--accent)/0.1)]"
+                            >
+                              <Plus className="w-3 h-3" /> Arm
+                            </button>
+                          </div>
+                        </td>
+                        <td className="px-5 py-4">
+                          <div className="flex items-center gap-2.5 tabular-nums">
+                            <div className="h-1.5 w-20 rounded-full bg-[hsl(var(--bg-tertiary))] overflow-hidden">
+                              <div className="h-full bg-[hsl(var(--accent))]" style={{ width: `${percent}%` }} />
+                            </div>
+                            <span className="font-bold text-[hsl(var(--text-primary))] whitespace-nowrap">
+                              {c.enrollment_count}/{c.capacity} ({percent}%)
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-5 py-4">
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openEditClass(c)}
+                              aria-label={`Edit ${c.name}`}
+                              className="p-2 rounded-lg text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] hover:text-[hsl(var(--accent))]"
+                            >
+                              <Edit3 className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget({ kind: 'class', id: c.id, label: c.name })}
+                              aria-label={`Delete ${c.name}`}
+                              className="p-2 rounded-lg text-[hsl(var(--text-secondary))] hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
-          );
-        })}
-      </div>
+          </div>
 
-      {/* Create Class Level Modal */}
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="w-full max-w-md glass-card p-6 md:p-8 shadow-2xl border border-[hsl(var(--border))] rounded-3xl space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-[hsl(var(--border))]">
-              <h3 className="text-base font-black text-[hsl(var(--text-primary))]">Create Grade Level</h3>
-              <button onClick={() => setIsModalOpen(false)} className="p-1.5 text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-primary))]">
+          {/* Mobile Card Grid View */}
+          <div className="grid grid-cols-1 gap-3 md:hidden">
+            {filtered.map(c => {
+              const percent = c.capacity > 0 ? Math.min(100, Math.round((c.enrollment_count / c.capacity) * 100)) : 0;
+              return (
+                <div key={c.id} className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h3 className="font-black text-base text-[hsl(var(--text-primary))] flex items-center gap-1.5">
+                        <GraduationCap className="w-4 h-4 text-[hsl(var(--accent))] shrink-0" />
+                        <span className="truncate">{c.name}</span>
+                      </h3>
+                      <p className="text-xs text-[hsl(var(--text-secondary))] mt-0.5 truncate">
+                        {c.level} · {c.supervisor_name || 'No supervisor'}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => openEditClass(c)}
+                        aria-label={`Edit ${c.name}`}
+                        className="p-2 rounded-lg text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))]"
+                      >
+                        <Edit3 className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget({ kind: 'class', id: c.id, label: c.name })}
+                        aria-label={`Delete ${c.name}`}
+                        className="p-2 rounded-lg text-[hsl(var(--text-secondary))] hover:text-rose-500"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {c.sections.map(sec => (
+                      <span
+                        key={sec.id}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-1 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))]"
+                      >
+                        <Layers className="w-3 h-3" /> {sec.name}
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget({ kind: 'section', id: sec.id, label: `${c.name} ${sec.name}` })}
+                          aria-label={`Remove section ${sec.name}`}
+                        >
+                          <X className="w-3 h-3 text-[hsl(var(--text-tertiary))]" />
+                        </button>
+                      </span>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSectionTarget(c);
+                        setSectionForm({ name: '', capacity: 40, class_teacher_id: '' });
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-lg border border-dashed border-[hsl(var(--accent)/0.5)] text-[hsl(var(--accent))]"
+                    >
+                      <Plus className="w-3 h-3" /> Add Arm
+                    </button>
+                  </div>
+
+                  <div className="pt-2.5 border-t border-[hsl(var(--border)/0.6)] flex items-center justify-between text-xs font-bold tabular-nums">
+                    <span className="text-[hsl(var(--text-secondary))]">Enrollment</span>
+                    <span className="text-[hsl(var(--text-primary))]">
+                      {c.enrollment_count} / {c.capacity} ({percent}%)
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+
+      {/* Create / Edit Class Level Modal */}
+      {isClassModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/60 backdrop-blur-sm">
+          <form
+            onSubmit={handleSaveClass}
+            className="w-full sm:max-w-md max-h-[92dvh] flex flex-col overflow-hidden bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-t-2xl sm:rounded-2xl shadow-2xl"
+          >
+            <div className="flex items-center justify-between px-5 py-4 border-b border-[hsl(var(--border))]">
+              <h3 className="text-base font-black text-[hsl(var(--text-primary))]">
+                {classForm.id ? 'Edit Grade Level' : 'Create Grade Level'}
+              </h3>
+              <button type="button" onClick={() => setIsClassModalOpen(false)} aria-label="Close" className="p-1.5 text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-primary))]">
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="space-y-3">
-              <div>
-                <label className="block text-xs font-bold text-[hsl(var(--text-tertiary))] uppercase tracking-wider mb-1">Grade Level Title</label>
-                <input
-                  type="text"
-                  placeholder="e.g. SS 4 / A-Level"
-                  value={newClass.name}
-                  onChange={e => setNewClass(p => ({ ...p, name: e.target.value }))}
-                  className="w-full h-11 px-3.5 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm font-bold text-[hsl(var(--text-primary))] focus:outline-none"
-                />
+            <div className="p-5 space-y-3.5 overflow-y-auto">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-bold text-[hsl(var(--text-tertiary))] uppercase tracking-wider mb-1">Grade Name *</label>
+                  <input
+                    required
+                    type="text"
+                    placeholder="e.g. SS 1"
+                    value={classForm.name}
+                    onChange={e => setClassForm(p => ({ ...p, name: e.target.value }))}
+                    className="w-full min-h-[44px] px-3 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-base sm:text-xs font-bold text-[hsl(var(--text-primary))]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[hsl(var(--text-tertiary))] uppercase tracking-wider mb-1">Short Code</label>
+                  <input
+                    type="text"
+                    placeholder="SS1"
+                    value={classForm.short_name}
+                    onChange={e => setClassForm(p => ({ ...p, short_name: e.target.value.toUpperCase() }))}
+                    className="w-full min-h-[44px] px-3 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-base sm:text-xs font-mono font-bold text-[hsl(var(--text-primary))]"
+                  />
+                </div>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[hsl(var(--text-tertiary))] uppercase tracking-wider mb-1">Academic Tier</label>
+                <label className="block text-[11px] font-bold text-[hsl(var(--text-tertiary))] uppercase tracking-wider mb-1">Academic Tier</label>
                 <select
-                  value={newClass.level}
-                  onChange={e => setNewClass(p => ({ ...p, level: e.target.value }))}
-                  className="w-full h-11 px-3 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-primary))] focus:outline-none"
+                  value={classForm.level}
+                  onChange={e => setClassForm(p => ({ ...p, level: e.target.value }))}
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-base sm:text-xs font-bold text-[hsl(var(--text-primary))]"
                 >
-                  <option>Senior Secondary</option>
-                  <option>Junior Secondary</option>
-                  <option>Primary School</option>
-                  <option>TVET / Technical</option>
+                  {ACADEMIC_TIERS.map(t => <option key={t} value={t}>{t}</option>)}
                 </select>
               </div>
 
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-[hsl(var(--text-tertiary))] uppercase tracking-wider mb-1">Default Capacity</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={2000}
+                    value={classForm.capacity}
+                    onChange={e => setClassForm(p => ({ ...p, capacity: Number(e.target.value) || 40 }))}
+                    className="w-full min-h-[44px] px-3 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-base sm:text-xs font-bold text-[hsl(var(--text-primary))] tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[hsl(var(--text-tertiary))] uppercase tracking-wider mb-1">Sort Order</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={999}
+                    value={classForm.sort_order}
+                    onChange={e => setClassForm(p => ({ ...p, sort_order: Number(e.target.value) || 0 }))}
+                    className="w-full min-h-[44px] px-3 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-base sm:text-xs font-bold text-[hsl(var(--text-primary))] tabular-nums"
+                  />
+                </div>
+              </div>
+
               <div>
-                <label className="block text-xs font-bold text-[hsl(var(--text-tertiary))] uppercase tracking-wider mb-1">Supervisor Name</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Mr. Sahr Bangura"
-                  value={newClass.coordinator}
-                  onChange={e => setNewClass(p => ({ ...p, coordinator: e.target.value }))}
-                  className="w-full h-11 px-3.5 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm font-bold text-[hsl(var(--text-primary))] focus:outline-none"
-                />
+                <label className="block text-[11px] font-bold text-[hsl(var(--text-tertiary))] uppercase tracking-wider mb-1">Grade Supervisor</label>
+                <select
+                  value={classForm.supervisor_teacher_id}
+                  onChange={e => setClassForm(p => ({ ...p, supervisor_teacher_id: e.target.value }))}
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-base sm:text-xs font-bold text-[hsl(var(--text-primary))]"
+                >
+                  <option value="">Unassigned</option>
+                  {teachers.map(t => <option key={t.id} value={t.id}>{t.full_name}</option>)}
+                </select>
               </div>
             </div>
 
-            <div className="flex justify-end gap-2 pt-3 border-t border-[hsl(var(--border))]">
-              <button onClick={() => setIsModalOpen(false)} className="px-4 py-2.5 rounded-xl border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))]">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 px-5 py-4 border-t border-[hsl(var(--border))]">
+              <button
+                type="button"
+                onClick={() => setIsClassModalOpen(false)}
+                className="min-h-[44px] sm:min-h-[40px] px-4 rounded-xl border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))]"
+              >
                 Cancel
               </button>
               <button
-                onClick={() => {
-                  if (!newClass.name) return;
-                  alert(`Created grade level: ${newClass.name}`);
-                  setIsModalOpen(false);
-                }}
-                className="px-5 py-2.5 rounded-xl bg-[hsl(var(--accent))] text-white text-xs font-bold shadow-sm"
+                type="submit"
+                disabled={savingClass}
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] sm:min-h-[40px] px-5 rounded-xl bg-[hsl(var(--accent))] text-white text-xs font-bold disabled:opacity-60"
               >
-                Save Grade Level
+                {savingClass && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                {classForm.id ? 'Update Class' : 'Save Grade Level'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Add Section Arm Modal */}
+      {sectionTarget && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/60 backdrop-blur-sm">
+          <form
+            onSubmit={handleAddSection}
+            className="w-full sm:max-w-md flex flex-col overflow-hidden bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-t-2xl sm:rounded-2xl shadow-2xl"
+          >
+            <div className="flex items-center justify-between px-5 py-4 border-b border-[hsl(var(--border))]">
+              <h3 className="text-base font-black text-[hsl(var(--text-primary))]">Add Section Arm — {sectionTarget.name}</h3>
+              <button type="button" onClick={() => setSectionTarget(null)} aria-label="Close" className="p-1.5 text-[hsl(var(--text-tertiary))]">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3.5">
+              <div>
+                <label className="block text-[11px] font-bold text-[hsl(var(--text-tertiary))] uppercase tracking-wider mb-1">Arm Name *</label>
+                <input
+                  required
+                  type="text"
+                  placeholder="e.g. Science, Arts, Arm A"
+                  value={sectionForm.name}
+                  onChange={e => setSectionForm(p => ({ ...p, name: e.target.value }))}
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-base sm:text-xs font-bold text-[hsl(var(--text-primary))]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-[hsl(var(--text-tertiary))] uppercase tracking-wider mb-1">Capacity</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={500}
+                  value={sectionForm.capacity}
+                  onChange={e => setSectionForm(p => ({ ...p, capacity: Number(e.target.value) || 40 }))}
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-base sm:text-xs font-bold text-[hsl(var(--text-primary))] tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-[hsl(var(--text-tertiary))] uppercase tracking-wider mb-1">Form Master / Class Teacher</label>
+                <select
+                  value={sectionForm.class_teacher_id}
+                  onChange={e => setSectionForm(p => ({ ...p, class_teacher_id: e.target.value }))}
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-base sm:text-xs font-bold text-[hsl(var(--text-primary))]"
+                >
+                  <option value="">Unassigned</option>
+                  {teachers.map(t => <option key={t.id} value={t.id}>{t.full_name}</option>)}
+                </select>
+              </div>
+            </div>
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 px-5 py-4 border-t border-[hsl(var(--border))]">
+              <button type="button" onClick={() => setSectionTarget(null)} className="min-h-[44px] sm:min-h-[40px] px-4 rounded-xl border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))]">
+                Cancel
+              </button>
+              <button type="submit" disabled={savingSection} className="inline-flex items-center justify-center gap-2 min-h-[44px] sm:min-h-[40px] px-5 rounded-xl bg-[hsl(var(--accent))] text-white text-xs font-bold disabled:opacity-60">
+                {savingSection && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                Add Section Arm
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Delete Confirmation */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <div className="w-full max-w-sm rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] p-5 space-y-4 shadow-2xl">
+            <h3 className="text-base font-black text-[hsl(var(--text-primary))]">
+              Delete {deleteTarget.kind === 'class' ? 'Grade Level' : 'Section Arm'}?
+            </h3>
+            <p className="text-xs text-[hsl(var(--text-secondary))]">
+              Are you sure you want to remove <strong>{deleteTarget.label}</strong>? Records with active student enrollments are protected from deletion.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setDeleteTarget(null)} className="min-h-[40px] px-4 rounded-xl border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))]">
+                Cancel
+              </button>
+              <button type="button" disabled={deleting} onClick={handleConfirmDelete} className="inline-flex items-center gap-2 min-h-[40px] px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold disabled:opacity-60">
+                {deleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                Delete
               </button>
             </div>
           </div>
