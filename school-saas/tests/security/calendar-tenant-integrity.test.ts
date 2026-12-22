@@ -22,11 +22,13 @@ test('calendar tenant-integrity migration declares all tenant-aware foreign keys
 });
 
 (databaseUrl ? test : test.skip)('PostgreSQL 17 enforces tenant-safe academic calendar references', async () => {
-  const testHost = new URL(databaseUrl).hostname;
+  const testDatabaseUrl = databaseUrl ?? '';
+  assert.ok(testDatabaseUrl, 'TASK_0007_TEST_DATABASE_URL is required for database integration tests');
+  const testHost = new URL(testDatabaseUrl).hostname;
   assert.ok(['localhost', '127.0.0.1', '::1'].includes(testHost), 'TASK_0007_TEST_DATABASE_URL must use a local disposable PostgreSQL instance');
 
   const client = new Client({
-    connectionString: databaseUrl,
+    connectionString: testDatabaseUrl,
     ssl: false,
     connectionTimeoutMillis: 5000,
   });
