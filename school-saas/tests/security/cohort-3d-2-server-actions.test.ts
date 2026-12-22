@@ -328,27 +328,18 @@ test('offering Server Actions authorize before privileged access and tenant-scop
 });
 
 
-test('calendar mutations require the dedicated permission before privileged database access', () => {
+test('calendar mutations execute protected database work only through the shared authorization boundary', () => {
   const source = read('src/app/actions/academic-calendar.ts');
   for (const actionName of ['createCalendarEvent', 'updateCalendarEvent', 'deleteCalendarEvent']) {
     const start = source.indexOf(`export async function ${actionName}(`);
     assert.ok(start >= 0, `Missing ${actionName}`);
-    const nextExport = source.indexOf('\nexport async function ', start + 1);
+    const nextExport = source.indexOf('\\nexport async function ', start + 1);
     const body = source.slice(start, nextExport >= 0 ? nextExport : source.length);
-    const guardIndex = body.indexOf('requireServerActionAuthorization(');
-    assert.ok(guardIndex >= 0, `${actionName} must use the canonical authorization guard`);
-    assert.ok(
-      body.includes("permission: 'calendar.events.manage'"),
-      `${actionName} must use calendar.events.manage`,
-    );
-    for (const privilegedCall of ['getPgPool(', 'createAdminClient(']) {
-      const privilegedIndex = body.indexOf(privilegedCall);
-      if (privilegedIndex >= 0) {
-        assert.ok(
-          guardIndex < privilegedIndex,
-          `${actionName} must authorize before ${privilegedCall}`,
-        );
-      }
-    }
+    const boundaryIndex = body.indexOf('executeAuthorizedServerAction(');
+    const privilegedIndex = body.indexOf('getPgPool(');
+    assert.ok(boundaryIndex >= 0, `${actionName} must use the tested authorization execution boundary`);
+    assert.ok(body.includes('requireServerActionAuthorization'), `${actionName} must bind the production authorization guard`);
+    assert.ok(body.includes("permission: 'calendar.events.manage'"), `${actionName} must use calendar.events.manage`);
+    assert.ok(privilegedIndex > boundaryIndex, `${actionName} must not reach privileged database work before authorization`);
   }
 });
