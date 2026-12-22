@@ -11,7 +11,6 @@ import {
   type AssessmentComponentRecord,
   type ExamMarkComponentInput,
   type ExamMarkComponentRecord,
-  computeScoresFromComponents,
   computeScoresFromConfiguredComponents,
   isValidCategory,
   synthesizeComponentsFromLegacyRule,
@@ -1704,16 +1703,30 @@ export async function createExamMark(
   try {
     await client.query('BEGIN');
 
-    const scheduleCheck = await client.query(
-      `SELECT es.id, es.session_id, es.class_name, es.subject_name,
-              s.assessment_rule_id
-         FROM public.exam_schedules es
-         JOIN public.exam_sessions s
-           ON s.id = es.session_id AND s.tenant_id = es.tenant_id
-        WHERE es.id = $1 AND es.tenant_id = $2
-        FOR SHARE OF es, s`,
-      [schedId, tenantId]
-    );
+    let scheduleCheck;
+    try {
+      scheduleCheck = await client.query(
+        `SELECT es.id, es.session_id, es.class_name, es.subject_name,
+                s.assessment_rule_id
+           FROM public.exam_schedules es
+           JOIN public.exam_sessions s
+             ON s.id = es.session_id AND s.tenant_id = es.tenant_id
+          WHERE es.id = $1 AND es.tenant_id = $2
+          FOR SHARE OF es, s`,
+        [schedId, tenantId]
+      );
+    } catch (scheduleErr) {
+      if (!isMissingSchemaError(scheduleErr)) throw scheduleErr;
+      // Preserve legacy aggregate entry on databases that have not applied migration 065.
+      scheduleCheck = await client.query(
+        `SELECT es.id, es.session_id, es.class_name, es.subject_name,
+                NULL::uuid AS assessment_rule_id
+           FROM public.exam_schedules es
+          WHERE es.id = $1 AND es.tenant_id = $2
+          FOR SHARE`,
+        [schedId, tenantId]
+      );
+    }
     if (scheduleCheck.rows.length === 0) {
       await client.query('ROLLBACK');
       return { success: false, error: 'Exam schedule not found for this school.' };
