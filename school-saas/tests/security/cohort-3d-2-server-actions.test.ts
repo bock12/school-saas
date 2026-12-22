@@ -79,7 +79,7 @@ test('Phase 3D-2 mutation and student read actions authorize before privileged D
         relativePath === 'src/lib/actions/offerings.ts';
       const actionBoundaryPattern =
         relativePath === 'src/lib/actions/offerings.ts'
-          ? /executeAuthorizedServerAction\\([\\s\\S]*?requireServerActionAuthorization/
+          ? /executeAuthorizedServerAction\([\s\S]*?requireServerActionAuthorization/
           : GUARD_PATTERN;
       if (requiresEveryFunction) {
         assert.match(
