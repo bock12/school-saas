@@ -675,7 +675,7 @@ export async function updateAcademicSession(
     await client.query('BEGIN');
 
     const ownRes = await client.query(
-      `SELECT id FROM public.academic_years WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+      `SELECT id, is_current FROM public.academic_years WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
       [sessionId, tenantId]
     );
     if (ownRes.rows.length === 0) {
@@ -683,7 +683,9 @@ export async function updateAcademicSession(
       return { success: false, error: 'Academic session not found.' };
     }
 
-    if (payload.isCurrent) {
+    const nextIsCurrent = payload.isCurrent !== undefined ? Boolean(payload.isCurrent) : Boolean(ownRes.rows[0].is_current);
+
+    if (nextIsCurrent && !ownRes.rows[0].is_current) {
       await client.query(`UPDATE public.academic_years SET is_current = false WHERE tenant_id = $1`, [tenantId]);
     }
 
@@ -691,16 +693,49 @@ export async function updateAcademicSession(
       `UPDATE public.academic_years
           SET name = $1, start_date = $2, end_date = $3, is_current = $4, updated_at = NOW()
         WHERE id = $5 AND tenant_id = $6`,
-      [trimmedName, payload.startDate, payload.endDate, !!payload.isCurrent, sessionId, tenantId]
+      [trimmedName, payload.startDate, payload.endDate, nextIsCurrent, sessionId, tenantId]
     );
 
     if (payload.terms && payload.terms.length > 0) {
-      if (payload.terms.some(t => Boolean(t.isCurrent))) {
+      // Reject duplicate term names inside the payload
+      const seenNames = new Set<string>();
+      for (const t of payload.terms) {
+        const key = t.name.trim().toLowerCase();
+        if (seenNames.has(key)) {
+          await client.query('ROLLBACK');
+          return { success: false, error: `Duplicate term name "${t.name.trim()}" in the same session.` };
+        }
+        seenNames.add(key);
+      }
+
+      const explicitlySettingCurrent = payload.terms.some(t => t.isCurrent === true);
+      if (explicitlySettingCurrent) {
         await client.query(`UPDATE public.terms SET is_current = false WHERE tenant_id = $1`, [tenantId]);
       }
 
       for (let i = 0; i < payload.terms.length; i++) {
         const t = payload.terms[i];
+        const termName = t.name.trim();
+        const sortOrder = t.sortOrder || i + 1;
+
+        if (t.id && isValidUuid(t.id)) {
+          const existingTerm = await client.query(
+            `SELECT id, is_current FROM public.terms WHERE id = $1 AND tenant_id = $2 AND academic_year_id = $3 LIMIT 1`,
+            [t.id, tenantId, sessionId]
+          );
+          if (existingTerm.rows.length > 0) {
+            const termCurrent =
+              t.isCurrent !== undefined ? Boolean(t.isCurrent) : Boolean(existingTerm.rows[0].is_current);
+            await client.query(
+              `UPDATE public.terms
+                  SET name = $1, start_date = $2, end_date = $3, is_current = $4, sort_order = $5, updated_at = NOW()
+                WHERE id = $6 AND tenant_id = $7 AND academic_year_id = $8`,
+              [termName, t.startDate, t.endDate, termCurrent, sortOrder, t.id, tenantId, sessionId]
+            );
+            continue;
+          }
+        }
+
         await client.query(
           `INSERT INTO public.terms (tenant_id, academic_year_id, name, start_date, end_date, is_current, sort_order)
            VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -710,7 +745,7 @@ export async function updateAcademicSession(
              is_current = EXCLUDED.is_current,
              sort_order = EXCLUDED.sort_order,
              updated_at = NOW()`,
-          [tenantId, sessionId, t.name.trim(), t.startDate, t.endDate, Boolean(t.isCurrent), t.sortOrder || i + 1]
+          [tenantId, sessionId, termName, t.startDate, t.endDate, Boolean(t.isCurrent), sortOrder]
         );
       }
     }
@@ -720,7 +755,7 @@ export async function updateAcademicSession(
       name: trimmedName,
       start_date: payload.startDate,
       end_date: payload.endDate,
-      is_current: Boolean(payload.isCurrent),
+      is_current: nextIsCurrent,
     });
 
     revalidateAcademicPaths(tenantSlug);
@@ -1581,5 +1616,197 @@ export async function getSimpleAcademicYears(
   } catch (err) {
     console.error('getSimpleAcademicYears error:', err);
     return [];
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// Academic Structure Blueprint Generator
+// ─────────────────────────────────────────────────────────────
+
+export interface GradeStructureInput {
+  level: string;
+  streams: string[];
+  sectionsPerStream: number;
+}
+
+export interface GenerateStructureResult {
+  success: boolean;
+  classesCreated: number;
+  classesReused: number;
+  sectionsCreated: number;
+  sectionsReused: number;
+  totalSections: number;
+  error?: string;
+}
+
+function inferSchoolLevel(className: string): string {
+  const upper = className.toUpperCase();
+  if (upper.includes('JSS') || upper.includes('JUNIOR')) return 'Junior Secondary';
+  if (upper.includes('SS') || upper.includes('SENIOR') || upper.includes('GRADE 10') || upper.includes('GRADE 11') || upper.includes('GRADE 12')) {
+    return 'Senior Secondary';
+  }
+  if (upper.includes('NURSERY') || upper.includes('KG') || upper.includes('PRE')) return 'Pre-Primary';
+  return 'Primary';
+}
+
+export async function generateAcademicStructure(
+  tenantSlug: string,
+  academicYearId: string,
+  structures: GradeStructureInput[]
+): Promise<GenerateStructureResult> {
+  const empty: GenerateStructureResult = {
+    success: false,
+    classesCreated: 0,
+    classesReused: 0,
+    sectionsCreated: 0,
+    sectionsReused: 0,
+    totalSections: 0,
+  };
+
+  const auth = await requireManage(tenantSlug);
+  if (!auth.ok) return { ...empty, error: auth.error };
+
+  const tenantId = auth.target.tenantId;
+  if (!isValidUuid(academicYearId)) {
+    return { ...empty, error: 'Please select a valid academic session.' };
+  }
+  if (!Array.isArray(structures) || structures.length === 0) {
+    return { ...empty, error: 'Add at least one grade level before generating.' };
+  }
+
+  for (const s of structures) {
+    if (!s.level || !s.level.trim()) {
+      return { ...empty, error: 'Every grade level must have a name.' };
+    }
+    if (!Array.isArray(s.streams) || s.streams.length === 0) {
+      return { ...empty, error: `Select at least one stream for "${s.level.trim()}".` };
+    }
+    const count = Number(s.sectionsPerStream);
+    if (!Number.isInteger(count) || count < 1 || count > 20) {
+      return { ...empty, error: `Sections per stream for "${s.level.trim()}" must be between 1 and 20.` };
+    }
+  }
+
+  const pool = getPgPool();
+  if (!pool) return { ...empty, error: 'Database pool unavailable.' };
+
+  const client = await pool.connect();
+  try {
+    const yrRes = await client.query(
+      `SELECT id, name FROM public.academic_years WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+      [academicYearId, tenantId]
+    );
+    if (yrRes.rows.length === 0) {
+      return { ...empty, error: 'Selected academic session was not found for this school.' };
+    }
+
+    await client.query('BEGIN');
+
+    let hasLevelCol = true;
+    try {
+      await client.query(`SELECT level FROM public.classes WHERE tenant_id = $1 LIMIT 0`, [tenantId]);
+    } catch {
+      hasLevelCol = false;
+    }
+
+    let classesCreated = 0;
+    let classesReused = 0;
+    let sectionsCreated = 0;
+    let sectionsReused = 0;
+
+    for (let i = 0; i < structures.length; i++) {
+      const item = structures[i];
+      const className = item.level.trim();
+      const shortName = className.replace(/\s+/g, '').slice(0, 10).toUpperCase();
+      const schoolLevel = inferSchoolLevel(className);
+
+      // Upsert or reuse class by (tenant_id, name)
+      const existingCls = await client.query(
+        `SELECT id FROM public.classes WHERE tenant_id = $1 AND LOWER(name) = LOWER($2) LIMIT 1`,
+        [tenantId, className]
+      );
+
+      let classId: string;
+      if (existingCls.rows.length > 0) {
+        classId = existingCls.rows[0].id as string;
+        classesReused += 1;
+      } else {
+        const insCls = hasLevelCol
+          ? await client.query(
+              `INSERT INTO public.classes (tenant_id, name, short_name, level, sort_order, capacity)
+               VALUES ($1, $2, $3, $4, $5, 40)
+               RETURNING id`,
+              [tenantId, className, shortName, schoolLevel, i + 1]
+            )
+          : await client.query(
+              `INSERT INTO public.classes (tenant_id, name, short_name, sort_order, capacity)
+               VALUES ($1, $2, $3, $4, 40)
+               RETURNING id`,
+              [tenantId, className, shortName, i + 1]
+            );
+        classId = insCls.rows[0].id as string;
+        classesCreated += 1;
+      }
+
+      const uniqueStreams = Array.from(new Set(item.streams.map(st => st.trim()).filter(Boolean)));
+      for (const stream of uniqueStreams) {
+        for (let sIdx = 0; sIdx < item.sectionsPerStream; sIdx++) {
+          const suffix = String.fromCharCode(65 + (sIdx % 26)) + (sIdx >= 26 ? String(Math.floor(sIdx / 26)) : '');
+          const sectionName =
+            item.sectionsPerStream === 1 && stream.toLowerCase() !== 'general'
+              ? stream
+              : stream.toLowerCase() === 'general'
+                ? `Arm ${suffix}`
+                : `${stream} ${suffix}`;
+
+          const existingSec = await client.query(
+            `SELECT id FROM public.sections WHERE tenant_id = $1 AND class_id = $2 AND LOWER(name) = LOWER($3) LIMIT 1`,
+            [tenantId, classId, sectionName]
+          );
+          if (existingSec.rows.length > 0) {
+            sectionsReused += 1;
+          } else {
+            await client.query(
+              `INSERT INTO public.sections (tenant_id, class_id, name, capacity)
+               VALUES ($1, $2, $3, 40)`,
+              [tenantId, classId, sectionName]
+            );
+            sectionsCreated += 1;
+          }
+        }
+      }
+    }
+
+    await client.query('COMMIT');
+
+    await logAcademicAudit(pool, tenantId, auth.user.id, 'structure.generated', 'classes', null, {
+      academic_year: yrRes.rows[0].name,
+      classes_created: classesCreated,
+      classes_reused: classesReused,
+      sections_created: sectionsCreated,
+      sections_reused: sectionsReused,
+    });
+
+    revalidateAcademicPaths(tenantSlug);
+    revalidatePath(`/${tenantSlug}/admin/academics/classes`);
+    revalidatePath(`/${tenantSlug}/admin/academics/streams`);
+
+    return {
+      success: true,
+      classesCreated,
+      classesReused,
+      sectionsCreated,
+      sectionsReused,
+      totalSections: sectionsCreated + sectionsReused,
+    };
+  } catch (err: unknown) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    console.error('generateAcademicStructure error:', err);
+    return {
+      ...empty,
+      error: err instanceof Error ? err.message : 'Failed to generate academic structure.',
+    };
+  } finally {
+    client.release();
   }
 }
