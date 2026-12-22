@@ -187,7 +187,7 @@ describe('GRAD-001 — Hybrid Eligibility, Lifecycle Separation & Migration 055'
     const sql057 = read('supabase/migrations/057_medical_health_module.sql');
     const sql058 = read('supabase/migrations/058_documents_module.sql');
     const sql060 = read('supabase/migrations/060_calendar_events_permission.sql');
-    const sql061 = read('supabase/migrations/061_discipline_permissions_catalog.sql');
+    const sql062 = read('supabase/migrations/062_discipline_permissions_catalog.sql');
     const allSeeded = new Set([
       ...extractKeys(sql047),
       ...extractKeys(sql054),
@@ -196,7 +196,7 @@ describe('GRAD-001 — Hybrid Eligibility, Lifecycle Separation & Migration 055'
       ...extractKeys(sql057),
       ...extractKeys(sql058),
       ...extractKeys(sql060),
-      ...extractKeys(sql061),
+      ...extractKeys(sql062),
     ]);
     assert.deepEqual(
       [...allSeeded].sort(),
