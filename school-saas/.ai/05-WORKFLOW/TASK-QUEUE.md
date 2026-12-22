@@ -188,3 +188,23 @@ Objective: establish a verified repository, governance, architecture, dependency
 - **Cohort 3D-3: NOT APPROVED yet.** Implementation and verification evidence are ready for owner review, but PR #43 has not been merged and Issue #31 remains open. The task gate will be cleared only after owner approval to merge, merge verification, and issue closure.
 - GRAD-001 remains blocked pending TASK-0007 and L1-01 gate completion.
 - No live database was accessed, migrated, or tested.
+
+
+## Post-merge closure — TASK-0007 Phase 3D-2 / Issue #31 (2026-12-22)
+
+**PR #43:** merged into `main`.  
+**Merge commit:** `91a00013b73457e8f39bcde0c7b747bdbe62649c`.  
+**Post-merge CI:** run `51036702324` completed. Primary job PASS: dependency installation, TypeScript typecheck, security tests, production dependency audit, and production build.  
+**CodeQL:** run `51036702399`, PASS.  
+**Lint baseline:** FAIL, separate job; this is the existing repository-wide lint backlog and remains tracked independently.
+
+### PapaParse npm ci diagnostic
+The checked-in nested app manifest `school-saas/package.json` declares `papaparse: ^5.7.1`; `school-saas/package-lock.json` resolves `papaparse` to `5.7.1`. The post-merge CI install step passed. The supplied EUSAGE log describes a different dependency state (manifest requirement 5.7.2, lock resolution 5.7.0) and is not reproducible from the inspected `main` files. No speculative dependency or lockfile change was made. If the error persists locally, verify the working directory and ensure both files are from the same current-main commit before regenerating the lockfile.
+
+### Closure and gate decision
+- Issue #31 acceptance criteria are satisfied by the merged authorization boundary, per-action source-contract coverage, shared-boundary behavioral tests, tenant ownership validation, PostgreSQL 17 calendar RLS/integrity tests, and passing post-merge primary CI/security checks.
+- Residual limitations are explicit: every exported Server Action is not directly invoked in an end-to-end test; the shared production authorization boundary is behavior-tested and each in-scope export is contract-checked. Calendar/offerings verification does not constitute full RLS integration coverage for every unrelated module. Repository lint debt remains.
+- **TASK-0007 Phase 3D-2: COMPLETED / MERGED / POST-MERGE VERIFIED.** Issue #31 may be closed.
+- **Cohort 3D-3 gate: APPROVED to proceed**, with the above test-scope and lint limitations retained as known risks; this approval does not waive the security requirements for Cohort 3D-3.
+- **GRAD-001 remains BLOCKED pending L1-01 governance/architecture baseline clearance.**
+- No live database migration, live database test, or deployment was performed.
