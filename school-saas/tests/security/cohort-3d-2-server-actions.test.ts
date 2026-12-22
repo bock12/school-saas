@@ -44,7 +44,7 @@ test('Phase 3D-2 Server Actions contain the canonical authorization boundary', (
     if (relativePath === 'src/app/actions/academic-calendar.ts') {
       assert.match(
         source,
-        /executeAuthorizedServerAction\\([\\s\\S]*?requireServerActionAuthorization/,
+        /executeAuthorizedServerAction\([\s\S]*?requireServerActionAuthorization/,
         'calendar actions must execute protected work through the shared canonical authorization boundary',
       );
     } else {
