@@ -44,9 +44,106 @@ export interface RawCalendarEventInput {
   endTime?: string | null;
   isAllDay?: boolean;
   location?: string | null;
+  noLocation?: boolean;
   audience?: string | null;
   isPublished?: boolean;
   color?: string | null;
+}
+
+export type CalendarEventPresetId =
+  | 'general'
+  | 'closure'
+  | 'reopen'
+  | 'holiday_break'
+  | 'exam'
+  | 'meeting';
+
+export interface CalendarEventPreset {
+  id: CalendarEventPresetId;
+  label: string;
+  category: CanonicalCalendarCategory;
+  defaultTitle: string;
+  defaultDescription: string;
+  isAllDay: boolean;
+  noLocation: boolean;
+}
+
+export const CALENDAR_EVENT_PRESETS: readonly CalendarEventPreset[] = [
+  {
+    id: 'general',
+    label: 'General Event',
+    category: 'Academic',
+    defaultTitle: '',
+    defaultDescription: '',
+    isAllDay: true,
+    noLocation: false,
+  },
+  {
+    id: 'closure',
+    label: 'School Closure',
+    category: 'Holiday',
+    defaultTitle: 'School Closure',
+    defaultDescription: 'School closed — no classes in session.',
+    isAllDay: true,
+    noLocation: true,
+  },
+  {
+    id: 'reopen',
+    label: 'School Reopen',
+    category: 'Academic',
+    defaultTitle: 'School Reopening / Resumption',
+    defaultDescription: 'School reopens and regular classes resume.',
+    isAllDay: true,
+    noLocation: true,
+  },
+  {
+    id: 'holiday_break',
+    label: 'Holiday Break',
+    category: 'Holiday',
+    defaultTitle: 'Holiday Break',
+    defaultDescription: 'Scheduled school holiday recess.',
+    isAllDay: true,
+    noLocation: true,
+  },
+  {
+    id: 'exam',
+    label: 'Examinations',
+    category: 'Examinations',
+    defaultTitle: '',
+    defaultDescription: '',
+    isAllDay: true,
+    noLocation: false,
+  },
+  {
+    id: 'meeting',
+    label: 'Meeting / PTA',
+    category: 'Meeting',
+    defaultTitle: '',
+    defaultDescription: '',
+    isAllDay: false,
+    noLocation: false,
+  },
+] as const;
+
+const LOCATION_OPTIONAL_TITLE_RE =
+  /\b(clos(e|ed|ure|ing)|reopen(ing|s)?|resum(e|ption|ing)|break|holiday|recess|vacation|mid-?term|term ends)\b/i;
+
+export function doesEventNotNeedLocation(
+  category?: string | null,
+  title?: string | null
+): boolean {
+  const normalizedCategory = normalizeCalendarCategory(category);
+  if (normalizedCategory === 'Holiday') return true;
+  if (typeof title === 'string' && LOCATION_OPTIONAL_TITLE_RE.test(title)) {
+    return true;
+  }
+  return false;
+}
+
+export function buildHolidayDuplicateKey(startDate: string, title: string): string {
+  const cleanDate = (startDate || '').split('T')[0].trim();
+  const cleanTitle = (title || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  return `${cleanDate}::${cleanTitle}`;
 }
 
 export interface NormalizedCalendarEventInput {
@@ -182,7 +279,9 @@ export function validateAndNormalizeCalendarEventInput(
       ? payload.description.trim()
       : null;
   const location =
-    typeof payload.location === 'string' && payload.location.trim()
+    payload.noLocation === true
+      ? null
+      : typeof payload.location === 'string' && payload.location.trim()
       ? payload.location.trim()
       : null;
   const color =

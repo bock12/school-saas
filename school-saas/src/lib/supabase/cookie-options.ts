@@ -124,3 +124,82 @@ export function getSupabaseCookieOptions(isSecure: boolean): CookieOptions {
     httpOnly: false,
   };
 }
+
+const SUPABASE_AUTH_COOKIE_PATTERN = /^sb-[^-]+-auth-token(?:\.\d+)?$/;
+
+/**
+ * Matches Supabase session cookies (both unchunked `sb-<ref>-auth-token` and
+ * chunked `sb-<ref>-auth-token.0`, `.1`, etc.), while leaving PKCE verifier
+ * cookies untouched.
+ */
+export function isSupabaseAuthCookieName(name: string): boolean {
+  return SUPABASE_AUTH_COOKIE_PATTERN.test(name);
+}
+
+/**
+ * Detects Supabase Auth errors caused by missing, expired, or already-rotated
+ * refresh tokens so callers can fail closed and purge stale session cookies
+ * without surfacing expected session-expiry errors as crashes.
+ */
+export function isInvalidRefreshTokenError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') {
+    return false;
+  }
+
+  const candidate = error as { code?: unknown; message?: unknown };
+  const code = typeof candidate.code === 'string' ? candidate.code.toLowerCase() : '';
+  if (code === 'refresh_token_not_found' || code === 'refresh_token_already_used') {
+    return true;
+  }
+
+  const message = typeof candidate.message === 'string' ? candidate.message : '';
+  return /invalid refresh token|refresh token not found/i.test(message);
+}
+
+/**
+ * Clears all Supabase auth session cookies in the browser across both
+ * partitioned (HTTPS iframe) and non-partitioned cookie scopes so stale
+ * refresh tokens cannot persist across reloads.
+ */
+export function clearBrowserSupabaseAuthCookies(isSecure?: boolean): string[] {
+  if (typeof document === 'undefined' || typeof document.cookie !== 'string') {
+    return [];
+  }
+
+  const secure =
+    typeof isSecure === 'boolean'
+      ? isSecure
+      : typeof window !== 'undefined' && window.location?.protocol === 'https:';
+
+  const names = new Set<string>();
+  for (const part of document.cookie.split(';')) {
+    const eqIndex = part.indexOf('=');
+    const rawName = (eqIndex === -1 ? part : part.slice(0, eqIndex)).trim();
+    if (!rawName) continue;
+    let decodedName = rawName;
+    try {
+      decodedName = decodeURIComponent(rawName);
+    } catch {
+      decodedName = rawName;
+    }
+    if (isSupabaseAuthCookieName(decodedName)) {
+      names.add(decodedName);
+    }
+  }
+
+  const cleared: string[] = [];
+  for (const name of names) {
+    const encoded = encodeURIComponent(name);
+    const base = `${encoded}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT`;
+    if (secure) {
+      document.cookie = `${base}; Secure; SameSite=None; Partitioned`;
+      document.cookie = `${base}; Secure; SameSite=None`;
+    } else {
+      document.cookie = `${base}; SameSite=Lax`;
+    }
+    document.cookie = base;
+    cleared.push(name);
+  }
+
+  return cleared;
+}

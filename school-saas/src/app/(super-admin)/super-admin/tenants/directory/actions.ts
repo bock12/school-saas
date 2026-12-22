@@ -6,10 +6,6 @@ import { createTenantAdmin } from '@/app/actions/tenant';
 
 export async function getImpersonationLink(tenantId: string, accessToken?: string) {
   const supabase = await createClient();
-  
-  const { cookies } = await import('next/headers');
-  const cookieStore = await cookies();
-  console.log("DEBUG: getImpersonationLink Cookies =>", cookieStore.getAll());
 
   // If we receive an explicit accessToken, use it. Otherwise rely on cookies.
   let user = null;
@@ -30,9 +26,11 @@ export async function getImpersonationLink(tenantId: string, accessToken?: strin
   }
 
   if (authError || !user) {
-    console.error("DEBUG Impersonate Auth Error:", authError);
-    console.error("DEBUG accessToken passed:", accessToken ? "YES" : "NO");
-    throw new Error(`Your session is out of sync or expired. Please sign out and sign back in. (Internal: ${authError?.message || 'No user found'})`);
+    console.warn(
+      '[getImpersonationLink] Unauthenticated or expired session:',
+      authError?.message || 'No user found'
+    );
+    throw new Error('Your session is out of sync or expired. Please sign out and sign back in.');
   }
 
   // Check if current user is super_admin

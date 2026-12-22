@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { updateSession } from '@/lib/supabase/middleware';
+import { copyResponseCookies, updateSession } from '@/lib/supabase/middleware';
 
 // Define your primary root domain (update for production)
 const ROOT_DOMAIN = process.env.NEXT_PUBLIC_APP_DOMAIN
@@ -24,7 +24,7 @@ export default async function proxy(request: NextRequest) {
     const normalizedSubdomain = subdomain.replace(/_/g, '-');
     const protocol = url.protocol || 'http:';
     const redirectUrl = new URL(`${protocol}//${normalizedSubdomain}.${ROOT_DOMAIN}${pathname}${url.search}`);
-    return NextResponse.redirect(redirectUrl);
+    return copyResponseCookies(response, NextResponse.redirect(redirectUrl));
   }
 
   // Root domain / www — let Next.js handle the platform routes
@@ -35,31 +35,27 @@ export default async function proxy(request: NextRequest) {
   // Super Admin panel (admin.yoursaas.com)
   if (subdomain === 'admin') {
     if (!user && pathname !== '/login') {
-      return NextResponse.redirect(new URL('/login', request.url));
+      return copyResponseCookies(response, NextResponse.redirect(new URL('/login', request.url)));
     }
     if (user && pathname === '/login') {
-      return NextResponse.redirect(new URL('/', request.url));
+      return copyResponseCookies(response, NextResponse.redirect(new URL('/', request.url)));
     }
 
     if (user && user.user_metadata?.requires_password_change && pathname !== '/set-password') {
-      return NextResponse.redirect(new URL('/set-password', request.url));
+      return copyResponseCookies(response, NextResponse.redirect(new URL('/set-password', request.url)));
     }
 
     if (!pathname.startsWith('/super-admin')) {
       url.pathname = `/super-admin${pathname}`;
     }
-    const rewriteResponse = NextResponse.rewrite(url);
-    response.cookies.getAll().forEach((cookie) => {
-      rewriteResponse.cookies.set(cookie.name, cookie.value);
-    });
-    return rewriteResponse;
+    return copyResponseCookies(response, NextResponse.rewrite(url));
   }
 
   // Tenant school subdomains
   if (subdomain && pathname.startsWith(`/${subdomain}`)) {
     const cleanUrl = request.nextUrl.clone();
     cleanUrl.pathname = pathname.substring(subdomain.length + 1) || '/';
-    return NextResponse.redirect(cleanUrl);
+    return copyResponseCookies(response, NextResponse.redirect(cleanUrl));
   }
 
   const cleanPathname = pathname === '/' ? '' : pathname;
@@ -67,25 +63,21 @@ export default async function proxy(request: NextRequest) {
 
   // Enforce edge protection for unauthenticated users
   if (!user && checkPath !== '/login' && !checkPath.startsWith('/apply') && checkPath !== '/') {
-    return NextResponse.redirect(new URL('/login', request.url));
+    return copyResponseCookies(response, NextResponse.redirect(new URL('/login', request.url)));
   }
   if (user && checkPath === '/login' && !user.user_metadata?.requires_password_change) {
-    return NextResponse.redirect(new URL('/dashboard', request.url));
+    return copyResponseCookies(response, NextResponse.redirect(new URL('/dashboard', request.url)));
   }
 
   if (user && user.user_metadata?.requires_password_change && checkPath !== '/set-password' && checkPath !== '/login') {
-    return NextResponse.redirect(new URL('/set-password', request.url));
+    return copyResponseCookies(response, NextResponse.redirect(new URL('/set-password', request.url)));
   }
 
   // Rewrite internally to the dynamic [tenant] route folder
   url.pathname = `/${subdomain}${cleanPathname}`;
   const rewriteResponse = NextResponse.rewrite(url);
   rewriteResponse.headers.set('x-tenant-slug', subdomain);
-  response.cookies.getAll().forEach((cookie) => {
-    rewriteResponse.cookies.set(cookie.name, cookie.value);
-  });
-
-  return rewriteResponse;
+  return copyResponseCookies(response, rewriteResponse);
 }
 
 export const config = {

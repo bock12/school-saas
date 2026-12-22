@@ -5,7 +5,9 @@ import { requireServerActionAuthorization } from '@/lib/auth/server-action-guard
 import { executeAuthorizedServerAction } from '@/lib/auth/server-action-authorization-core';
 import { getPgPool } from '@/lib/db/pg-fallback';
 import { assertCalendarEventReferences, type CalendarEventReferenceLookup } from '@/lib/actions/calendar-event-references';
+import { ensureAcademicCalendarSchema } from '@/lib/actions/calendar-schema-bootstrap';
 import {
+  buildHolidayDuplicateKey,
   validateAndNormalizeCalendarEventInput,
   type CalendarAudience,
   type CanonicalCalendarCategory,
@@ -47,9 +49,24 @@ export interface CalendarEventPayload {
   endTime?: string;
   isAllDay?: boolean;
   location?: string;
+  noLocation?: boolean;
   audience?: CalendarAudience;
   isPublished?: boolean;
   color?: string;
+}
+
+export interface NationalHolidayImportItem {
+  title: string;
+  date: string;
+  description?: string;
+}
+
+export interface ImportNationalHolidaysPayload {
+  countryName?: string;
+  academicYearId?: string;
+  termId?: string;
+  isPublished?: boolean;
+  holidays: NationalHolidayImportItem[];
 }
 
 function formatDateStr(d: unknown): string {
@@ -71,6 +88,28 @@ function formatIsoStr(d: unknown): string {
   if (!d) return '';
   if (d instanceof Date) return d.toISOString();
   return String(d);
+}
+
+function formatCalendarDbError(err: unknown, fallback: string): string {
+  const msg =
+    err && typeof err === 'object' && 'message' in err
+      ? String((err as { message?: unknown }).message || '')
+      : typeof err === 'string'
+      ? err
+      : '';
+  const code =
+    err && typeof err === 'object' && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+
+  if (
+    code === 'PGRST205' ||
+    code === '42P01' ||
+    /academic_calendar_events/i.test(msg) && /schema cache|does not exist|not found/i.test(msg)
+  ) {
+    return 'Academic Calendar table is not initialized in the database yet. Please run migration 068_academic_calendar_visibility_and_constraints.sql in Supabase SQL Editor and refresh.';
+  }
+  return msg || fallback;
 }
 
 async function resolveTenantId(slugOrId?: string | null): Promise<string | null> {
@@ -243,7 +282,7 @@ export async function getAcademicCalendarEvents(
     }
 
     const { data: events, error } = await query.order('start_date', { ascending: true });
-    if (error) return { success: false, data: [], error: error.message };
+    if (error) return { success: false, data: [], error: formatCalendarDbError(error, 'Failed to load calendar events.') };
 
     let formatted: AcademicCalendarEvent[] = (events || []).map((event: Record<string, unknown>) => {
       const yearObj = event.academic_years as { name?: string } | null;
@@ -326,8 +365,9 @@ export async function createCalendarEvent(
         await validateCalendarEventReferences(authorizedTenantId, yearId, termId, pool, authorizedSupabase);
 
         if (pool) {
+          await ensureAcademicCalendarSchema(pool);
           const res = await pool.query(
-            `INSERT INTO academic_calendar_events 
+            `INSERT INTO public.academic_calendar_events 
              (tenant_id, academic_year_id, term_id, title, description, category, start_date, end_date, start_time, end_time, is_all_day, location, audience, is_published, color)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
              RETURNING *`,
@@ -377,7 +417,7 @@ export async function createCalendarEvent(
           .single();
 
         if (error) {
-          return { success: false, error: error.message };
+          return { success: false, error: formatCalendarDbError(error, 'Failed to create calendar event.') };
         }
 
         revalidateCalendarRoutes(tenantSlug);
@@ -386,7 +426,7 @@ export async function createCalendarEvent(
         console.error('createCalendarEvent error:', err);
         return {
           success: false,
-          error: err instanceof Error ? err.message : 'Failed to create calendar event.',
+          error: formatCalendarDbError(err, 'Failed to create calendar event.'),
         };
       }
     },
@@ -429,8 +469,9 @@ export async function updateCalendarEvent(
         await validateCalendarEventReferences(authorizedTenantId, yearId, termId, pool, authorizedSupabase);
 
         if (pool) {
+          await ensureAcademicCalendarSchema(pool);
           await pool.query(
-            `UPDATE academic_calendar_events
+            `UPDATE public.academic_calendar_events
              SET academic_year_id = $1, term_id = $2, title = $3, description = $4, category = $5,
                  start_date = $6, end_date = $7, start_time = $8, end_time = $9, is_all_day = $10,
                  location = $11, audience = $12, is_published = $13, color = $14, updated_at = NOW()
@@ -482,7 +523,7 @@ export async function updateCalendarEvent(
           .eq('tenant_id', authorizedTenantId);
 
         if (error) {
-          return { success: false, error: error.message };
+          return { success: false, error: formatCalendarDbError(error, 'Failed to update calendar event.') };
         }
 
         revalidateCalendarRoutes(tenantSlug);
@@ -491,7 +532,7 @@ export async function updateCalendarEvent(
         console.error('updateCalendarEvent error:', err);
         return {
           success: false,
-          error: err instanceof Error ? err.message : 'Failed to update calendar event.',
+          error: formatCalendarDbError(err, 'Failed to update calendar event.'),
         };
       }
     },
@@ -523,7 +564,8 @@ export async function deleteCalendarEvent(
 
         const pool = getPgPool();
         if (pool) {
-          await pool.query('DELETE FROM academic_calendar_events WHERE id = $1 AND tenant_id = $2', [
+          await ensureAcademicCalendarSchema(pool);
+          await pool.query('DELETE FROM public.academic_calendar_events WHERE id = $1 AND tenant_id = $2', [
             cleanedEventId,
             authorizedTenantId,
           ]);
@@ -538,7 +580,7 @@ export async function deleteCalendarEvent(
           .eq('tenant_id', authorizedTenantId);
 
         if (error) {
-          return { success: false, error: error.message };
+          return { success: false, error: formatCalendarDbError(error, 'Failed to delete calendar event.') };
         }
 
         revalidateCalendarRoutes(tenantSlug);
@@ -547,9 +589,243 @@ export async function deleteCalendarEvent(
         console.error('deleteCalendarEvent error:', err);
         return {
           success: false,
-          error: err instanceof Error ? err.message : 'Failed to delete calendar event.',
+          error: formatCalendarDbError(err, 'Failed to delete calendar event.'),
         };
       }
     },
   );
+}
+
+/**
+ * Bulk-import selected national holidays into the tenant's calendar without location and with duplicate protection.
+ */
+export async function importNationalHolidays(
+  tenantSlug: string,
+  payload: ImportNationalHolidaysPayload
+): Promise<{
+  success: boolean;
+  importedCount?: number;
+  skippedCount?: number;
+  error?: string;
+}> {
+  return executeAuthorizedServerAction(
+    {
+      permission: 'calendar.events.manage',
+      requestedTenantSlug: tenantSlug,
+    },
+    requireServerActionAuthorization,
+    async (authorization) => {
+      const authorizedSupabase = authorization.supabase;
+      const authorizedTenantId = authorization.target.tenantId;
+
+      try {
+        if (!Array.isArray(payload.holidays) || payload.holidays.length === 0) {
+          return { success: false, error: 'Select at least one national holiday to import.' };
+        }
+        if (payload.holidays.length > 60) {
+          return { success: false, error: 'Cannot import more than 60 holidays in a single batch.' };
+        }
+
+        const yearId = cleanUuid(payload.academicYearId);
+        const termId = cleanUuid(payload.termId);
+        const isPublished = payload.isPublished !== false;
+
+        const normalizedItems: Array<{
+          key: string;
+          title: string;
+          description: string | null;
+          startDate: string;
+          endDate: string;
+        }> = [];
+        const batchKeys = new Set<string>();
+
+        for (const item of payload.holidays) {
+          const validation = validateAndNormalizeCalendarEventInput({
+            title: item.title,
+            description:
+              item.description ||
+              (payload.countryName
+                ? `Official national public holiday (${payload.countryName}).`
+                : 'Official national public holiday.'),
+            category: 'Holiday',
+            startDate: item.date,
+            endDate: item.date,
+            isAllDay: true,
+            noLocation: true,
+            location: null,
+            audience: 'all',
+            isPublished,
+          });
+          if (!validation.ok) {
+            return { success: false, error: validation.error };
+          }
+          const dupKey = buildHolidayDuplicateKey(validation.data.startDate, validation.data.title);
+          if (batchKeys.has(dupKey)) continue;
+          batchKeys.add(dupKey);
+          normalizedItems.push({
+            key: dupKey,
+            title: validation.data.title,
+            description: validation.data.description,
+            startDate: validation.data.startDate,
+            endDate: validation.data.endDate,
+          });
+        }
+
+        const pool = getPgPool();
+        await validateCalendarEventReferences(authorizedTenantId, yearId, termId, pool, authorizedSupabase);
+
+        const dates = normalizedItems.map((i) => i.startDate).sort();
+        const minDate = dates[0];
+        const maxDate = dates[dates.length - 1];
+        const existingKeys = new Set<string>();
+
+        if (pool) {
+          await ensureAcademicCalendarSchema(pool);
+          const existingRes = await pool.query(
+            `SELECT title, start_date
+             FROM public.academic_calendar_events
+             WHERE tenant_id = $1 AND start_date >= $2 AND start_date <= $3`,
+            [authorizedTenantId, minDate, maxDate]
+          );
+          for (const row of existingRes.rows as Array<{ title: string; start_date: unknown }>) {
+            existingKeys.add(buildHolidayDuplicateKey(formatDateStr(row.start_date), row.title));
+          }
+
+          const toInsert = normalizedItems.filter((item) => !existingKeys.has(item.key));
+          const skippedCount = normalizedItems.length - toInsert.length;
+
+          if (toInsert.length > 0) {
+            const insertParams: unknown[] = [];
+            const placeholders: string[] = [];
+            toInsert.forEach((item, idx) => {
+              const base = idx * 9;
+              placeholders.push(
+                `($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5}, 'Holiday', $${base + 6}, $${base + 7}, true, NULL, 'all', $${base + 8}, $${base + 9})`
+              );
+              insertParams.push(
+                authorizedTenantId,
+                yearId,
+                termId,
+                item.title,
+                item.description,
+                item.startDate,
+                item.endDate,
+                isPublished,
+                'rose'
+              );
+            });
+
+            await pool.query(
+              `INSERT INTO public.academic_calendar_events
+               (tenant_id, academic_year_id, term_id, title, description, category, start_date, end_date, is_all_day, location, audience, is_published, color)
+               VALUES ${placeholders.join(', ')}`,
+              insertParams
+            );
+          }
+
+          revalidateCalendarRoutes(tenantSlug);
+          return {
+            success: true,
+            importedCount: toInsert.length,
+            skippedCount,
+          };
+        }
+
+        const { data: existingRows, error: existingErr } = await authorizedSupabase
+          .from('academic_calendar_events')
+          .select('title, start_date')
+          .eq('tenant_id', authorizedTenantId)
+          .gte('start_date', minDate)
+          .lte('start_date', maxDate);
+
+        if (existingErr) {
+          return { success: false, error: formatCalendarDbError(existingErr, 'Failed to check existing holidays.') };
+        }
+
+        for (const row of existingRows || []) {
+          existingKeys.add(buildHolidayDuplicateKey(formatDateStr(row.start_date), String(row.title || '')));
+        }
+
+        const toInsert = normalizedItems.filter((item) => !existingKeys.has(item.key));
+        const skippedCount = normalizedItems.length - toInsert.length;
+
+        if (toInsert.length > 0) {
+          const { error: insertErr } = await authorizedSupabase
+            .from('academic_calendar_events')
+            .insert(
+              toInsert.map((item) => ({
+                tenant_id: authorizedTenantId,
+                academic_year_id: yearId,
+                term_id: termId,
+                title: item.title,
+                description: item.description,
+                category: 'Holiday',
+                start_date: item.startDate,
+                end_date: item.endDate,
+                start_time: null,
+                end_time: null,
+                is_all_day: true,
+                location: null,
+                audience: 'all',
+                is_published: isPublished,
+                color: 'rose',
+              }))
+            );
+
+          if (insertErr) {
+            return { success: false, error: formatCalendarDbError(insertErr, 'Failed to import national holidays.') };
+          }
+        }
+
+        revalidateCalendarRoutes(tenantSlug);
+        return {
+          success: true,
+          importedCount: toInsert.length,
+          skippedCount,
+        };
+      } catch (err: unknown) {
+        console.error('importNationalHolidays error:', err);
+        return {
+          success: false,
+          error: formatCalendarDbError(err, 'Failed to import national holidays.'),
+        };
+      }
+    }
+  );
+}
+
+/**
+ * Read the tenant's configured country/timezone via session client to pre-select national holiday presets.
+ */
+export async function getTenantCalendarRegion(
+  tenantSlug: string
+): Promise<{ country: string | null; timezone: string | null }> {
+  try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
+    if (authError || !user) {
+      return { country: null, timezone: null };
+    }
+
+    const tenantId = await resolveTenantId(tenantSlug);
+    if (!tenantId) {
+      return { country: null, timezone: null };
+    }
+
+    const { data } = await supabase
+      .from('tenants')
+      .select('country, timezone')
+      .eq('id', tenantId)
+      .maybeSingle();
+
+    return {
+      country: (data?.country as string | null) || null,
+      timezone: (data?.timezone as string | null) || null,
+    };
+  } catch {
+    return { country: null, timezone: null };
+  }
 }

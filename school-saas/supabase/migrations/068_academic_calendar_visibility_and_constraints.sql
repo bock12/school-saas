@@ -1,18 +1,128 @@
 -- ============================================================
 -- 068_academic_calendar_visibility_and_constraints.sql
--- Purpose:
---   1. Enforce database-level date and time range integrity on
---      public.academic_calendar_events (end_date >= start_date, and
---      end_time > start_time for timed single-day events).
---   2. Harden the SELECT RLS policy so only authorized managers see
---      drafts (is_published = false) and restricted-audience events,
---      while students/parents/teachers/staff only see published events
---      targeted at 'all' or their role audience.
---   3. Add helpful composite index for tenant/term/published queries.
+-- Self-contained & idempotent migration for Academic Calendar:
+--   1. Ensures public.academic_calendar_events table & indexes exist
+--      (safe whether 040/060/063 were already run or not).
+--   2. Ensures tenant-safe composite foreign keys & date/time CHECK
+--      constraints exist.
+--   3. Enables RLS and applies manager + audience/published SELECT
+--      visibility policies.
+--   4. Seeds calendar.events.manage in permissions_catalog (if present).
+--   5. Reloads PostgREST schema cache (NOTIFY pgrst, 'reload schema').
 -- ============================================================
 
 -- ------------------------------------------------------------
--- 1. DATE & TIME CHECK CONSTRAINTS (NOT VALID + VALIDATE)
+-- 1. ENSURE TABLE & CORE INDEXES EXIST (idempotent with 040)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.academic_calendar_events (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  tenant_id UUID NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+  academic_year_id UUID REFERENCES public.academic_years(id) ON DELETE SET NULL,
+  term_id UUID REFERENCES public.terms(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  description TEXT,
+  category TEXT NOT NULL DEFAULT 'Academic',
+  start_date DATE NOT NULL,
+  end_date DATE NOT NULL,
+  start_time TIME,
+  end_time TIME,
+  is_all_day BOOLEAN DEFAULT true,
+  location TEXT,
+  audience TEXT DEFAULT 'all',
+  is_published BOOLEAN DEFAULT true,
+  color TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW() NOT NULL,
+  updated_at TIMESTAMPTZ DEFAULT NOW() NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_calendar_events_tenant
+  ON public.academic_calendar_events(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_calendar_events_year
+  ON public.academic_calendar_events(academic_year_id);
+CREATE INDEX IF NOT EXISTS idx_calendar_events_dates
+  ON public.academic_calendar_events(start_date, end_date);
+CREATE INDEX IF NOT EXISTS idx_calendar_events_tenant_year
+  ON public.academic_calendar_events(tenant_id, academic_year_id);
+CREATE INDEX IF NOT EXISTS idx_calendar_events_tenant_term
+  ON public.academic_calendar_events(tenant_id, term_id);
+CREATE INDEX IF NOT EXISTS idx_calendar_events_tenant_year_term
+  ON public.academic_calendar_events(tenant_id, academic_year_id, term_id);
+CREATE INDEX IF NOT EXISTS idx_calendar_events_tenant_pub_audience
+  ON public.academic_calendar_events(tenant_id, is_published, audience, start_date);
+
+-- ------------------------------------------------------------
+-- 2. TENANT-SAFE COMPOSITE INDEXES & FOREIGN KEYS (idempotent with 063)
+-- ------------------------------------------------------------
+CREATE UNIQUE INDEX IF NOT EXISTS academic_years_tenant_id_id_uidx
+  ON public.academic_years(tenant_id, id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS terms_tenant_id_id_uidx
+  ON public.terms(tenant_id, id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS terms_tenant_year_id_id_uidx
+  ON public.terms(tenant_id, academic_year_id, id);
+
+CREATE INDEX IF NOT EXISTS idx_terms_tenant_academic_year
+  ON public.terms(tenant_id, academic_year_id);
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'terms_tenant_academic_year_fk'
+      AND conrelid = 'public.terms'::regclass
+  ) THEN
+    ALTER TABLE public.terms
+      ADD CONSTRAINT terms_tenant_academic_year_fk
+      FOREIGN KEY (tenant_id, academic_year_id)
+      REFERENCES public.academic_years(tenant_id, id)
+      ON DELETE CASCADE NOT VALID;
+    ALTER TABLE public.terms VALIDATE CONSTRAINT terms_tenant_academic_year_fk;
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'calendar_events_tenant_academic_year_fk'
+      AND conrelid = 'public.academic_calendar_events'::regclass
+  ) THEN
+    ALTER TABLE public.academic_calendar_events
+      ADD CONSTRAINT calendar_events_tenant_academic_year_fk
+      FOREIGN KEY (tenant_id, academic_year_id)
+      REFERENCES public.academic_years(tenant_id, id)
+      ON DELETE SET NULL (academic_year_id) NOT VALID;
+    ALTER TABLE public.academic_calendar_events VALIDATE CONSTRAINT calendar_events_tenant_academic_year_fk;
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'calendar_events_tenant_term_fk'
+      AND conrelid = 'public.academic_calendar_events'::regclass
+  ) THEN
+    ALTER TABLE public.academic_calendar_events
+      ADD CONSTRAINT calendar_events_tenant_term_fk
+      FOREIGN KEY (tenant_id, term_id)
+      REFERENCES public.terms(tenant_id, id)
+      ON DELETE SET NULL (term_id) NOT VALID;
+    ALTER TABLE public.academic_calendar_events VALIDATE CONSTRAINT calendar_events_tenant_term_fk;
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'calendar_events_tenant_year_term_fk'
+      AND conrelid = 'public.academic_calendar_events'::regclass
+  ) THEN
+    ALTER TABLE public.academic_calendar_events
+      ADD CONSTRAINT calendar_events_tenant_year_term_fk
+      FOREIGN KEY (tenant_id, academic_year_id, term_id)
+      REFERENCES public.terms(tenant_id, academic_year_id, id)
+      ON DELETE SET NULL (term_id) NOT VALID;
+    ALTER TABLE public.academic_calendar_events VALIDATE CONSTRAINT calendar_events_tenant_year_term_fk;
+  END IF;
+END
+$$;
+
+-- ------------------------------------------------------------
+-- 3. DATE & TIME CHECK CONSTRAINTS
 -- ------------------------------------------------------------
 DO $$
 BEGIN
@@ -50,21 +160,63 @@ ALTER TABLE public.academic_calendar_events
 ALTER TABLE public.academic_calendar_events
   VALIDATE CONSTRAINT chk_calendar_events_time_range;
 
--- Helpful lookup index for portal queries
-CREATE INDEX IF NOT EXISTS idx_calendar_events_tenant_pub_audience
-  ON public.academic_calendar_events (tenant_id, is_published, audience, start_date);
+-- ------------------------------------------------------------
+-- 4. RLS POLICIES (WRITE + AUDIENCE/PUBLICATION SELECT)
+-- ------------------------------------------------------------
+ALTER TABLE public.academic_calendar_events ENABLE ROW LEVEL SECURITY;
 
--- ------------------------------------------------------------
--- 2. AUDIENCE & PUBLICATION VISIBILITY RLS HARDENING
--- ------------------------------------------------------------
+DROP POLICY IF EXISTS "Super admins manage calendar events" ON public.academic_calendar_events;
+CREATE POLICY "Super admins manage calendar events" ON public.academic_calendar_events
+  FOR ALL TO authenticated
+  USING (public.is_super_admin())
+  WITH CHECK (public.is_super_admin());
+
+DROP POLICY IF EXISTS "School admins manage calendar events" ON public.academic_calendar_events;
+CREATE POLICY "School admins manage calendar events" ON public.academic_calendar_events
+  FOR ALL TO authenticated
+  USING (
+    tenant_id = public.get_user_tenant_id()
+    AND (
+      EXISTS (
+        SELECT 1 FROM public.user_roles ur
+        JOIN public.roles r ON ur.role_id = r.id
+        WHERE ur.user_id = auth.uid()
+          AND ur.tenant_id = public.academic_calendar_events.tenant_id
+          AND r.name IN ('school_admin', 'super_admin', 'org_admin')
+      )
+      OR EXISTS (
+        SELECT 1 FROM public.profiles p
+        WHERE p.id = auth.uid()
+          AND p.tenant_id = public.academic_calendar_events.tenant_id
+          AND p.role IN ('school_admin', 'super_admin', 'org_admin')
+      )
+    )
+  )
+  WITH CHECK (
+    tenant_id = public.get_user_tenant_id()
+    AND (
+      EXISTS (
+        SELECT 1 FROM public.user_roles ur
+        JOIN public.roles r ON ur.role_id = r.id
+        WHERE ur.user_id = auth.uid()
+          AND ur.tenant_id = public.academic_calendar_events.tenant_id
+          AND r.name IN ('school_admin', 'super_admin', 'org_admin')
+      )
+      OR EXISTS (
+        SELECT 1 FROM public.profiles p
+        WHERE p.id = auth.uid()
+          AND p.tenant_id = public.academic_calendar_events.tenant_id
+          AND p.role IN ('school_admin', 'super_admin', 'org_admin')
+      )
+    )
+  );
+
 DROP POLICY IF EXISTS "Tenant users view calendar events" ON public.academic_calendar_events;
-
 CREATE POLICY "Tenant users view calendar events" ON public.academic_calendar_events
   FOR SELECT TO authenticated
   USING (
     tenant_id = public.get_user_tenant_id()
     AND (
-      -- Super admins and school/org calendar managers see drafts & all audiences
       public.is_super_admin()
       OR EXISTS (
         SELECT 1
@@ -81,7 +233,6 @@ CREATE POLICY "Tenant users view calendar events" ON public.academic_calendar_ev
           AND p.tenant_id = public.academic_calendar_events.tenant_id
           AND p.role IN ('school_admin', 'org_admin', 'super_admin')
       )
-      -- Regular tenant users only see published events intended for them
       OR (
         COALESCE(is_published, true) = true
         AND (
@@ -115,3 +266,36 @@ CREATE POLICY "Tenant users view calendar events" ON public.academic_calendar_ev
       )
     )
   );
+
+-- ------------------------------------------------------------
+-- 5. SEED PERMISSION KEY (idempotent with 060)
+-- ------------------------------------------------------------
+DO $$
+BEGIN
+  IF to_regclass('public.permissions_catalog') IS NOT NULL THEN
+    INSERT INTO public.permissions_catalog (
+      permission_key, module, resource, action, description, scope
+    )
+    VALUES (
+      'calendar.events.manage',
+      'calendar',
+      'events',
+      'manage',
+      'Create, update, and delete school academic calendar events',
+      'school'
+    )
+    ON CONFLICT (permission_key) DO UPDATE SET
+      module = EXCLUDED.module,
+      resource = EXCLUDED.resource,
+      action = EXCLUDED.action,
+      description = EXCLUDED.description,
+      scope = EXCLUDED.scope,
+      updated_at = NOW();
+  END IF;
+END
+$$;
+
+-- ------------------------------------------------------------
+-- 6. FORCE POSTGREST SCHEMA CACHE RELOAD
+-- ------------------------------------------------------------
+NOTIFY pgrst, 'reload schema';

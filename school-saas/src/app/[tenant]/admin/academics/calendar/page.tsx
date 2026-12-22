@@ -22,6 +22,9 @@ import {
   FileSpreadsheet,
   Globe,
   EyeOff,
+  Landmark,
+  CheckCircle2,
+  MapPinOff,
 } from 'lucide-react';
 import Link from 'next/link';
 import {
@@ -29,20 +32,34 @@ import {
   createCalendarEvent,
   updateCalendarEvent,
   deleteCalendarEvent,
+  importNationalHolidays,
+  getTenantCalendarRegion,
   AcademicCalendarEvent,
   CalendarEventPayload,
 } from '@/app/actions/academic-calendar';
 import { getAcademicSessions, AcademicSessionRecord } from '@/app/actions/academic-sessions';
 import {
+  CALENDAR_EVENT_PRESETS,
   buildCalendarCsv,
   buildCalendarIcs,
+  buildHolidayDuplicateKey,
+  doesEventNotNeedLocation,
   formatAudienceLabel,
   formatEventTimeRange,
   getLocalDateIso,
   parseCalendarLocalDate,
   triggerTextDownload,
   validateAndNormalizeCalendarEventInput,
+  type CalendarEventPreset,
+  type CalendarEventPresetId,
 } from '@/lib/academics/calendar-utils';
+import {
+  SUPPORTED_HOLIDAY_COUNTRIES,
+  getHolidayCountryInfo,
+  getNationalHolidaysForYear,
+  resolveHolidayCountryCode,
+  type HolidayCountryCode,
+} from '@/lib/academics/national-holidays';
 
 const CATEGORY_COLORS: Record<
   string,
@@ -127,6 +144,7 @@ export default function AcademicCalendarPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
   // Filters & Views
@@ -144,27 +162,51 @@ export default function AcademicCalendarPage() {
 
   // Modals
   const [isAddingEvent, setIsAddingEvent] = useState(false);
+  const [activePresetId, setActivePresetId] = useState<CalendarEventPresetId>('general');
   const [viewingEvent, setViewingEvent] = useState<AcademicCalendarEvent | null>(null);
   const [editingEvent, setEditingEvent] = useState<AcademicCalendarEvent | null>(null);
   const [deletingEvent, setDeletingEvent] = useState<AcademicCalendarEvent | null>(null);
 
+  // National Holidays Importer state
+  const [isHolidayModalOpen, setIsHolidayModalOpen] = useState(false);
+  const [holidayCountry, setHolidayCountry] = useState<HolidayCountryCode>('SL');
+  const [holidayYear, setHolidayYear] = useState<number>(() => new Date().getFullYear());
+  const [holidayAcademicYearId, setHolidayAcademicYearId] = useState('');
+  const [holidayTermId, setHolidayTermId] = useState('');
+  const [holidayIsPublished, setHolidayIsPublished] = useState(true);
+  const [importingHolidays, setImportingHolidays] = useState(false);
+  const [holidayModalError, setHolidayModalError] = useState<string | null>(null);
+  const [holidayDrafts, setHolidayDrafts] = useState<
+    Array<{
+      key: string;
+      title: string;
+      date: string;
+      description: string;
+      isWeekend: boolean;
+      weekdayLabel: string;
+      selected: boolean;
+      alreadyExists: boolean;
+    }>
+  >([]);
+
   const buildEmptyForm = useCallback(
-    (overrideDate?: string): CalendarEventPayload => {
+    (overrideDate?: string, preset?: CalendarEventPreset): CalendarEventPayload => {
       const date = overrideDate || todayStr;
       const defaultSess = sessions.find((s) => s.is_current) || sessions[0];
       const defaultTerm = defaultSess?.terms?.find((t) => t.is_current) || defaultSess?.terms?.[0];
       return {
         academicYearId: defaultSess?.id || '',
         termId: defaultTerm?.id || '',
-        title: '',
-        description: '',
-        category: 'Academic',
+        title: preset?.defaultTitle || '',
+        description: preset?.defaultDescription || '',
+        category: preset?.category || 'Academic',
         startDate: date,
         endDate: date,
         startTime: '09:00',
         endTime: '15:00',
-        isAllDay: true,
+        isAllDay: preset ? preset.isAllDay : true,
         location: '',
+        noLocation: preset ? preset.noLocation : false,
         audience: 'all',
         isPublished: true,
       };
@@ -184,6 +226,7 @@ export default function AcademicCalendarPage() {
     endTime: '15:00',
     isAllDay: true,
     location: '',
+    noLocation: false,
     audience: 'all',
     isPublished: true,
   });
@@ -206,10 +249,16 @@ export default function AcademicCalendarPage() {
     return sess?.terms || [];
   }, [sessions, eventForm.academicYearId]);
 
+  const holidayModalTerms = useMemo(() => {
+    if (!holidayAcademicYearId) return [];
+    const sess = sessions.find((s) => s.id === holidayAcademicYearId);
+    return sess?.terms || [];
+  }, [sessions, holidayAcademicYearId]);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     setErrorMsg(null);
-    const [eventsRes, sessRes] = await Promise.all([
+    const [eventsRes, sessRes, regionRes] = await Promise.all([
       getAcademicCalendarEvents(tenant, {
         academicYearId: selectedSessionFilter,
         termId: selectedTermFilter,
@@ -218,6 +267,7 @@ export default function AcademicCalendarPage() {
         visibility: selectedVisibilityFilter,
       }),
       getAcademicSessions(tenant),
+      getTenantCalendarRegion(tenant),
     ]);
 
     if (eventsRes.success && eventsRes.data) {
@@ -226,18 +276,24 @@ export default function AcademicCalendarPage() {
       setErrorMsg(eventsRes.error || 'Failed to load calendar events.');
     }
 
+    if (regionRes.country) {
+      setHolidayCountry(resolveHolidayCountryCode(regionRes.country));
+    }
+
     if (sessRes.success && sessRes.data) {
       setSessions(sessRes.data);
+      const activeSess = sessRes.data.find((s) => s.is_current) || sessRes.data[0];
+      const activeTerm = activeSess?.terms?.find((t) => t.is_current) || activeSess?.terms?.[0];
       setEventForm((p) => {
         if (p.academicYearId || sessRes.data!.length === 0) return p;
-        const activeSess = sessRes.data!.find((s) => s.is_current) || sessRes.data![0];
-        const activeTerm = activeSess.terms?.find((t) => t.is_current) || activeSess.terms?.[0];
         return {
           ...p,
-          academicYearId: activeSess.id,
+          academicYearId: activeSess?.id || '',
           termId: p.termId || activeTerm?.id || '',
         };
       });
+      setHolidayAcademicYearId((prev) => prev || activeSess?.id || '');
+      setHolidayTermId((prev) => prev || activeTerm?.id || '');
     }
     setLoading(false);
   }, [
@@ -253,15 +309,130 @@ export default function AcademicCalendarPage() {
     loadData();
   }, [loadData]);
 
-  const openCreateModal = (dateOverride?: string) => {
+  const existingHolidayKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const ev of events) {
+      keys.add(buildHolidayDuplicateKey(formatDateDisplay(ev.start_date), ev.title));
+    }
+    return keys;
+  }, [events]);
+
+  const buildHolidayDraftsList = useCallback(
+    (countryCode: HolidayCountryCode, targetYear: number) => {
+      const entries = getNationalHolidaysForYear(countryCode, targetYear);
+      return entries.map((entry) => {
+        const dupKey = buildHolidayDuplicateKey(entry.date, entry.title);
+        const alreadyExists = existingHolidayKeys.has(dupKey);
+        return {
+          key: entry.key,
+          title: entry.title,
+          date: entry.date,
+          description: entry.description,
+          isWeekend: entry.isWeekend,
+          weekdayLabel: entry.weekdayLabel,
+          alreadyExists,
+          selected: !alreadyExists,
+        };
+      });
+    },
+    [existingHolidayKeys]
+  );
+
+  const openHolidayModal = () => {
+    const targetYear = currentDate.getFullYear();
+    setHolidayModalError(null);
+    setHolidayYear(targetYear);
+    setHolidayDrafts(buildHolidayDraftsList(holidayCountry, targetYear));
+    setIsHolidayModalOpen(true);
+  };
+
+  const handleImportHolidays = async () => {
+    setHolidayModalError(null);
+    const chosen = holidayDrafts.filter((d) => d.selected);
+    if (chosen.length === 0) {
+      setHolidayModalError('Select at least one holiday to add to your school calendar.');
+      return;
+    }
+
+    const countryInfo = getHolidayCountryInfo(holidayCountry);
+    setImportingHolidays(true);
+    const res = await importNationalHolidays(tenant, {
+      countryName: countryInfo.name,
+      academicYearId: holidayAcademicYearId || undefined,
+      termId: holidayTermId || undefined,
+      isPublished: holidayIsPublished,
+      holidays: chosen.map((d) => ({
+        title: d.title,
+        date: d.date,
+        description: d.description,
+      })),
+    });
+    setImportingHolidays(false);
+
+    if (res.success) {
+      const imported = res.importedCount ?? 0;
+      const skipped = res.skippedCount ?? 0;
+      setIsHolidayModalOpen(false);
+      setSuccessMsg(
+        imported > 0
+          ? `Added ${imported} ${countryInfo.name} national holiday${imported === 1 ? '' : 's'} to the calendar${skipped > 0 ? ` (${skipped} already present)` : ''}.`
+          : `All selected ${countryInfo.name} national holidays were already on the calendar.`
+      );
+      loadData();
+    } else {
+      setHolidayModalError(res.error || 'Failed to import national holidays.');
+    }
+  };
+
+  const openCreateModal = (dateOverride?: string, presetId: CalendarEventPresetId = 'general') => {
+    const preset = CALENDAR_EVENT_PRESETS.find((p) => p.id === presetId) || CALENDAR_EVENT_PRESETS[0];
     setFormError(null);
-    setEventForm(buildEmptyForm(dateOverride));
+    setActivePresetId(preset.id);
+    setEventForm(buildEmptyForm(dateOverride, preset));
     setIsAddingEvent(true);
+  };
+
+  const applyEventPreset = (preset: CalendarEventPreset) => {
+    setActivePresetId(preset.id);
+    setEventForm((prev) => {
+      const presetTitles = new Set(CALENDAR_EVENT_PRESETS.map((p) => p.defaultTitle).filter(Boolean));
+      const presetDescriptions = new Set(
+        CALENDAR_EVENT_PRESETS.map((p) => p.defaultDescription).filter(Boolean)
+      );
+      const shouldReplaceTitle = !prev.title.trim() || presetTitles.has(prev.title.trim());
+      const shouldReplaceDesc =
+        !(prev.description || '').trim() || presetDescriptions.has((prev.description || '').trim());
+
+      return {
+        ...prev,
+        category: preset.category,
+        isAllDay: preset.isAllDay,
+        noLocation: preset.noLocation,
+        location: preset.noLocation ? '' : prev.location,
+        title: shouldReplaceTitle ? preset.defaultTitle : prev.title,
+        description: shouldReplaceDesc ? preset.defaultDescription : prev.description,
+      };
+    });
   };
 
   const openEditModal = (event: AcademicCalendarEvent) => {
     setFormError(null);
     setEditingEvent(event);
+    const hasNoLocation =
+      !event.location && doesEventNotNeedLocation(event.category, event.title);
+    setActivePresetId(
+      /closure/i.test(event.title)
+        ? 'closure'
+        : /reopen|resum/i.test(event.title)
+        ? 'reopen'
+        : event.category === 'Holiday'
+        ? 'holiday_break'
+        : event.category === 'Examinations'
+        ? 'exam'
+        : event.category === 'Meeting'
+        ? 'meeting'
+        : 'general'
+    );
     setEventForm({
       academicYearId: event.academic_year_id || '',
       termId: event.term_id || '',
@@ -274,6 +445,7 @@ export default function AcademicCalendarPage() {
       endTime: event.end_time || '15:00',
       isAllDay: event.is_all_day,
       location: event.location || '',
+      noLocation: hasNoLocation,
       audience: event.audience || 'all',
       isPublished: event.is_published,
     });
@@ -282,18 +454,23 @@ export default function AcademicCalendarPage() {
   const handleCreateEvent = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
-    const validation = validateAndNormalizeCalendarEventInput(eventForm);
+    const payloadToSave: CalendarEventPayload = {
+      ...eventForm,
+      location: eventForm.noLocation ? '' : eventForm.location,
+    };
+    const validation = validateAndNormalizeCalendarEventInput(payloadToSave);
     if (!validation.ok) {
       setFormError(validation.error);
       return;
     }
 
     setSaving(true);
-    const res = await createCalendarEvent(tenant, eventForm);
+    const res = await createCalendarEvent(tenant, payloadToSave);
     setSaving(false);
 
     if (res.success) {
       setIsAddingEvent(false);
+      setActivePresetId('general');
       setEventForm(buildEmptyForm());
       loadData();
     } else {
@@ -305,14 +482,18 @@ export default function AcademicCalendarPage() {
     e.preventDefault();
     setFormError(null);
     if (!editingEvent) return;
-    const validation = validateAndNormalizeCalendarEventInput(eventForm);
+    const payloadToSave: CalendarEventPayload = {
+      ...eventForm,
+      location: eventForm.noLocation ? '' : eventForm.location,
+    };
+    const validation = validateAndNormalizeCalendarEventInput(payloadToSave);
     if (!validation.ok) {
       setFormError(validation.error);
       return;
     }
 
     setSaving(true);
-    const res = await updateCalendarEvent(tenant, editingEvent.id, eventForm);
+    const res = await updateCalendarEvent(tenant, editingEvent.id, payloadToSave);
     setSaving(false);
 
     if (res.success) {
@@ -476,13 +657,39 @@ export default function AcademicCalendarPage() {
 
           <button
             type="button"
+            onClick={openHolidayModal}
+            className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-tertiary)/0.75)] text-[hsl(var(--text-primary))] text-xs font-bold hover:border-[hsl(var(--accent)/0.6)] transition-colors w-full sm:w-auto whitespace-nowrap shrink-0"
+          >
+            <Landmark className="w-4 h-4 text-rose-400" /> National Holidays
+          </button>
+
+          <button
+            type="button"
             onClick={() => openCreateModal()}
-            className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-2xl bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-xs font-bold shadow-md hover:opacity-90 transition-opacity w-full sm:w-auto whitespace-nowrap"
+            className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-2xl bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-xs font-bold shadow-md hover:opacity-90 transition-opacity w-full sm:w-auto whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" /> Add Event
           </button>
         </div>
       </div>
+
+      {/* Inline Success Banner */}
+      {successMsg && (
+        <div className="p-3.5 sm:p-4 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 flex items-start sm:items-center justify-between gap-3">
+          <div className="flex items-start sm:items-center gap-2 text-xs sm:text-sm text-emerald-400 font-medium">
+            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" />
+            <span>{successMsg}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSuccessMsg(null)}
+            className="p-1 text-emerald-400 hover:text-emerald-300 shrink-0"
+            aria-label="Dismiss notification"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Inline Error Banner */}
       {errorMsg && (
@@ -1084,6 +1291,32 @@ export default function AcademicCalendarPage() {
                   </div>
                 )}
 
+                {/* Quick Event Type Presets */}
+                <div>
+                  <span className="block text-xs font-bold text-[hsl(var(--text-tertiary))] uppercase tracking-wider mb-1.5">
+                    Event Type Preset
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {CALENDAR_EVENT_PRESETS.map((preset) => {
+                      const isActive = activePresetId === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => applyEventPreset(preset)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors whitespace-nowrap shrink-0 ${
+                            isActive
+                              ? 'bg-[hsl(var(--accent))] text-white border-[hsl(var(--accent))] shadow-sm'
+                              : 'bg-[hsl(var(--bg-tertiary)/0.6)] border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))]'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 <div>
                   <label className="block text-xs font-bold text-[hsl(var(--text-tertiary))] uppercase tracking-wider mb-1">
                     Event Title *
@@ -1091,7 +1324,7 @@ export default function AcademicCalendarPage() {
                   <input
                     required
                     type="text"
-                    placeholder="e.g. First Term Terminal Examinations"
+                    placeholder="e.g. School Closure, Term Reopening, Holiday Break, or PTA Meeting"
                     value={eventForm.title}
                     onChange={(e) => setEventForm((p) => ({ ...p, title: e.target.value }))}
                     className="w-full h-11 px-4 bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] rounded-xl font-bold text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
@@ -1161,13 +1394,22 @@ export default function AcademicCalendarPage() {
                     </label>
                     <select
                       value={eventForm.category}
-                      onChange={(e) =>
-                        setEventForm((p) => ({ ...p, category: e.target.value as CalendarEventPayload['category'] }))
-                      }
+                      onChange={(e) => {
+                        const nextCategory = e.target.value as CalendarEventPayload['category'];
+                        setEventForm((p) => {
+                          const autoNoLocation =
+                            nextCategory === 'Holiday' && !(p.location || '').trim();
+                          return {
+                            ...p,
+                            category: nextCategory,
+                            noLocation: autoNoLocation ? true : p.noLocation,
+                          };
+                        });
+                      }}
                       className="w-full h-11 px-3 bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] rounded-xl font-bold text-xs sm:text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
                     >
-                      <option value="Academic">Academic / Resumption</option>
-                      <option value="Holiday">Holiday / Break</option>
+                      <option value="Academic">Academic / Reopening</option>
+                      <option value="Holiday">Holiday / Break / Closure</option>
                       <option value="Examinations">Examinations Period</option>
                       <option value="Meeting">Meeting / PTA</option>
                       <option value="Sports">Sports &amp; Championship</option>
@@ -1291,17 +1533,56 @@ export default function AcademicCalendarPage() {
                   )}
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-[hsl(var(--text-tertiary))] uppercase tracking-wider mb-1">
-                    Location / Venue
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Main Auditorium / Examination Hall A"
-                    value={eventForm.location}
-                    onChange={(e) => setEventForm((p) => ({ ...p, location: e.target.value }))}
-                    className="w-full h-11 px-3.5 bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] rounded-xl font-semibold text-xs sm:text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
-                  />
+                {/* Location / Venue (Optional — disabled automatically for closures, reopenings & holiday breaks) */}
+                <div className="p-3.5 rounded-2xl bg-[hsl(var(--bg-tertiary)/0.45)] border border-[hsl(var(--border))] space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-bold text-[hsl(var(--text-primary))] flex items-center gap-1.5">
+                        <MapPinOff className="w-3.5 h-3.5 text-[hsl(var(--text-tertiary))]" />
+                        No Location Needed
+                      </p>
+                      <p className="text-[11px] text-[hsl(var(--text-tertiary))]">
+                        For school closures, reopenings, holiday breaks, and public holidays.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={Boolean(eventForm.noLocation)}
+                      onClick={() =>
+                        setEventForm((p) => {
+                          const nextNoLoc = !p.noLocation;
+                          return {
+                            ...p,
+                            noLocation: nextNoLoc,
+                            location: nextNoLoc ? '' : p.location,
+                          };
+                        })
+                      }
+                      className={`w-11 h-6 rounded-full transition-colors p-0.5 flex items-center shrink-0 ${
+                        eventForm.noLocation
+                          ? 'bg-[hsl(var(--accent))] justify-end'
+                          : 'bg-[hsl(var(--border))] justify-start'
+                      }`}
+                    >
+                      <span className="w-5 h-5 rounded-full bg-white shadow-sm" />
+                    </button>
+                  </div>
+
+                  {!eventForm.noLocation && (
+                    <div className="pt-2 border-t border-[hsl(var(--border)/0.6)]">
+                      <label className="block text-[10px] font-bold text-[hsl(var(--text-tertiary))] uppercase tracking-wider mb-1">
+                        Location / Venue (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Main Auditorium / Examination Hall A"
+                        value={eventForm.location}
+                        onChange={(e) => setEventForm((p) => ({ ...p, location: e.target.value }))}
+                        className="w-full h-10 px-3.5 bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] rounded-xl font-semibold text-xs sm:text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
+                      />
+                    </div>
+                  )}
                 </div>
 
                 <div>
@@ -1578,6 +1859,320 @@ export default function AcademicCalendarPage() {
                 className="flex-1 py-2.5 min-h-[42px] rounded-xl bg-red-500 text-white text-xs font-bold hover:bg-red-600 transition-all shadow-sm disabled:opacity-50"
               >
                 {saving ? 'Deleting…' : 'Yes, Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* ── 8. Import National Holidays Modal ── */}
+      {isHolidayModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150"
+          onClick={() => !importingHolidays && setIsHolidayModalOpen(false)}
+        >
+          <div
+            className="relative w-full sm:max-w-2xl glass-card shadow-2xl border border-[hsl(var(--border))] rounded-t-3xl sm:rounded-3xl max-h-[92dvh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 px-5 py-4 sm:px-7 sm:py-5 border-b border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary)/0.95)] shrink-0">
+              <div>
+                <h3 className="text-base sm:text-lg font-black text-[hsl(var(--text-primary))] flex items-center gap-2">
+                  <Landmark className="w-5 h-5 text-rose-400 shrink-0" />
+                  <span>Add Known National Holidays</span>
+                </h3>
+                <p className="text-xs text-[hsl(var(--text-tertiary))] mt-0.5">
+                  Import public holidays for your country. All holidays are added as all-day events without a location.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => !importingHolidays && setIsHolidayModalOpen(false)}
+                className="p-2 text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-primary))] rounded-xl hover:bg-[hsl(var(--bg-tertiary))] shrink-0"
+                aria-label="Close national holidays modal"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="px-5 py-4 sm:px-7 sm:py-5 overflow-y-auto space-y-4 flex-1">
+              {holidayModalError && (
+                <div className="p-3 rounded-xl border border-rose-500/30 bg-rose-500/10 text-xs text-rose-400 font-medium flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{holidayModalError}</span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-[hsl(var(--text-tertiary))] uppercase tracking-wider mb-1">
+                    Country / Region
+                  </label>
+                  <select
+                    value={holidayCountry}
+                    onChange={(e) => {
+                      const nextCountry = e.target.value as HolidayCountryCode;
+                      setHolidayCountry(nextCountry);
+                      setHolidayDrafts(buildHolidayDraftsList(nextCountry, holidayYear));
+                    }}
+                    className="w-full h-11 px-3 bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] rounded-xl font-bold text-xs sm:text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
+                  >
+                    {SUPPORTED_HOLIDAY_COUNTRIES.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[hsl(var(--text-tertiary))] uppercase tracking-wider mb-1">
+                    Calendar Year
+                  </label>
+                  <select
+                    value={holidayYear}
+                    onChange={(e) => {
+                      const nextYear = Number(e.target.value);
+                      setHolidayYear(nextYear);
+                      setHolidayDrafts(buildHolidayDraftsList(holidayCountry, nextYear));
+                    }}
+                    className="w-full h-11 px-3 bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] rounded-xl font-bold text-xs sm:text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))] tabular-nums"
+                  >
+                    {[new Date().getFullYear() - 1, new Date().getFullYear(), new Date().getFullYear() + 1, new Date().getFullYear() + 2].map(
+                      (yr) => (
+                        <option key={yr} value={yr}>
+                          {yr}
+                        </option>
+                      )
+                    )}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-[hsl(var(--text-tertiary))] uppercase tracking-wider mb-1">
+                    Assign to Session (Optional)
+                  </label>
+                  <select
+                    value={holidayAcademicYearId}
+                    onChange={(e) => {
+                      const nextYearId = e.target.value;
+                      const nextSess = sessions.find((s) => s.id === nextYearId);
+                      const termValid = nextSess?.terms?.some((t) => t.id === holidayTermId);
+                      setHolidayAcademicYearId(nextYearId);
+                      if (!termValid) setHolidayTermId('');
+                    }}
+                    className="w-full h-11 px-3 bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] rounded-xl font-bold text-xs sm:text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
+                  >
+                    <option value="">General / All Sessions</option>
+                    {sessions.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} Session {s.is_current ? '(Active)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[hsl(var(--text-tertiary))] uppercase tracking-wider mb-1">
+                    Assign to Term (Optional)
+                  </label>
+                  <select
+                    value={holidayTermId}
+                    disabled={!holidayAcademicYearId || holidayModalTerms.length === 0}
+                    onChange={(e) => setHolidayTermId(e.target.value)}
+                    className="w-full h-11 px-3 bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] rounded-xl font-bold text-xs sm:text-sm text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))] disabled:opacity-50"
+                  >
+                    <option value="">
+                      {!holidayAcademicYearId ? 'Select session first' : 'Whole Session (All Terms)'}
+                    </option>
+                    {holidayModalTerms.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name} {t.is_current ? '(Active)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {getHolidayCountryInfo(holidayCountry).hasVariableLunarHolidays && (
+                <div className="p-3 rounded-xl border border-amber-500/25 bg-amber-500/10 text-xs text-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <span>{getHolidayCountryInfo(holidayCountry).lunarNote}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsHolidayModalOpen(false);
+                      openCreateModal(`${holidayYear}-01-01`, 'holiday_break');
+                    }}
+                    className="text-xs font-bold text-amber-200 underline underline-offset-2 whitespace-nowrap shrink-0 text-left"
+                  >
+                    Add Custom Holiday
+                  </button>
+                </div>
+              )}
+
+              {/* Selection Actions Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <span className="text-xs font-bold text-[hsl(var(--text-secondary))] tabular-nums">
+                  {holidayDrafts.filter((d) => d.selected).length} of {holidayDrafts.length} holidays selected
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setHolidayDrafts((prev) =>
+                        prev.map((d) => ({ ...d, selected: !d.alreadyExists }))
+                      )
+                    }
+                    className="px-3 py-1.5 rounded-lg border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] whitespace-nowrap"
+                  >
+                    Select Missing Only
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setHolidayDrafts((prev) => prev.map((d) => ({ ...d, selected: false })))
+                    }
+                    className="px-3 py-1.5 rounded-lg border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] whitespace-nowrap"
+                  >
+                    Clear All
+                  </button>
+                </div>
+              </div>
+
+              {/* Holiday Rows */}
+              <div className="divide-y divide-[hsl(var(--border)/0.7)] border border-[hsl(var(--border))] rounded-2xl overflow-hidden bg-[hsl(var(--bg-tertiary)/0.25)]">
+                {holidayDrafts.map((item, idx) => (
+                  <div
+                    key={item.key}
+                    className={`p-3 flex flex-col sm:flex-row sm:items-center gap-2.5 ${
+                      item.alreadyExists ? 'opacity-65' : ''
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 flex-1 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={item.selected}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setHolidayDrafts((prev) =>
+                            prev.map((row, i) => (i === idx ? { ...row, selected: checked } : row))
+                          );
+                        }}
+                        aria-label={`Select ${item.title}`}
+                        className="w-4 h-4 rounded accent-[hsl(var(--accent))] shrink-0 cursor-pointer"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <input
+                          type="text"
+                          value={item.title}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setHolidayDrafts((prev) =>
+                              prev.map((row, i) => (i === idx ? { ...row, title: val } : row))
+                            );
+                          }}
+                          aria-label={`Holiday title for ${item.key}`}
+                          className="w-full bg-transparent text-xs sm:text-sm font-bold text-[hsl(var(--text-primary))] focus:outline-none focus:underline"
+                        />
+                        <div className="flex items-center gap-2 text-[11px] text-[hsl(var(--text-tertiary))] tabular-nums">
+                          <span>{item.weekdayLabel}</span>
+                          {item.isWeekend && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-amber-400">Weekend (adjust date if observed)</span>
+                            </>
+                          )}
+                          {item.alreadyExists && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-emerald-400 font-semibold">Already on calendar</span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <input
+                      type="date"
+                      value={item.date}
+                      onChange={(e) => {
+                        const nextDate = e.target.value;
+                        const dt = parseLocalDate(nextDate);
+                        const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+                        const dow = Number.isNaN(dt.getTime()) ? 1 : dt.getDay();
+                        setHolidayDrafts((prev) =>
+                          prev.map((row, i) =>
+                            i === idx
+                              ? {
+                                  ...row,
+                                  date: nextDate,
+                                  weekdayLabel: dayNames[dow],
+                                  isWeekend: dow === 0 || dow === 6,
+                                }
+                              : row
+                          )
+                        );
+                      }}
+                      aria-label={`Date for ${item.title}`}
+                      className="h-9 px-2.5 bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] rounded-xl text-xs font-bold text-[hsl(var(--text-primary))] tabular-nums shrink-0 focus:outline-none focus:border-[hsl(var(--accent))]"
+                    />
+                  </div>
+                ))}
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-[hsl(var(--bg-tertiary)/0.45)] border border-[hsl(var(--border))] flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-bold text-[hsl(var(--text-primary))] flex items-center gap-1.5">
+                    {holidayIsPublished ? (
+                      <Globe className="w-3.5 h-3.5 text-emerald-400" />
+                    ) : (
+                      <EyeOff className="w-3.5 h-3.5 text-amber-400" />
+                    )}
+                    {holidayIsPublished ? 'Publish Immediately' : 'Import as Drafts'}
+                  </p>
+                  <p className="text-[11px] text-[hsl(var(--text-tertiary))]">
+                    {holidayIsPublished
+                      ? 'Visible across student, parent, teacher, and exam calendars.'
+                      : 'Hidden from portals until reviewed and published.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={holidayIsPublished}
+                  onClick={() => setHolidayIsPublished((p) => !p)}
+                  className={`w-11 h-6 rounded-full transition-colors p-0.5 flex items-center shrink-0 ${
+                    holidayIsPublished
+                      ? 'bg-emerald-500 justify-end'
+                      : 'bg-amber-500/60 justify-start'
+                  }`}
+                >
+                  <span className="w-5 h-5 rounded-full bg-white shadow-sm" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex gap-3 px-5 py-4 sm:px-7 border-t border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary)/0.95)] shrink-0">
+              <button
+                type="button"
+                disabled={importingHolidays}
+                onClick={() => setIsHolidayModalOpen(false)}
+                className="flex-1 py-2.5 min-h-[42px] rounded-xl border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] transition-all"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={importingHolidays || holidayDrafts.every((d) => !d.selected)}
+                onClick={handleImportHolidays}
+                className="flex-1 py-2.5 min-h-[42px] rounded-xl bg-[hsl(var(--accent))] text-white text-xs font-bold hover:opacity-90 transition-all shadow-sm disabled:opacity-50"
+              >
+                {importingHolidays
+                  ? 'Importing…'
+                  : `Import ${holidayDrafts.filter((d) => d.selected).length} Holiday${
+                      holidayDrafts.filter((d) => d.selected).length === 1 ? '' : 's'
+                    }`}
               </button>
             </div>
           </div>

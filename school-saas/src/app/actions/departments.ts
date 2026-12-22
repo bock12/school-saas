@@ -5,13 +5,20 @@ export type {
   DepartmentRecord,
   DepartmentPayload,
   DepartmentFilters,
+  DepartmentMemberTeacher,
+  DepartmentSubjectItem,
+  DepartmentDetailData,
 } from '@/lib/actions/departments';
 
 import {
   getDepartments as getDepartmentsAction,
   getDepartmentById as getDepartmentByIdAction,
+  getDepartmentDetail as getDepartmentDetailAction,
   createDepartment as createDepartmentAction,
   updateDepartment as updateDepartmentAction,
+  toggleDepartmentStatus as toggleDepartmentStatusAction,
+  assignTeacherToDepartment as assignTeacherToDepartmentAction,
+  assignSubjectToDepartment as assignSubjectToDepartmentAction,
   deleteDepartment as deleteDepartmentAction,
   getDepartmentTeachers as getDepartmentTeachersAction,
   getParentDepartments as getParentDepartmentsAction,
@@ -26,12 +33,28 @@ export async function getDepartmentById(...args: Parameters<typeof getDepartment
   return getDepartmentByIdAction(...args);
 }
 
+export async function getDepartmentDetail(...args: Parameters<typeof getDepartmentDetailAction>) {
+  return getDepartmentDetailAction(...args);
+}
+
 export async function createDepartment(...args: Parameters<typeof createDepartmentAction>) {
   return createDepartmentAction(...args);
 }
 
 export async function updateDepartment(...args: Parameters<typeof updateDepartmentAction>) {
   return updateDepartmentAction(...args);
+}
+
+export async function toggleDepartmentStatus(...args: Parameters<typeof toggleDepartmentStatusAction>) {
+  return toggleDepartmentStatusAction(...args);
+}
+
+export async function assignTeacherToDepartment(...args: Parameters<typeof assignTeacherToDepartmentAction>) {
+  return assignTeacherToDepartmentAction(...args);
+}
+
+export async function assignSubjectToDepartment(...args: Parameters<typeof assignSubjectToDepartmentAction>) {
+  return assignSubjectToDepartmentAction(...args);
 }
 
 export async function deleteDepartment(...args: Parameters<typeof deleteDepartmentAction>) {
