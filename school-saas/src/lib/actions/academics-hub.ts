@@ -1494,15 +1494,49 @@ export async function deleteAssessmentRule(
   const pool = getPgPool();
   if (!pool) return { success: false, error: 'Database pool unavailable.' };
 
+  const client = await pool.connect();
   try {
-    await pool.query(`DELETE FROM public.assessment_rules WHERE id = $1 AND tenant_id = $2`, [id, tenantId]);
+    await client.query('BEGIN');
+    const ruleRes = await client.query(
+      `SELECT id, is_locked FROM public.assessment_rules
+        WHERE id = $1 AND tenant_id = $2
+        FOR UPDATE`,
+      [id, tenantId]
+    );
+    if (ruleRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return { success: false, error: 'Assessment rule not found.' };
+    }
+
+    const marksRes = await client.query(
+      `SELECT COUNT(*)::int AS cnt FROM public.exam_marks
+        WHERE tenant_id = $1 AND assessment_rule_id = $2`,
+      [tenantId, id]
+    );
+    const recordedMarks = Number(marksRes.rows[0]?.cnt) || 0;
+    if (Boolean(ruleRes.rows[0].is_locked) || recordedMarks > 0) {
+      await client.query('ROLLBACK');
+      return {
+        success: false,
+        error: 'This assessment scheme has historical marks or is a locked revision. Deactivate it instead of deleting it.',
+      };
+    }
+
+    await client.query(
+      `DELETE FROM public.assessment_rules WHERE id = $1 AND tenant_id = $2`,
+      [id, tenantId]
+    );
+    await client.query('COMMIT');
     await logAcademicAudit(pool, tenantId, auth.authContext.actorId, 'assessment_rule.deleted', 'assessment_rule', id, {});
     revalidatePath(`/${tenantSlug}/admin/academics/assessment-rules`);
     return { success: true };
   } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
     if (isMissingSchemaError(err)) return { success: false, error: MIGRATION_HINT };
     console.error('deleteAssessmentRule error:', err);
     return { success: false, error: 'Failed to delete assessment rule.' };
+  } finally {
+    client.release();
   }
 }
 
