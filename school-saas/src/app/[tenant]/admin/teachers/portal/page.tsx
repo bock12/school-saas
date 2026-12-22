@@ -10,6 +10,7 @@ import {
   Award, ClipboardList, Send, Lightbulb, UserX, Heart, BookOpenCheck, Brain, PlusCircle,
   DollarSign, ShieldCheck, Briefcase, Eye, Shield, UsersRound, Scale, Phone
 } from 'lucide-react';
+import { PortalAcademicCalendar } from '@/components/academics/PortalAcademicCalendar';
 
 type TeacherTab =
   | 'dashboard'
@@ -412,6 +413,16 @@ export default function AdaptiveTeacherDashboard() {
               </p>
             </div>
           </div>
+        )}
+
+        {/* Teacher Events Calendar */}
+        {activeTab === 'calendar' && (
+          <PortalAcademicCalendar
+            tenantSlug={tenant}
+            portalType="teacher"
+            title="Academic & Staff Events Calendar"
+            subtitle="Live published institutional calendar for teaching staff, department reviews, exams, and breaks."
+          />
         )}
 
         {/* Form Teacher: Parent Communication */}

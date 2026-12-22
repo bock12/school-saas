@@ -13,12 +13,14 @@ import {
 } from 'lucide-react';
 import { useTheme, type ThemePreference } from '@/components/theme-provider';
 import { getPortalConductRecords, type PortalConductStudentView } from '@/lib/actions/discipline';
+import { PortalAcademicCalendar } from '@/components/academics/PortalAcademicCalendar';
 
 type ParentTab =
   | 'dashboard'
   | 'academics'
   | 'attendance'
   | 'timetable'
+  | 'calendar'
   | 'fees'
   | 'communication'
   | 'conduct'
@@ -221,6 +223,7 @@ export default function ParentPortalDashboard() {
     { id: 'academics', label: 'Grades & Reports', icon: Award },
     { id: 'attendance', label: 'Attendance', icon: CalendarCheck },
     { id: 'timetable', label: 'Timetable', icon: Clock },
+    { id: 'calendar', label: 'Events Calendar', icon: Calendar },
     { id: 'fees', label: 'Fees & Invoices', icon: DollarSign },
     { id: 'communication', label: 'Teachers Contact', icon: MessageSquare },
     { id: 'conduct', label: 'Behavior Records', icon: Scale },
@@ -633,6 +636,16 @@ export default function ParentPortalDashboard() {
                   ))}
                 </div>
               </div>
+            )}
+
+            {/* Tab 4.5: Events Calendar */}
+            {activeTab === 'calendar' && (
+              <PortalAcademicCalendar
+                tenantSlug={tenant}
+                portalType="parent"
+                title="School Events & Term Calendar"
+                subtitle="Published term resumption dates, PTA consultations, holidays, examination schedules, and sports events."
+              />
             )}
 
             {/* Tab 5: Fees & Invoices */}

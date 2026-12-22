@@ -15,6 +15,7 @@ import {
 import { createClient } from '@/lib/supabase/client';
 import { useTheme } from '@/components/theme-provider';
 import { getPortalConductRecords } from '@/lib/actions/discipline';
+import { PortalAcademicCalendar } from '@/components/academics/PortalAcademicCalendar';
 
 type StudentTab =
   | 'dashboard'
@@ -115,10 +116,6 @@ export default function StudentPortalPage() {
   const [quizSubmitted, setQuizSubmitted] = useState(false);
   const [newTopicTitle, setNewTopicTitle] = useState('');
   const [newTopicContent, setNewTopicContent] = useState('');
-
-  // Academic Calendar State
-  const [calendarCategory, setCalendarCategory] = useState<'all' | 'holidays' | 'exams' | 'deadlines' | 'events' | 'pta' | 'sports'>('all');
-  const [calendarViewMode, setCalendarViewMode] = useState<'agenda' | 'month'>('agenda');
 
   // Fee Information & Online Payment Portal State
   const [showPayNowModal, setShowPayNowModal] = useState(false);
@@ -4966,159 +4963,14 @@ export default function StudentPortalPage() {
               </div>
             )}
 
-            {/* Tab 4.5: Academic Calendar Hub */}
+            {/* Tab 4.5: Academic Calendar Hub (Live Institutional Calendar) */}
             {activeTab === 'calendar' && (
-              <div className="space-y-6 animate-fade-in">
-                {/* Calendar Banner & Category Filters */}
-                <div className="glass-card p-6 sm:p-8 border border-blue-500/20 bg-blue-500/5 rounded-3xl space-y-6 shadow-xl">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div>
-                      <span className="px-3 py-0.5 rounded-full bg-blue-500/20 text-blue-400 text-[11px] font-extrabold tracking-wider uppercase border border-blue-500/30">
-                        Official Academic Calendar &amp; Schedule
-                      </span>
-                      <h2 className="text-2xl font-black text-[hsl(var(--text-primary))] mt-1">
-                        School Term Schedule &amp; Key Events
-                      </h2>
-                      <p className="text-xs text-[hsl(var(--text-secondary))]">
-                        Track upcoming holidays, examinations, assignment deadlines, school events, PTA meetings, and sports competitions.
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-2 self-start sm:self-center">
-                      <button
-                        onClick={() => setCalendarViewMode('agenda')}
-                        className={`px-3.5 py-2 rounded-2xl text-xs font-bold transition-all ${
-                          calendarViewMode === 'agenda' ? 'bg-[hsl(var(--accent))] text-white shadow-md' : 'bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-secondary))]'
-                        }`}
-                      >
-                        Agenda View
-                      </button>
-                      <button
-                        onClick={() => setCalendarViewMode('month')}
-                        className={`px-3.5 py-2 rounded-2xl text-xs font-bold transition-all ${
-                          calendarViewMode === 'month' ? 'bg-[hsl(var(--accent))] text-white shadow-md' : 'bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-secondary))]'
-                        }`}
-                      >
-                        Monthly Grid
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Category Filter Pills */}
-                  <div className="flex flex-wrap gap-2 pt-2 border-t border-[hsl(var(--border))]">
-                    {[
-                      { id: 'all', label: 'All Events' },
-                      { id: 'holidays', label: '🌴 Holidays & Breaks' },
-                      { id: 'exams', label: '📝 Examinations' },
-                      { id: 'deadlines', label: '⏳ Assignment Deadlines' },
-                      { id: 'events', label: '🎉 School Events' },
-                      { id: 'pta', label: '👨‍👩‍👧 PTA Meetings' },
-                      { id: 'sports', label: '🏆 Sports Events' }
-                    ].map(cat => (
-                      <button
-                        key={cat.id}
-                        onClick={() => setCalendarCategory(cat.id as any)}
-                        className={`px-4 py-2 rounded-2xl text-xs font-bold transition-all ${
-                          calendarCategory === cat.id
-                            ? 'bg-[hsl(var(--accent))] text-white shadow-md'
-                            : 'bg-[hsl(var(--bg-tertiary)/0.6)] text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))]'
-                        }`}
-                      >
-                        {cat.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* MONTHLY GRID VIEW */}
-                {calendarViewMode === 'month' && (
-                  <div className="glass-card p-6 border border-[hsl(var(--border))] rounded-3xl space-y-4 shadow-lg animate-fade-in">
-                    <div className="flex justify-between items-center font-bold text-sm text-[hsl(var(--text-primary))]">
-                      <h3>July 2026 Academic Calendar</h3>
-                      <span className="text-xs font-mono text-[hsl(var(--accent))]">Term 2 Schedule</span>
-                    </div>
-
-                    {/* 7-Day Header */}
-                    <div className="grid grid-cols-7 gap-1 text-center font-mono text-[10px] uppercase font-bold text-[hsl(var(--text-tertiary))] py-2 border-b border-[hsl(var(--border))]">
-                      <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
-                    </div>
-
-                    {/* 31-Day Month Matrix */}
-                    <div className="grid grid-cols-7 gap-2">
-                      {Array.from({ length: 31 }, (_, i) => {
-                        const dayNum = i + 1;
-                        let hasHoliday = dayNum === 4 || dayNum === 16 || dayNum === 17 || dayNum === 31;
-                        let hasExam = dayNum === 10 || dayNum === 13 || dayNum === 15;
-                        let hasDeadline = dayNum === 10 || dayNum === 13;
-                        let hasEvent = dayNum === 22 || dayNum === 28;
-                        let hasPta = dayNum === 18 || dayNum === 29;
-                        let hasSports = dayNum === 24 || dayNum === 27;
-
-                        return (
-                          <div key={dayNum} className="min-h-[70px] p-2 rounded-2xl border border-[hsl(var(--border)/0.5)] bg-[hsl(var(--bg-secondary))] flex flex-col justify-between hover:border-[hsl(var(--accent))] transition-all">
-                            <span className="font-bold text-xs text-[hsl(var(--text-primary))]">{dayNum}</span>
-                            <div className="flex flex-wrap gap-1 mt-1">
-                              {hasHoliday && <span className="w-2 h-2 rounded-full bg-teal-400" title="Holiday" />}
-                              {hasExam && <span className="w-2 h-2 rounded-full bg-rose-500" title="Exam" />}
-                              {hasDeadline && <span className="w-2 h-2 rounded-full bg-amber-400" title="Assignment Deadline" />}
-                              {hasEvent && <span className="w-2 h-2 rounded-full bg-purple-400" title="School Event" />}
-                              {hasPta && <span className="w-2 h-2 rounded-full bg-blue-400" title="PTA Meeting" />}
-                              {hasSports && <span className="w-2 h-2 rounded-full bg-orange-400" title="Sports Event" />}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* AGENDA LIST VIEW */}
-                {calendarViewMode === 'agenda' && (
-                  <div className="space-y-4 animate-fade-in">
-                    {[
-                      { id: '1', date: 'Friday, July 04, 2026', title: 'Independence Public Holiday', venue: 'National Holiday (School Closed)', cat: 'holidays', badge: '🌴 Holiday', color: 'border-teal-500/30 bg-teal-500/5 text-teal-400' },
-                      { id: '2', date: 'Friday, July 10, 2026 • 09:00 AM', title: 'Mathematics (MATH-101) Midterm Exam', venue: 'Main Lecture Hall 1', cat: 'exams', badge: '📝 Exam', color: 'border-rose-500/30 bg-rose-500/5 text-rose-400' },
-                      { id: '3', date: 'Friday, July 10, 2026 • 11:59 PM', title: 'Polynomial Derivatives Homework Deadline', venue: 'Online Portal', cat: 'deadlines', badge: '⏳ Deadline', color: 'border-amber-500/30 bg-amber-500/5 text-amber-400' },
-                      { id: '4', date: 'Monday, July 13, 2026 • 11:00 AM', title: 'Organic Chemistry (CHEM-202) Lab Practical Exam', venue: 'Chemistry Lab B', cat: 'exams', badge: '📝 Exam', color: 'border-rose-500/30 bg-rose-500/5 text-rose-400' },
-                      { id: '5', date: 'Monday, July 13, 2026 • 05:00 PM', title: 'Chemistry Reaction Essay Submission Deadline', venue: 'Online Portal', cat: 'deadlines', badge: '⏳ Deadline', color: 'border-amber-500/30 bg-amber-500/5 text-amber-400' },
-                      { id: '6', date: 'Wednesday, July 15, 2026 • 08:30 AM', title: 'English Literature (ENG-301) Paper 1 Exam', venue: 'Main Auditorium', cat: 'exams', badge: '📝 Exam', color: 'border-rose-500/30 bg-rose-500/5 text-rose-400' },
-                      { id: '7', date: 'Thursday, July 16 — Friday, July 17, 2026', title: 'Term 2 Mid-Term Holiday Break', venue: 'School Closed', cat: 'holidays', badge: '🌴 Holiday', color: 'border-teal-500/30 bg-teal-500/5 text-teal-400' },
-                      { id: '8', date: 'Saturday, July 18, 2026 • 10:00 AM', title: 'Q3 General Parent-Teacher Association (PTA) Meeting', venue: 'Main Assembly Hall', cat: 'pta', badge: '👨‍👩‍👧 PTA Meeting', color: 'border-blue-500/30 bg-blue-500/5 text-blue-400' },
-                      { id: '9', date: 'Wednesday, July 22, 2026 • 10:00 AM', title: 'Annual Science & STEM Innovation Fair', venue: 'Makerspace & Science Wing', cat: 'events', badge: '🎉 School Event', color: 'border-purple-500/30 bg-purple-500/5 text-purple-400' },
-                      { id: '10', date: 'Friday, July 24, 2026 • 09:00 AM', title: 'Annual Inter-House Sports Championship Finals', venue: 'Olympic Sports Complex', cat: 'sports', badge: '🏆 Sports Event', color: 'border-orange-500/30 bg-orange-500/5 text-orange-400' },
-                      { id: '11', date: 'Monday, July 27, 2026 • 03:30 PM', title: 'Regional Interschool Football Derby Championship', venue: 'Main Sports Field', cat: 'sports', badge: '🏆 Sports Event', color: 'border-orange-500/30 bg-orange-500/5 text-orange-400' },
-                      { id: '12', date: 'Tuesday, July 28, 2026 • 02:00 PM', title: 'Cultural Heritage & Drama Arts Festival', venue: 'School Amphitheatre', cat: 'events', badge: '🎉 School Event', color: 'border-purple-500/30 bg-purple-500/5 text-purple-400' },
-                      { id: '13', date: 'Wednesday, July 29, 2026 • 01:00 PM', title: 'Academic Progress Consultation (Parent-Teacher)', venue: 'Staff Common Room', cat: 'pta', badge: '👨‍👩‍👧 PTA Meeting', color: 'border-blue-500/30 bg-blue-500/5 text-blue-400' },
-                      { id: '14', date: 'Friday, July 31, 2026', title: 'End of Term 2 Vacation Commences', venue: 'School Closed', cat: 'holidays', badge: '🌴 Holiday', color: 'border-teal-500/30 bg-teal-500/5 text-teal-400' }
-                    ]
-                      .filter(ev => calendarCategory === 'all' || ev.cat === calendarCategory)
-                      .map(ev => (
-                        <div key={ev.id} className={`glass-card p-5 border ${ev.color} rounded-3xl space-y-3 shadow-md hover:-translate-y-0.5 transition-all`}>
-                          <div className="flex justify-between items-start">
-                            <span className="px-3 py-0.5 rounded-full text-[10px] font-extrabold uppercase border border-current">
-                              {ev.badge}
-                            </span>
-                            <span className="text-[11px] font-mono text-[hsl(var(--text-secondary))]">{ev.date}</span>
-                          </div>
-
-                          <div>
-                            <h3 className="text-sm font-extrabold text-[hsl(var(--text-primary))]">{ev.title}</h3>
-                            <p className="text-xs text-[hsl(var(--text-tertiary))] mt-0.5">📍 Venue: {ev.venue}</p>
-                          </div>
-
-                          <div className="flex justify-end pt-2 border-t border-[hsl(var(--border)/0.5)]">
-                            <button
-                              onClick={() => handleAction(`Add "${ev.title}" to Google Calendar`)}
-                              className="px-3.5 py-1.5 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-primary))] text-[11px] font-bold hover:bg-[hsl(var(--border))] transition-all flex items-center gap-1.5"
-                            >
-                              <Calendar className="w-3.5 h-3.5" /> Add to Calendar
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                  </div>
-                )}
-              </div>
+              <PortalAcademicCalendar
+                tenantSlug={tenant}
+                portalType="student"
+                title="School Term Schedule & Key Events"
+                subtitle="Published holidays, examinations, assignment milestones, PTA meetings, and sports competitions."
+              />
             )}
 
             {/* Tab 4.8: Admin-Grade Internal Messaging Workspace */}
