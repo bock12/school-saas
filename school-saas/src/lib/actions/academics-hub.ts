@@ -1513,12 +1513,18 @@ export async function deleteAssessmentRule(
         WHERE tenant_id = $1 AND assessment_rule_id = $2`,
       [tenantId, id]
     );
+    const sessionsRes = await client.query(
+      `SELECT COUNT(*)::int AS cnt FROM public.exam_sessions
+        WHERE tenant_id = $1 AND assessment_rule_id = $2`,
+      [tenantId, id]
+    );
     const recordedMarks = Number(marksRes.rows[0]?.cnt) || 0;
-    if (Boolean(ruleRes.rows[0].is_locked) || recordedMarks > 0) {
+    const assignedSessions = Number(sessionsRes.rows[0]?.cnt) || 0;
+    if (Boolean(ruleRes.rows[0].is_locked) || recordedMarks > 0 || assignedSessions > 0) {
       await client.query('ROLLBACK');
       return {
         success: false,
-        error: 'This assessment scheme has historical marks or is a locked revision. Deactivate it instead of deleting it.',
+        error: 'This assessment scheme is locked, has historical marks, or is assigned to exam sessions. Deactivate it or reassign those sessions instead of deleting it.',
       };
     }
 
