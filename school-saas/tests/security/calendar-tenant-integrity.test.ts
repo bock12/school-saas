@@ -83,6 +83,32 @@ test('calendar tenant-integrity migration declares all tenant-aware foreign keys
     );
     await client.query('ROLLBACK');
 
+    // Existing calendar rows with a term from another year must also block migration.
+    await client.query('BEGIN');
+    await createBaselineSchema();
+    await client.query('INSERT INTO public.tenants (id) VALUES ($1), ($2)', [
+      'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+    ]);
+    await client.query('INSERT INTO public.academic_years (id, tenant_id, name) VALUES ($1, $2, $3), ($4, $5, $6)', [
+      'aaaaaaaa-0001-4000-8000-aaaaaaaaaaaa', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'Year A',
+      'bbbbbbbb-0001-4000-8000-bbbbbbbbbbbb', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'Year B',
+    ]);
+    await client.query('INSERT INTO public.terms (id, tenant_id, academic_year_id, name) VALUES ($1, $2, $3, $4), ($5, $6, $7, $8)', [
+      'aaaaaaaa-0002-4000-8000-aaaaaaaaaaaa', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'aaaaaaaa-0001-4000-8000-aaaaaaaaaaaa', 'Term A',
+      'bbbbbbbb-0002-4000-8000-bbbbbbbbbbbb', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'bbbbbbbb-0001-4000-8000-bbbbbbbbbbbb', 'Term B',
+    ]);
+    await client.query(
+      'INSERT INTO public.academic_calendar_events (id, tenant_id, academic_year_id, term_id) VALUES ($1, $2, $3, $4)',
+      ['aaaaaaaa-0003-4000-8000-aaaaaaaaaaaa', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'aaaaaaaa-0001-4000-8000-aaaaaaaaaaaa', 'bbbbbbbb-0002-4000-8000-bbbbbbbbbbbb'],
+    );
+    await assert.rejects(
+      client.query(migrationSql),
+      (error: { code?: string }) => error.code === '23503',
+      'migration must reject pre-existing mismatched calendar year/term references',
+    );
+    await client.query('ROLLBACK');
+
     // Reproduce a clean pre-062 schema and verify all new constraints on PostgreSQL 17.
     await client.query('BEGIN');
     await createBaselineSchema();
