@@ -42,6 +42,65 @@ export interface DepartmentFilters {
   offset?: number;
 }
 
+interface DepartmentSchemaFlags {
+  hasCode: boolean;
+  hasParentId: boolean;
+  hasIsActive: boolean;
+}
+
+function isMissingColumnError(err: unknown): boolean {
+  const e = err as { code?: string; message?: string } | null;
+  if (!e) return false;
+  if (e.code === '42703') return true;
+  const msg = String(e.message || '');
+  return msg.includes('column') && msg.includes('does not exist');
+}
+
+async function getDepartmentSchemaFlags(
+  pool: NonNullable<ReturnType<typeof getPgPool>>
+): Promise<DepartmentSchemaFlags> {
+  try {
+    const res = await pool.query(
+      `SELECT column_name
+         FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'departments'
+          AND column_name = ANY($1::text[])`,
+      [['code', 'parent_id', 'is_active']]
+    );
+    const cols = new Set(res.rows.map((r: any) => String(r.column_name)));
+    return {
+      hasCode: cols.has('code'),
+      hasParentId: cols.has('parent_id'),
+      hasIsActive: cols.has('is_active'),
+    };
+  } catch {
+    return { hasCode: false, hasParentId: false, hasIsActive: false };
+  }
+}
+
+function normalizeDepartmentRow(d: any): DepartmentRecord {
+  return {
+    ...d,
+    code: d.code ?? '',
+    parent_id: d.parent_id ?? null,
+    parent_name: d.parent_name ?? null,
+    is_active: d.is_active ?? true,
+    created_at:
+      d.created_at instanceof Date
+        ? d.created_at.toISOString()
+        : d.created_at
+          ? String(d.created_at)
+          : '',
+    updated_at:
+      d.updated_at instanceof Date
+        ? d.updated_at.toISOString()
+        : d.updated_at
+          ? String(d.updated_at)
+          : '',
+  };
+}
+
 // ─────────────────────────────────────────────────────────────
 // Helper: resolve tenant UUID from slug or UUID
 // ─────────────────────────────────────────────────────────────
@@ -88,7 +147,11 @@ function generateCode(name: string): string {
     .toUpperCase();
 }
 
-async function ensureUniqueCode(pool: ReturnType<typeof getPgPool>, tenantId: string, base: string): Promise<string> {
+async function ensureUniqueCode(
+  pool: ReturnType<typeof getPgPool>,
+  tenantId: string,
+  base: string
+): Promise<string> {
   if (!pool) return base;
   let candidate = base;
   let suffix = 1;
@@ -117,21 +180,26 @@ export async function getDepartments(
 
     const pool = getPgPool();
     if (pool) {
+      const schema = await getDepartmentSchemaFlags(pool);
       const conditions: string[] = ['d.tenant_id = $1'];
       const params: unknown[] = [tenantId];
       let pIdx = 2;
 
       if (filters.search) {
-        conditions.push(`(d.name ILIKE $${pIdx} OR d.code ILIKE $${pIdx} OR d.description ILIKE $${pIdx})`);
+        if (schema.hasCode) {
+          conditions.push(`(d.name ILIKE $${pIdx} OR d.code ILIKE $${pIdx} OR d.description ILIKE $${pIdx})`);
+        } else {
+          conditions.push(`(d.name ILIKE $${pIdx} OR d.description ILIKE $${pIdx})`);
+        }
         params.push(`%${filters.search}%`);
         pIdx++;
       }
-      if (filters.parent_id) {
+      if (filters.parent_id && schema.hasParentId) {
         conditions.push(`d.parent_id = $${pIdx}`);
         params.push(filters.parent_id);
         pIdx++;
       }
-      if (filters.is_active !== undefined) {
+      if (filters.is_active !== undefined && schema.hasIsActive) {
         conditions.push(`d.is_active = $${pIdx}`);
         params.push(filters.is_active);
         pIdx++;
@@ -147,44 +215,60 @@ export async function getDepartments(
       );
       const total = parseInt(countRes.rows[0].count);
 
+      const parentSelect = schema.hasParentId ? 'p.name AS parent_name,' : 'NULL::text AS parent_name,';
+      const parentJoin = schema.hasParentId
+        ? 'LEFT JOIN departments p ON p.id = d.parent_id AND p.tenant_id = d.tenant_id'
+        : '';
+
       const dataRes = await pool.query(
         `SELECT
             d.*,
             ht.first_name || ' ' || ht.last_name AS head_teacher_name,
-            p.name AS parent_name,
-            (SELECT COUNT(*) FROM teachers t WHERE t.department_id = d.id AND t.is_active = true) AS teacher_count
+            ${parentSelect}
+            (SELECT COUNT(*) FROM teachers t WHERE t.department_id = d.id AND t.tenant_id = d.tenant_id AND t.is_active = true) AS teacher_count
           FROM departments d
-          LEFT JOIN teachers ht ON ht.id = d.head_teacher_id
-          LEFT JOIN departments p ON p.id = d.parent_id
+          LEFT JOIN teachers ht ON ht.id = d.head_teacher_id AND ht.tenant_id = d.tenant_id
+          ${parentJoin}
           WHERE ${where}
           ORDER BY d.name ASC
           LIMIT $${pIdx} OFFSET $${pIdx + 1}`,
         [...params, limit, offset]
       );
-      const formatted = dataRes.rows.map((d: any) => ({
-        ...d,
-        created_at: d.created_at instanceof Date ? d.created_at.toISOString() : (d.created_at ? String(d.created_at) : undefined),
-        updated_at: d.updated_at instanceof Date ? d.updated_at.toISOString() : (d.updated_at ? String(d.updated_at) : undefined),
-      }));
 
-      return { success: true, data: formatted, total };
+      return { success: true, data: dataRes.rows.map(normalizeDepartmentRow), total };
     }
 
-    // Supabase fallback
-    let query = createAdminClient()
-      .from('departments')
-      .select(`*, teachers!head_teacher_id(first_name, last_name), departments!parent_id(name)`, { count: 'exact' })
-      .eq('tenant_id', tenantId)
-      .order('name');
+    // Supabase fallback (with graceful retry if migration 067 has not been applied yet)
+    const admin = createAdminClient();
+    const runFallback = async (withExtendedColumns: boolean) => {
+      let query = admin
+        .from('departments')
+        .select(
+          withExtendedColumns
+            ? `*, teachers!head_teacher_id(first_name, last_name), departments!parent_id(name)`
+            : `*, teachers!head_teacher_id(first_name, last_name)`,
+          { count: 'exact' }
+        )
+        .eq('tenant_id', tenantId)
+        .order('name');
 
-    if (filters.search) query = query.or(`name.ilike.%${filters.search}%,code.ilike.%${filters.search}%`);
-    if (filters.parent_id) query = query.eq('parent_id', filters.parent_id);
-    if (filters.is_active !== undefined) query = query.eq('is_active', filters.is_active);
-    if (filters.limit) query = query.limit(filters.limit);
+      if (filters.search) {
+        query = withExtendedColumns
+          ? query.or(`name.ilike.%${filters.search}%,code.ilike.%${filters.search}%`)
+          : query.ilike('name', `%${filters.search}%`);
+      }
+      if (filters.parent_id && withExtendedColumns) query = query.eq('parent_id', filters.parent_id);
+      if (filters.is_active !== undefined && withExtendedColumns) query = query.eq('is_active', filters.is_active);
+      if (filters.limit) query = query.limit(filters.limit);
+      return query;
+    };
 
-    const { data, count, error } = await query;
+    let { data, count, error } = await runFallback(true);
+    if (error && isMissingColumnError(error)) {
+      ({ data, count, error } = await runFallback(false));
+    }
     if (error) throw error;
-    return { success: true, data: (data || []) as any, total: count || 0 };
+    return { success: true, data: (data || []).map(normalizeDepartmentRow), total: count || 0 };
   } catch (err: any) {
     console.error('getDepartments error:', err);
     return { success: false, data: [], total: 0, error: err.message };
@@ -205,35 +289,44 @@ export async function getDepartmentById(
 
     const pool = getPgPool();
     if (pool) {
+      const schema = await getDepartmentSchemaFlags(pool);
+      const parentSelect = schema.hasParentId ? 'p.name AS parent_name,' : 'NULL::text AS parent_name,';
+      const parentJoin = schema.hasParentId
+        ? 'LEFT JOIN departments p ON p.id = d.parent_id AND p.tenant_id = d.tenant_id'
+        : '';
+
       const res = await pool.query(
         `SELECT d.*,
             ht.first_name || ' ' || ht.last_name AS head_teacher_name,
-            p.name AS parent_name,
-            (SELECT COUNT(*) FROM teachers t WHERE t.department_id = d.id AND t.is_active = true) AS teacher_count
+            ${parentSelect}
+            (SELECT COUNT(*) FROM teachers t WHERE t.department_id = d.id AND t.tenant_id = d.tenant_id AND t.is_active = true) AS teacher_count
           FROM departments d
-          LEFT JOIN teachers ht ON ht.id = d.head_teacher_id
-          LEFT JOIN departments p ON p.id = d.parent_id
+          LEFT JOIN teachers ht ON ht.id = d.head_teacher_id AND ht.tenant_id = d.tenant_id
+          ${parentJoin}
           WHERE d.id = $1 AND d.tenant_id = $2`,
         [departmentId, tenantId]
       );
       if (res.rows.length === 0) return { success: false, error: 'Department not found.' };
-      const row = res.rows[0];
-      const formatted = {
-        ...row,
-        created_at: row.created_at instanceof Date ? row.created_at.toISOString() : (row.created_at ? String(row.created_at) : undefined),
-        updated_at: row.updated_at instanceof Date ? row.updated_at.toISOString() : (row.updated_at ? String(row.updated_at) : undefined),
-      };
-      return { success: true, data: formatted };
+      return { success: true, data: normalizeDepartmentRow(res.rows[0]) };
     }
 
-    const { data, error } = await createAdminClient()
+    const admin = createAdminClient();
+    let { data, error } = await admin
       .from('departments')
       .select('*, teachers!head_teacher_id(first_name, last_name), departments!parent_id(name)')
       .eq('id', departmentId)
       .eq('tenant_id', tenantId)
       .single();
+    if (error && isMissingColumnError(error)) {
+      ({ data, error } = await admin
+        .from('departments')
+        .select('*, teachers!head_teacher_id(first_name, last_name)')
+        .eq('id', departmentId)
+        .eq('tenant_id', tenantId)
+        .single());
+    }
     if (error) throw error;
-    return { success: true, data: data as any };
+    return { success: true, data: normalizeDepartmentRow(data) };
   } catch (err: any) {
     return { success: false, error: err.message };
   }
@@ -258,27 +351,48 @@ export async function createDepartment(
     const pool = getPgPool();
     if (!pool) return { success: false, error: 'Database connection unavailable.' };
 
-    // Generate code if not provided
-    const baseCode = (payload.code?.trim().toUpperCase()) || generateCode(payload.name);
-    const code = await ensureUniqueCode(pool, tenantId, baseCode);
+    const schema = await getDepartmentSchemaFlags(pool);
 
+    if (payload.parent_id && schema.hasParentId) {
+      const parentCheck = await pool.query(
+        'SELECT id FROM departments WHERE id = $1 AND tenant_id = $2 LIMIT 1',
+        [payload.parent_id, tenantId]
+      );
+      if (parentCheck.rows.length === 0) {
+        return { success: false, error: 'Selected parent department does not belong to this school.' };
+      }
+    }
+
+    const cols: string[] = ['tenant_id', 'name', 'head_teacher_id', 'description'];
+    const values: unknown[] = [
+      tenantId,
+      payload.name.trim(),
+      payload.head_teacher_id || null,
+      payload.description?.trim() || null,
+    ];
+
+    if (schema.hasCode) {
+      const baseCode = payload.code?.trim().toUpperCase() || generateCode(payload.name);
+      const code = await ensureUniqueCode(pool, tenantId, baseCode);
+      cols.push('code');
+      values.push(code);
+    }
+    if (schema.hasParentId) {
+      cols.push('parent_id');
+      values.push(payload.parent_id || null);
+    }
+    if (schema.hasIsActive) {
+      cols.push('is_active');
+      values.push(payload.is_active ?? true);
+    }
+
+    const placeholders = cols.map((_, i) => `$${i + 1}`).join(', ');
     const res = await pool.query(
-      `INSERT INTO departments (
-          tenant_id, name, code, head_teacher_id, parent_id, description, is_active
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7)
-        RETURNING *`,
-      [
-        tenantId,
-        payload.name.trim(),
-        code,
-        payload.head_teacher_id || null,
-        payload.parent_id || null,
-        payload.description?.trim() || null,
-        payload.is_active ?? true,
-      ]
+      `INSERT INTO departments (${cols.join(', ')}) VALUES (${placeholders}) RETURNING *`,
+      values
     );
 
-    const department = res.rows[0];
+    const department = normalizeDepartmentRow(res.rows[0]);
 
     // Audit log
     await pool.query(
@@ -294,7 +408,7 @@ export async function createDepartment(
   } catch (err: any) {
     console.error('createDepartment error:', err);
     if (err.code === '23505') {
-      return { success: false, error: `A department with code "${payload.code || ''}" already exists in this school.` };
+      return { success: false, error: `A department with that name or code already exists in this school.` };
     }
     return { success: false, error: err.message };
   }
@@ -320,16 +434,31 @@ export async function updateDepartment(
     const pool = getPgPool();
     if (!pool) return { success: false, error: 'Database connection unavailable.' };
 
+    const schema = await getDepartmentSchemaFlags(pool);
+
+    if (payload.parent_id && schema.hasParentId) {
+      if (payload.parent_id === departmentId) {
+        return { success: false, error: 'A department cannot be its own parent.' };
+      }
+      const parentCheck = await pool.query(
+        'SELECT id FROM departments WHERE id = $1 AND tenant_id = $2 LIMIT 1',
+        [payload.parent_id, tenantId]
+      );
+      if (parentCheck.rows.length === 0) {
+        return { success: false, error: 'Selected parent department does not belong to this school.' };
+      }
+    }
+
     const sets: string[] = ['updated_at = NOW()'];
     const params: unknown[] = [];
     let pIdx = 1;
 
-    if (payload.name !== undefined)        { sets.push(`name = $${pIdx++}`);            params.push(payload.name.trim()); }
-    if (payload.code !== undefined)        { sets.push(`code = $${pIdx++}`);            params.push(payload.code.trim().toUpperCase()); }
+    if (payload.name !== undefined) { sets.push(`name = $${pIdx++}`); params.push(payload.name.trim()); }
+    if (payload.code !== undefined && schema.hasCode) { sets.push(`code = $${pIdx++}`); params.push(payload.code.trim().toUpperCase()); }
     if (payload.head_teacher_id !== undefined) { sets.push(`head_teacher_id = $${pIdx++}`); params.push(payload.head_teacher_id || null); }
-    if (payload.parent_id !== undefined)   { sets.push(`parent_id = $${pIdx++}`);       params.push(payload.parent_id || null); }
-    if (payload.description !== undefined) { sets.push(`description = $${pIdx++}`);     params.push(payload.description?.trim() || null); }
-    if (payload.is_active !== undefined)   { sets.push(`is_active = $${pIdx++}`);       params.push(payload.is_active); }
+    if (payload.parent_id !== undefined && schema.hasParentId) { sets.push(`parent_id = $${pIdx++}`); params.push(payload.parent_id || null); }
+    if (payload.description !== undefined) { sets.push(`description = $${pIdx++}`); params.push(payload.description?.trim() || null); }
+    if (payload.is_active !== undefined && schema.hasIsActive) { sets.push(`is_active = $${pIdx++}`); params.push(payload.is_active); }
 
     params.push(departmentId, tenantId);
     await pool.query(
@@ -346,7 +475,7 @@ export async function updateDepartment(
     revalidatePath(`/${tenantSlug}/admin/academics/departments`);
     return { success: true };
   } catch (err: any) {
-    if (err.code === '23505') return { success: false, error: 'A department with that code already exists.' };
+    if (err.code === '23505') return { success: false, error: 'A department with that name or code already exists.' };
     return { success: false, error: err.message };
   }
 }
@@ -370,24 +499,31 @@ export async function deleteDepartment(
     const pool = getPgPool();
     if (!pool) return { success: false, error: 'Database connection unavailable.' };
 
+    const schema = await getDepartmentSchemaFlags(pool);
+
     // Check for active teachers in this department
     const checkRes = await pool.query(
-      `SELECT COUNT(*) FROM teachers WHERE department_id = $1 AND is_active = true`,
-      [departmentId]
+      `SELECT COUNT(*) FROM teachers WHERE department_id = $1 AND tenant_id = $2 AND is_active = true`,
+      [departmentId, tenantId]
     );
     const activeTeachers = parseInt(checkRes.rows[0].count);
 
-    // Check for sub-departments
-    const subDeptRes = await pool.query(
-      `SELECT COUNT(*) FROM departments WHERE parent_id = $1 AND is_active = true`,
-      [departmentId]
-    );
-    const subDepartments = parseInt(subDeptRes.rows[0].count);
+    // Check for sub-departments (when hierarchy column exists)
+    let subDepartments = 0;
+    if (schema.hasParentId) {
+      const subDeptRes = await pool.query(
+        schema.hasIsActive
+          ? `SELECT COUNT(*) FROM departments WHERE parent_id = $1 AND tenant_id = $2 AND is_active = true`
+          : `SELECT COUNT(*) FROM departments WHERE parent_id = $1 AND tenant_id = $2`,
+        [departmentId, tenantId]
+      );
+      subDepartments = parseInt(subDeptRes.rows[0].count);
+    }
 
     // Check for subjects in this department
     const subjectRes = await pool.query(
-      `SELECT COUNT(*) FROM subjects WHERE department_id = $1 AND is_active = true`,
-      [departmentId]
+      `SELECT COUNT(*) FROM subjects WHERE department_id = $1 AND tenant_id = $2 AND is_active = true`,
+      [departmentId, tenantId]
     );
     const subjects = parseInt(subjectRes.rows[0].count);
 
@@ -457,11 +593,14 @@ export async function getDepartmentTeachers(
       .eq('is_active', true)
       .order('first_name');
     if (error) throw error;
-    return { success: true, data: ((data || []) as any).map((t: any) => ({
-      id: t.id,
-      name: `${t.first_name} ${t.last_name}`.trim(),
-      email: t.email,
-    })) };
+    return {
+      success: true,
+      data: ((data || []) as any).map((t: any) => ({
+        id: t.id,
+        name: `${t.first_name} ${t.last_name}`.trim(),
+        email: t.email,
+      })),
+    };
   } catch (err: any) {
     return { success: false, data: [], error: err.message };
   }
@@ -481,7 +620,10 @@ export async function getParentDepartments(
 
     const pool = getPgPool();
     if (pool) {
-      let query = 'SELECT id, name, code FROM departments WHERE tenant_id = $1 AND is_active = true';
+      const schema = await getDepartmentSchemaFlags(pool);
+      const codeSelect = schema.hasCode ? 'code' : `''::text AS code`;
+      const activeClause = schema.hasIsActive ? ' AND is_active = true' : '';
+      let query = `SELECT id, name, ${codeSelect} FROM departments WHERE tenant_id = $1${activeClause}`;
       const params: unknown[] = [tenantId];
       if (excludeId) {
         query += ' AND id != $2';
@@ -489,19 +631,30 @@ export async function getParentDepartments(
       }
       query += ' ORDER BY name';
       const res = await pool.query(query, params);
-      return { success: true, data: res.rows };
+      return { success: true, data: res.rows.map((r: any) => ({ id: r.id, name: r.name, code: r.code ?? '' })) };
     }
 
-    let query = createAdminClient()
-      .from('departments')
-      .select('id, name, code')
-      .eq('tenant_id', tenantId)
-      .eq('is_active', true)
-      .order('name');
-    if (excludeId) query = query.neq('id', excludeId);
-    const { data, error } = await query;
+    const admin = createAdminClient();
+    const runFallback = async (withExtendedColumns: boolean) => {
+      let query = admin
+        .from('departments')
+        .select(withExtendedColumns ? 'id, name, code' : 'id, name')
+        .eq('tenant_id', tenantId)
+        .order('name');
+      if (withExtendedColumns) query = query.eq('is_active', true);
+      if (excludeId) query = query.neq('id', excludeId);
+      return query;
+    };
+
+    let { data, error } = await runFallback(true);
+    if (error && isMissingColumnError(error)) {
+      ({ data, error } = await runFallback(false));
+    }
     if (error) throw error;
-    return { success: true, data: (data || []) as any };
+    return {
+      success: true,
+      data: ((data || []) as any[]).map((r) => ({ id: r.id, name: r.name, code: r.code ?? '' })),
+    };
   } catch (err: any) {
     return { success: false, data: [], error: err.message };
   }
