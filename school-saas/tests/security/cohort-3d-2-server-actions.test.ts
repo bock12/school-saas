@@ -41,11 +41,19 @@ function read(relativePath: string) {
 test('Phase 3D-2 Server Actions contain the canonical authorization boundary', () => {
   for (const relativePath of ACTIONS) {
     const source = read(relativePath);
-    assert.match(
-      source,
-      GUARD_PATTERN,
-      `${relativePath} must use the canonical Server Action authorization boundary`,
-    );
+    if (relativePath === 'src/app/actions/academic-calendar.ts') {
+      assert.match(
+        source,
+        /executeAuthorizedServerAction\\([\\s\\S]*?requireServerActionAuthorization/,
+        'calendar actions must execute protected work through the shared canonical authorization boundary',
+      );
+    } else {
+      assert.match(
+        source,
+        GUARD_PATTERN,
+        `${relativePath} must use the canonical Server Action authorization boundary`,
+      );
+    }
   }
   for (const { shim, target } of ACTION_SHIMS) {
     const source = read(shim);
