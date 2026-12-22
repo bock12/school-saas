@@ -1692,111 +1692,189 @@ export async function createExamMark(
   });
 
   const tenantId = authorization.target.tenantId;
+  const schedId = validUuidOrNull(scheduleId);
+  if (!tenantId || !schedId) {
+    return { success: false, error: 'Invalid exam schedule.' };
+  }
 
+  const pool = getPgPool();
+  if (!pool) return { success: false, error: 'Database connection unavailable.' };
+
+  const client = await pool.connect();
   try {
-    const pool = getPgPool();
-    if (!pool) return { success: false, error: 'Database connection unavailable.' };
+    await client.query('BEGIN');
 
-    const scheduleCheck = await pool.query(
-      'SELECT id, session_id FROM exam_schedules WHERE id = $1 AND tenant_id = $2 LIMIT 1',
-      [scheduleId, tenantId]
+    const scheduleCheck = await client.query(
+      `SELECT es.id, es.session_id, es.class_name, es.subject_name,
+              s.assessment_rule_id
+         FROM public.exam_schedules es
+         JOIN public.exam_sessions s
+           ON s.id = es.session_id AND s.tenant_id = es.tenant_id
+        WHERE es.id = $1 AND es.tenant_id = $2
+        FOR SHARE OF es, s`,
+      [schedId, tenantId]
     );
     if (scheduleCheck.rows.length === 0) {
+      await client.query('ROLLBACK');
       return { success: false, error: 'Exam schedule not found for this school.' };
     }
 
+    const schedule = scheduleCheck.rows[0];
     let caScore = payload.ca_score ?? 0;
     let examScore = payload.exam_score ?? 0;
-    let computedComponents: ReturnType<typeof computeScoresFromComponents>['totals'] | null = null;
+    let computedComponents: ReturnType<typeof computeScoresFromConfiguredComponents>['totals'] | null = null;
+    let assessmentRuleId: string | null = null;
 
     if (Array.isArray(payload.components) && payload.components.length > 0) {
-      const check = computeScoresFromComponents(payload.components);
-      if (!check.ok || !check.totals) {
-        return { success: false, error: check.error || 'Invalid component scores.' };
+      assessmentRuleId = validUuidOrNull(schedule.assessment_rule_id);
+      if (!assessmentRuleId) {
+        await client.query('ROLLBACK');
+        return {
+          success: false,
+          error: 'Assign an assessment scheme to this exam session before entering component marks.',
+        };
       }
-      computedComponents = check.totals;
-      caScore = check.totals.ca_score;
-      examScore = check.totals.exam_score;
+      if (payload.assessment_rule_id && validUuidOrNull(payload.assessment_rule_id) !== assessmentRuleId) {
+        await client.query('ROLLBACK');
+        return { success: false, error: 'Submitted assessment scheme does not match this exam session.' };
+      }
+
+      const ruleCheck = await client.query(
+        `SELECT id FROM public.assessment_rules WHERE id = $1 AND tenant_id = $2 FOR SHARE`,
+        [assessmentRuleId, tenantId]
+      );
+      if (ruleCheck.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return { success: false, error: 'The exam session assessment scheme is not available to this school.' };
+      }
+
+      const configuredRes = await client.query(
+        `SELECT id, rule_id, code, label, category, max_score, weight, is_exam, is_required, sort_order
+           FROM public.assessment_components
+          WHERE tenant_id = $1 AND rule_id = $2
+          ORDER BY sort_order ASC, code ASC`,
+        [tenantId, assessmentRuleId]
+      );
+      const configuredComponents: AssessmentComponentRecord[] = configuredRes.rows.map((component: any) => ({
+        id: String(component.id),
+        rule_id: String(component.rule_id),
+        code: String(component.code),
+        label: String(component.label),
+        category: isValidCategory(String(component.category))
+          ? (String(component.category) as AssessmentComponentRecord['category'])
+          : 'ca',
+        max_score: Number(component.max_score),
+        weight: Number(component.weight),
+        is_exam: Boolean(component.is_exam),
+        is_required: component.is_required !== false,
+        sort_order: Number(component.sort_order) || 0,
+      }));
+      const computed = computeScoresFromConfiguredComponents(configuredComponents, payload.components);
+      if (!computed.ok || !computed.totals) {
+        await client.query('ROLLBACK');
+        return { success: false, error: computed.error || 'Invalid component scores for the exam session scheme.' };
+      }
+      computedComponents = computed.totals;
+      caScore = computed.totals.ca_score;
+      examScore = computed.totals.exam_score;
+    } else {
+      if (!Number.isFinite(Number(caScore)) || Number(caScore) < 0 || Number(caScore) > 30) {
+        await client.query('ROLLBACK');
+        return { success: false, error: 'Legacy aggregate CA score must be between 0 and 30.' };
+      }
+      if (!Number.isFinite(Number(examScore)) || Number(examScore) < 0 || Number(examScore) > 70) {
+        await client.query('ROLLBACK');
+        return { success: false, error: 'Legacy aggregate exam score must be between 0 and 70.' };
+      }
     }
 
-    // total_score is a GENERATED ALWAYS column in exam_marks and must not be inserted directly.
-    const res = await pool.query(
-      `INSERT INTO exam_marks (
-        tenant_id, session_id, schedule_id, student_id, student_name, admission_number,
-        class_name, subject_name, ca_score, exam_score, grade, status, marked_by, marked_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'Pending Finalization', $12, NOW())
-      RETURNING *`,
-      [
-        tenantId,
-        scheduleCheck.rows[0].session_id,
-        scheduleId,
-        payload.student_id,
-        payload.student_name,
-        payload.admission_number || null,
-        payload.class_name,
-        payload.subject_name,
-        caScore,
-        examScore,
-        payload.grade || null,
-        authorization.authContext.actorId,
-      ]
-    );
-
-    const createdMark = res.rows[0];
-
+    let createdMark;
     if (computedComponents) {
-      const ruleId = validUuidOrNull(payload.assessment_rule_id);
-      if (ruleId) {
-        const ruleCheck = await pool.query(
-          `SELECT id FROM public.assessment_rules WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
-          [ruleId, tenantId]
-        );
-        if (ruleCheck.rows.length > 0) {
-          await pool.query(
-            `UPDATE public.exam_marks SET assessment_rule_id = $1, score_mode = 'components' WHERE id = $2 AND tenant_id = $3`,
-            [ruleId, createdMark.id, tenantId]
-          );
-        }
-      } else {
-        await pool.query(
-          `UPDATE public.exam_marks SET score_mode = 'components' WHERE id = $1 AND tenant_id = $2`,
-          [createdMark.id, tenantId]
-        );
-      }
+      const res = await client.query(
+        `INSERT INTO public.exam_marks (
+          tenant_id, session_id, schedule_id, student_id, student_name, admission_number,
+          class_name, subject_name, ca_score, exam_score, assessment_rule_id, score_mode,
+          grade, status, marked_by, marked_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'components', $12, 'Pending Finalization', $13, NOW())
+        RETURNING *`,
+        [
+          tenantId,
+          schedule.session_id,
+          schedId,
+          payload.student_id,
+          payload.student_name,
+          payload.admission_number || null,
+          schedule.class_name,
+          schedule.subject_name,
+          caScore,
+          examScore,
+          assessmentRuleId,
+          payload.grade || null,
+          authorization.authContext.actorId,
+        ]
+      );
+      createdMark = res.rows[0];
 
-      for (const c of computedComponents.components) {
-        await pool.query(
+      for (const component of computedComponents.components) {
+        await client.query(
           `INSERT INTO public.exam_mark_components
              (tenant_id, exam_mark_id, component_id, component_code, component_label,
               category, is_exam, raw_score, max_score, weight, sort_order)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-           ON CONFLICT (exam_mark_id, component_code) DO UPDATE SET
-             raw_score = EXCLUDED.raw_score,
-             max_score = EXCLUDED.max_score,
-             weight = EXCLUDED.weight,
-             updated_at = NOW()`,
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
           [
             tenantId,
             createdMark.id,
-            null,
-            c.component_code,
-            c.component_label,
-            c.category,
-            c.is_exam,
-            c.raw_score,
-            c.max_score,
-            c.weight,
-            c.sort_order,
+            component.component_id || null,
+            component.component_code,
+            component.component_label,
+            component.category,
+            component.is_exam,
+            component.raw_score,
+            component.max_score,
+            component.weight,
+            component.sort_order,
           ]
         );
       }
+    } else {
+      const res = await client.query(
+        `INSERT INTO public.exam_marks (
+          tenant_id, session_id, schedule_id, student_id, student_name, admission_number,
+          class_name, subject_name, ca_score, exam_score, grade, status, marked_by, marked_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'Pending Finalization', $12, NOW())
+        RETURNING *`,
+        [
+          tenantId,
+          schedule.session_id,
+          schedId,
+          payload.student_id,
+          payload.student_name,
+          payload.admission_number || null,
+          schedule.class_name,
+          schedule.subject_name,
+          caScore,
+          examScore,
+          payload.grade || null,
+          authorization.authContext.actorId,
+        ]
+      );
+      createdMark = res.rows[0];
     }
 
+    await client.query('COMMIT');
     revalidatePath(`/${tenantSlug}/admin/academics/examinations/marks`);
-
     return { success: true, mark: createdMark };
   } catch (err: any) {
+    await client.query('ROLLBACK').catch(() => {});
+    if (isMissingSchemaError(err)) {
+      return {
+        success: false,
+        error: 'Run migration 065_customizable_assessment_components.sql before saving component-based marks.',
+      };
+    }
     return { success: false, error: err.message };
+  } finally {
+    client.release();
   }
 }
 
