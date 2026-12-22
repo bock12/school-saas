@@ -3672,3 +3672,32 @@ Total Security Tests: 17 passed / 17
 - No live database access, migration, or test was performed.
 
 **Decision:** Issue #31 remains OPEN pending fresh CI, final review of the merged diff, and confirmation that action-boundary evidence is sufficient for the acceptance criteria. Cohort 3D-3 and GRAD-001 remain BLOCKED. PR #43 remains draft and must not be merged until the gate is explicitly cleared.
+
+
+## Final verification update — 2026-12-22
+
+**PR #43 head:** `75b8238d27618ce1be6fa0868772110d3a50f835` (draft, mergeable, 0 commits behind current main).  
+**Current main:** `7bd5a239d22e76ca05f641200e108d5dfdbcd58a`.  
+**Merge synchronization commit:** `54e4caabf3dd6e20b3e44b7f51b78968db676159`.
+
+### Latest validation evidence
+- CI run `50948458409`: primary job PASS — TypeScript typecheck, full security test suite, PostgreSQL 17 integration tests, production dependency audit, and production build.
+- CodeQL run `50948458296`: PASS.
+- Dependency Review run `50948458330`: PASS.
+- Separate lint-baseline job: FAIL — 914 errors and 1,418 warnings across 2,332 problems. This is recorded as existing repository-wide lint debt; no lint rules were disabled or suppressed.
+- The PostgreSQL 17 RLS test applies the actual calendar RLS migration 040 and migration 063, with test helper functions matching production `get_user_tenant_id()` and `is_super_admin()` semantics. It proves tenant-scoped reads, same-tenant school-admin writes, foreign-tenant insert denial, cross-tenant update/delete isolation, teacher write denial, and tenant B isolation.
+- The migration-integrity test verifies cross-tenant and mismatched year/term references are rejected, and that the composite foreign keys preserve the intended delete behavior.
+- Database tests use only `TASK_0007_TEST_DATABASE_URL`, require localhost/loopback, and never fall back to `DATABASE_URL` or `.env.local`.
+
+### Final review findings
+- Calendar mutations use dedicated canonical `calendar.events.manage`, seeded by migration 060; calendar reads use the authenticated session client and existing tenant RLS.
+- All 13 exported subject-offering actions and all three calendar mutation actions use the shared `executeAuthorizedServerAction` boundary. Per-action source-contract tests require authorization before privileged PostgreSQL access. Dependency-injected behavior tests prove denied authorization does not invoke protected work, including the dedicated calendar permission. These tests exercise the shared production boundary and per-action structural contract; they do not claim direct invocation of every exported action.
+- Related offering IDs are checked against the trusted tenant through the closed-table, parameterized `assertTenantOwnedRecords` helper. Academic-year/term pairing and curriculum-version subject/year consistency are separately validated. Reads, joins, update/delete prechecks, and writes retain tenant predicates.
+- Migration sequence reconciled with current main: `061_discipline_module.sql`, `062_discipline_permissions_catalog.sql`, `063_academic_calendar_tenant_integrity.sql`.
+- Current canonical TypeScript permission registry has 70 permissions. The task charter's 46-permission count and the older control-state count of 47 are historical baselines; this verification branch adds no new TypeScript permission keys. The discipline permission seed migration aligns database catalog entries already present in current main.
+- PR branch lockfile resolves PapaParse 5.7.1, matching the manifest and the security remediation merged in PR #42.
+
+### Gate decision and remaining process
+- **Cohort 3D-3: NOT APPROVED yet.** Implementation and verification evidence are ready for owner review, but PR #43 has not been merged and Issue #31 remains open. The task gate will be cleared only after owner approval to merge, merge verification, and issue closure.
+- GRAD-001 remains blocked pending TASK-0007 and L1-01 gate completion.
+- No live database was accessed, migrated, or tested.
