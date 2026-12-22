@@ -1521,12 +1521,31 @@ export async function updateExamMark(
         }
 
         const markCheck = await client.query(
-          `SELECT id FROM public.exam_marks WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+          `SELECT id, schedule_id, assessment_rule_id
+             FROM public.exam_marks
+            WHERE id = $1 AND tenant_id = $2
+            FOR UPDATE`,
           [markId, tenantId]
         );
         if (markCheck.rows.length === 0) {
           await client.query('ROLLBACK');
           return { success: false, error: 'Exam mark record not found for this school.' };
+        }
+
+        const existingRuleId = validUuidOrNull(markCheck.rows[0].assessment_rule_id);
+        if (existingRuleId && existingRuleId !== ruleId) {
+          await client.query('ROLLBACK');
+          return { success: false, error: 'This mark is already tied to a different assessment scheme version.' };
+        }
+        if (!existingRuleId) {
+          const scheduleConfig = await getScheduleAssessmentConfig(
+            tenantSlug,
+            String(markCheck.rows[0].schedule_id)
+          );
+          if (!scheduleConfig.success || scheduleConfig.data?.ruleId !== ruleId) {
+            await client.query('ROLLBACK');
+            return { success: false, error: 'Selected assessment scheme does not match the scheme assigned to this exam schedule.' };
+          }
         }
 
         // total_score is a GENERATED ALWAYS column in exam_marks and must not be written directly.
