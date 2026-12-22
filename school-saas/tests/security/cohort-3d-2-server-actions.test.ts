@@ -333,7 +333,7 @@ test('calendar mutations execute protected database work only through the shared
   for (const actionName of ['createCalendarEvent', 'updateCalendarEvent', 'deleteCalendarEvent']) {
     const start = source.indexOf(`export async function ${actionName}(`);
     assert.ok(start >= 0, `Missing ${actionName}`);
-    const nextExport = source.indexOf('\\nexport async function ', start + 1);
+    const nextExport = source.indexOf('\nexport async function ', start + 1);
     const body = source.slice(start, nextExport >= 0 ? nextExport : source.length);
     const boundaryIndex = body.indexOf('executeAuthorizedServerAction(');
     const privilegedIndex = body.indexOf('getPgPool(');
