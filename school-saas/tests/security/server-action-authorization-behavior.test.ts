@@ -95,6 +95,11 @@ const tenantOptions: ServerActionAuthorizationOptions = {
   requestedTenantSlug: 'school-a',
 };
 
+const calendarOptions: ServerActionAuthorizationOptions = {
+  permission: 'calendar.events.manage',
+  requestedTenantSlug: 'school-a',
+};
+
 test('unauthenticated requests are denied before context resolution or protected work', async () => {
   const h = harness({ user: null });
   await assert.rejects(h.runProtectedAction(tenantOptions), /Authentication required/);
@@ -139,6 +144,19 @@ test('authorized same-tenant school administrators proceed to protected work', a
   const result = await h.runProtectedAction(tenantOptions);
   assert.equal(result.ok, true);
   assert.deepEqual(h.counts(), { contextCalls: 1, targetCalls: 1, privilegedCalls: 1 });
+});
+
+test('calendar.events.manage is enforced before calendar mutation work', async () => {
+  const denied = harness({
+    authContext: context({ baseRole: 'teacher', activeAssignments: [] }),
+  });
+  await assert.rejects(denied.runProtectedAction(calendarOptions), /Insufficient permissions/);
+  assert.deepEqual(denied.counts(), { contextCalls: 1, targetCalls: 1, privilegedCalls: 0 });
+
+  const allowed = harness();
+  const result = await allowed.runProtectedAction(calendarOptions);
+  assert.equal(result.ok, true);
+  assert.deepEqual(allowed.counts(), { contextCalls: 1, targetCalls: 1, privilegedCalls: 1 });
 });
 
 test('inactive accounts are denied before target resolution or protected work', async () => {
