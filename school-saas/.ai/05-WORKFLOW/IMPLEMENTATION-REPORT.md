@@ -3612,3 +3612,38 @@ Total Security Tests: 17 passed / 17
 - Finish review evidence, update task queue/control state, and explicitly approve or reject Cohort 3D-3.
 
 **Decision:** Issue #31 remains OPEN. Cohort 3D-3 and GRAD-001 remain BLOCKED. PR #43 must not be merged as a substitute for the complete gate.
+
+
+## TASK-0007 Phase 3D-2 — Calendar Reference Integrity and PR #43 Validation Update
+**Date:** 2026-12-22  
+**PR:** https://github.com/bock12/school-saas/pull/43  
+**PR head:** `ab5605f58d649787c676c772f2a76afc32b54f7e` (draft, unmerged; one commit behind main)  
+**Current main HEAD reviewed:** `a918d1c05e395a6140b48544287143896cdfc6f7`.
+
+### Calendar integrity change
+- Added `src/lib/actions/calendar-event-references.ts`, a server-only validator for optional academic-year and term references.
+- Updated `src/app/actions/academic-calendar.ts` so create and update validate both IDs against the trusted authorization tenant before choosing either the PostgreSQL or authenticated Supabase write path.
+- If both IDs are supplied, the term's `academic_year_id` must match the selected academic year.
+- Added `tests/security/calendar-event-references.test.ts` covering same-tenant success, foreign academic year, foreign term, mismatched term/year, and optional unlinked events; added it to the package test command.
+- Extended the Phase 3D-2 source-contract test to assert the calendar action calls the validator and the Supabase fallback includes tenant predicates.
+
+### Validation on PR #43 head
+- CI run: `50940860924`.
+- Typecheck: PASS.
+- Security tests (including the new calendar reference tests): PASS.
+- Production dependency audit: PASS.
+- Production build: PASS.
+- CodeQL: PASS.
+- Dependency Review: PASS.
+- Vercel check: PASS.
+- Separate lint baseline: FAIL, 911 errors and 1,429 warnings; this matches the existing repository-wide baseline and remains separately tracked.
+- No live database access, migration, or test was performed.
+
+### Remaining limitations and acceptance criteria
+- Current validator tests exercise the extracted reference decision logic; they do not invoke every exported Server Action end-to-end.
+- Need action-entry-point tests proving authorization denial before any privileged work for unauthenticated, insufficient-permission, forged-tenant, foreign-resource, and foreign-related-ID cases.
+- Need disposable PostgreSQL 17/Supabase integration tests for RLS and cross-tenant behavior.
+- Need inspect parent-table uniqueness and existing foreign-key definitions before deciding whether to add composite tenant foreign keys for `academic_calendar_events(tenant_id, academic_year_id)` and `(tenant_id, term_id)`. Application checks alone do not close the race window between validation and write.
+- PR branch remains one commit behind main; review/merge must account for current-main permission registry changes.
+
+**Decision:** Issue #31 remains OPEN; PR #43 remains draft/unmerged. Cohort 3D-3 and GRAD-001 remain BLOCKED pending the remaining runtime/database evidence and explicit supervisory gate approval.
