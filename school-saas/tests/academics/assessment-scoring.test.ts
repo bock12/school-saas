@@ -431,7 +431,7 @@ test('server-authoritative scoring requires every configured mandatory component
     component_label: component.label,
     category: component.category,
     is_exam: component.is_exam,
-    raw_score: 5,
+    raw_score: 5 as number | null,
     max_score: component.max_score,
     weight: component.weight,
   }));
