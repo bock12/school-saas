@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  executeAuthorizedServerAction,
   requireServerActionAuthorizationWithDependencies,
   type ServerActionAuthorizationDependencies,
   type ServerActionAuthorizationOptions,
@@ -66,17 +67,22 @@ function harness(args: {
     },
   } as unknown as ServerActionAuthorizationDependencies;
 
-  const runProtectedAction = async (options: ServerActionAuthorizationOptions) => {
-    const authorization = await requireServerActionAuthorizationWithDependencies(
+  const runProtectedAction = async (options: ServerActionAuthorizationOptions) =>
+    executeAuthorizedServerAction(
       options,
-      supabase,
-      dependencies,
+      (requestedOptions) =>
+        requireServerActionAuthorizationWithDependencies(
+          requestedOptions,
+          supabase,
+          dependencies,
+        ),
+      async (authorization) => {
+        // This callback is the same protected-operation boundary used by
+        // production calendar Server Actions.
+        privilegedCalls += 1;
+        return authorization;
+      },
     );
-    // Mirrors the production action contract: privileged work follows the
-    // awaited throwing authorization guard and cannot run after a denial.
-    privilegedCalls += 1;
-    return authorization;
-  };
 
   return {
     runProtectedAction,
