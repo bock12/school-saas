@@ -450,3 +450,11 @@ test('historical assessment schemes and saved CASS mappings cannot be destructiv
   assert.match(source, /hasRecordedMarks && currentMappings\.length > 0/);
   assert.match(source, /Create a new assessment scheme revision to change its export mapping/);
 });
+
+
+test('schedule scheme resolution does not guess between multiple unscoped active schemes', () => {
+  const actionsPath = path.join(process.cwd(), 'src/lib/actions/examinations.ts');
+  const source = fs.readFileSync(actionsPath, 'utf8');
+  assert.match(source, /r\.academic_year_id && r\.academic_year_id !== sessionAcademicYearId/);
+  assert.match(source, /candidates\.length === 1 \? 10 : -1/);
+});
