@@ -35,11 +35,6 @@ test('calendar tenant-integrity migration declares all tenant-aware foreign keys
     assert.ok(versionNum >= 170000 && versionNum < 180000, 'TASK_0007_TEST_DATABASE_URL must point to PostgreSQL 17');
 
     await client.query('BEGIN');
-    t.after(async () => {
-      await client.query('ROLLBACK');
-      await client.end();
-    });
-
     // Reproduce the pre-062 table keys/FKs in an isolated disposable database.
     await client.query(`
       CREATE TABLE public.tenants (
