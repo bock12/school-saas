@@ -1,16 +1,14 @@
 'use server';
 
-import { createAdminClient } from '@/lib/supabase/admin';
-import { getPgPool } from '@/lib/db/pg-fallback';
 import { revalidatePath } from 'next/cache';
+import { authorizeServerAction } from '@/lib/auth/server-action-guard';
+import { getPgPool } from '@/lib/db/pg-fallback';
 
-const supabaseAdmin = new Proxy({} as ReturnType<typeof createAdminClient>, {
-  get(_target, prop) {
-    const client = createAdminClient();
-    const val = (client as any)[prop];
-    return typeof val === 'function' ? val.bind(client) : val;
-  },
-});
+// ─────────────────────────────────────────────────────────────
+// Types
+// ─────────────────────────────────────────────────────────────
+
+export type TermStatus = 'upcoming' | 'active' | 'closed' | 'locked';
 
 export interface TermPayload {
   id?: string;
@@ -18,6 +16,15 @@ export interface TermPayload {
   startDate: string;
   endDate: string;
   isCurrent?: boolean;
+  status?: TermStatus;
+  sortOrder?: number;
+  midtermBreakStart?: string | null;
+  midtermBreakEnd?: string | null;
+  examWindowStart?: string | null;
+  examWindowEnd?: string | null;
+  markEntryOpenDate?: string | null;
+  markEntryDeadline?: string | null;
+  notes?: string | null;
 }
 
 export interface AcademicSessionPayload {
@@ -43,8 +50,19 @@ export interface AcademicSessionRecord {
     start_date: string;
     end_date: string;
     is_current: boolean;
+    status?: TermStatus;
+    is_locked?: boolean;
     sort_order?: number;
   }>;
+}
+
+export interface TermLinkedRecords {
+  grades: number;
+  fee_invoices: number;
+  term_offerings: number;
+  exam_sessions: number;
+  calendar_events: number;
+  timetables: number;
 }
 
 export interface DetailedTermRecord {
@@ -52,848 +70,1507 @@ export interface DetailedTermRecord {
   tenant_id: string;
   academic_year_id: string;
   academic_year_name: string;
+  academic_year_start_date: string;
+  academic_year_end_date: string;
   name: string;
   start_date: string;
   end_date: string;
   is_current: boolean;
   sort_order: number;
+  status: TermStatus;
+  midterm_break_start: string | null;
+  midterm_break_end: string | null;
+  exam_window_start: string | null;
+  exam_window_end: string | null;
+  mark_entry_open_date: string | null;
+  mark_entry_deadline: string | null;
+  is_locked: boolean;
+  locked_at: string | null;
+  notes: string | null;
+  linked_records: TermLinkedRecords;
 }
 
-function formatDt(d: any): string {
+export interface SingleTermInput {
+  academicYearId: string;
+  name: string;
+  startDate: string;
+  endDate: string;
+  isCurrent?: boolean;
+  sortOrder?: number;
+  status?: TermStatus;
+  midtermBreakStart?: string | null;
+  midtermBreakEnd?: string | null;
+  examWindowStart?: string | null;
+  examWindowEnd?: string | null;
+  markEntryOpenDate?: string | null;
+  markEntryDeadline?: string | null;
+  notes?: string | null;
+}
+
+export interface UpdateTermInput {
+  name: string;
+  startDate: string;
+  endDate: string;
+  isCurrent?: boolean;
+  sortOrder?: number;
+  status?: TermStatus;
+  midtermBreakStart?: string | null;
+  midtermBreakEnd?: string | null;
+  examWindowStart?: string | null;
+  examWindowEnd?: string | null;
+  markEntryOpenDate?: string | null;
+  markEntryDeadline?: string | null;
+  notes?: string | null;
+}
+
+// ─────────────────────────────────────────────────────────────
+// Shared Helpers
+// ─────────────────────────────────────────────────────────────
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const MIGRATION_HINT =
+  'Run migration 064_terms_lifecycle_and_deadlines.sql in Supabase to enable midterm breaks, exam windows, mark-entry deadlines, and term locking.';
+
+const EMPTY_LINKED_RECORDS: TermLinkedRecords = {
+  grades: 0,
+  fee_invoices: 0,
+  term_offerings: 0,
+  exam_sessions: 0,
+  calendar_events: 0,
+  timetables: 0,
+};
+
+function isMissingSchemaError(err: unknown): boolean {
+  const e = err as { code?: string; message?: string } | null;
+  if (!e) return false;
+  if (e.code === '42703' || e.code === '42P01') return true;
+  const msg = String(e.message || '');
+  return msg.includes('does not exist') && (msg.includes('column') || msg.includes('relation'));
+}
+
+function formatDt(d: unknown): string {
   if (!d) return '';
   if (typeof d === 'string') return d.split('T')[0];
   if (d instanceof Date) return d.toISOString().split('T')[0];
   return String(d);
 }
 
-/**
- * Helper to resolve tenant UUID from slug or UUID.
- * Fails closed - does not return arbitrary tenant when input is missing/invalid.
- */
-async function resolveTenantId(slugOrId?: string | null): Promise<string | null> {
-  // Fail closed - require valid tenant identifier
-  if (!slugOrId || slugOrId === 'undefined' || slugOrId === 'null') {
-    return null;
-  }
-
-  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(slugOrId);
-  if (isUuid) return slugOrId;
-
-  const cleanSlug = slugOrId.toLowerCase().trim();
-  const pool = getPgPool();
-  if (pool) {
-    const res = await pool.query('SELECT id FROM tenants WHERE slug = $1 LIMIT 1', [cleanSlug]);
-    if (res.rows.length > 0) return res.rows[0].id;
-  }
-
-  const supabase = createAdminClient();
-  const { data } = await supabase
-    .from('tenants')
-    .select('id')
-    .eq('slug', cleanSlug)
-    .maybeSingle();
-
-  return data?.id || null;
+function formatNullableDt(d: unknown): string | null {
+  if (!d) return null;
+  const s = formatDt(d);
+  return s || null;
 }
 
-/**
- * Fetch all academic sessions and their terms for a given tenant.
- */
+function formatNullableIso(d: unknown): string | null {
+  if (!d) return null;
+  if (d instanceof Date) return d.toISOString();
+  return String(d);
+}
+
+function isValidUuid(v?: string | null): v is string {
+  return !!v && UUID_RE.test(v.trim());
+}
+
+function normalizeOptionalDate(v?: string | null): string | null {
+  if (!v) return null;
+  const trimmed = v.trim();
+  return trimmed ? trimmed : null;
+}
+
+function isValidDateStr(v?: string | null): v is string {
+  if (!v || !DATE_RE.test(v)) return false;
+  const dt = new Date(`${v}T00:00:00Z`);
+  if (Number.isNaN(dt.getTime())) return false;
+  return dt.toISOString().slice(0, 10) === v;
+}
+
+function normalizeTermStatus(raw: unknown, isCurrent: boolean, isLocked: boolean): TermStatus {
+  if (isLocked) return 'locked';
+  if (raw === 'upcoming' || raw === 'active' || raw === 'closed' || raw === 'locked') {
+    return raw;
+  }
+  return isCurrent ? 'active' : 'upcoming';
+}
+
+function validateTermWindows(input: {
+  name: string;
+  startDate: string;
+  endDate: string;
+  yearStart?: string;
+  yearEnd?: string;
+  midtermBreakStart?: string | null;
+  midtermBreakEnd?: string | null;
+  examWindowStart?: string | null;
+  examWindowEnd?: string | null;
+  markEntryOpenDate?: string | null;
+  markEntryDeadline?: string | null;
+}): string | null {
+  const name = input.name.trim();
+  if (!name) return 'Term name is required.';
+  if (name.length > 80) return 'Term name must be 80 characters or fewer.';
+
+  if (!isValidDateStr(input.startDate) || !isValidDateStr(input.endDate)) {
+    return 'Please provide valid start and end dates.';
+  }
+  if (input.endDate < input.startDate) {
+    return 'Term end date cannot be earlier than its start date.';
+  }
+
+  if (input.yearStart && isValidDateStr(input.yearStart) && input.startDate < input.yearStart) {
+    return `Term start date (${input.startDate}) cannot be earlier than the academic session start (${input.yearStart}).`;
+  }
+  if (input.yearEnd && isValidDateStr(input.yearEnd) && input.endDate > input.yearEnd) {
+    return `Term end date (${input.endDate}) cannot be later than the academic session end (${input.yearEnd}).`;
+  }
+
+  const midStart = normalizeOptionalDate(input.midtermBreakStart);
+  const midEnd = normalizeOptionalDate(input.midtermBreakEnd);
+  if ((midStart && !midEnd) || (!midStart && midEnd)) {
+    return 'Please provide both start and end dates for the midterm break (or leave both blank).';
+  }
+  if (midStart && midEnd) {
+    if (!isValidDateStr(midStart) || !isValidDateStr(midEnd)) {
+      return 'Midterm break dates are invalid.';
+    }
+    if (midEnd < midStart) {
+      return 'Midterm break end date cannot be earlier than its start date.';
+    }
+    if (midStart < input.startDate || midEnd > input.endDate) {
+      return 'Midterm break must fall within the term start and end dates.';
+    }
+  }
+
+  const examStart = normalizeOptionalDate(input.examWindowStart);
+  const examEnd = normalizeOptionalDate(input.examWindowEnd);
+  if ((examStart && !examEnd) || (!examStart && examEnd)) {
+    return 'Please provide both start and end dates for the exam window (or leave both blank).';
+  }
+  if (examStart && examEnd) {
+    if (!isValidDateStr(examStart) || !isValidDateStr(examEnd)) {
+      return 'Exam window dates are invalid.';
+    }
+    if (examEnd < examStart) {
+      return 'Exam window end date cannot be earlier than its start date.';
+    }
+    if (examStart < input.startDate || examEnd > input.endDate) {
+      return 'Exam window must fall within the term start and end dates.';
+    }
+  }
+
+  const markOpen = normalizeOptionalDate(input.markEntryOpenDate);
+  const markClose = normalizeOptionalDate(input.markEntryDeadline);
+  if (markOpen && !isValidDateStr(markOpen)) return 'Mark entry open date is invalid.';
+  if (markClose && !isValidDateStr(markClose)) return 'Mark entry deadline is invalid.';
+  if (markOpen && markClose && markClose < markOpen) {
+    return 'Mark entry deadline cannot be earlier than the mark entry open date.';
+  }
+
+  return null;
+}
+
+function revalidateAcademicPaths(tenantSlug: string): void {
+  revalidatePath(`/${tenantSlug}/admin/academics/terms`);
+  revalidatePath(`/${tenantSlug}/admin/academics/years`);
+  revalidatePath(`/${tenantSlug}/admin/academics/calendar`);
+  revalidatePath(`/${tenantSlug}/admin/academics/offerings`);
+  revalidatePath(`/${tenantSlug}/admin/academics`);
+  revalidatePath(`/${tenantSlug}/admin/settings`);
+}
+
+async function requireRead(tenantSlug: string) {
+  return authorizeServerAction({
+    permission: 'students.records.view',
+    requestedTenantSlug: tenantSlug,
+  });
+}
+
+async function requireManage(tenantSlug: string) {
+  return authorizeServerAction({
+    permission: 'calendar.events.manage',
+    requestedTenantSlug: tenantSlug,
+  });
+}
+
+async function logAcademicAudit(
+  pool: NonNullable<ReturnType<typeof getPgPool>>,
+  tenantId: string,
+  actorId: string,
+  action: string,
+  entity: string,
+  entityId: string | null,
+  newValues: Record<string, unknown>
+): Promise<void> {
+  try {
+    await pool.query(
+      `INSERT INTO public.academic_audit_logs (tenant_id, actor_id, action, entity, entity_id, new_values)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+      [tenantId, actorId, action, entity, entityId, JSON.stringify(newValues)]
+    );
+  } catch {
+    // Do not block primary workflow if audit table is unavailable
+  }
+}
+
+async function fetchLinkedCountsMap(
+  pool: NonNullable<ReturnType<typeof getPgPool>>,
+  tenantId: string,
+  termIds: string[]
+): Promise<Record<string, TermLinkedRecords>> {
+  const map: Record<string, TermLinkedRecords> = {};
+  for (const id of termIds) {
+    map[id] = { ...EMPTY_LINKED_RECORDS };
+  }
+  if (termIds.length === 0) return map;
+
+  const queries: Array<{ key: keyof TermLinkedRecords; sql: string }> = [
+    { key: 'grades', sql: `SELECT term_id, COUNT(*)::int AS cnt FROM public.grades WHERE tenant_id = $1 AND term_id = ANY($2::uuid[]) GROUP BY term_id` },
+    { key: 'fee_invoices', sql: `SELECT term_id, COUNT(*)::int AS cnt FROM public.fee_invoices WHERE tenant_id = $1 AND term_id = ANY($2::uuid[]) GROUP BY term_id` },
+    { key: 'term_offerings', sql: `SELECT term_id, COUNT(*)::int AS cnt FROM public.term_offerings WHERE tenant_id = $1 AND term_id = ANY($2::uuid[]) GROUP BY term_id` },
+    { key: 'exam_sessions', sql: `SELECT term_id, COUNT(*)::int AS cnt FROM public.exam_sessions WHERE tenant_id = $1 AND term_id = ANY($2::uuid[]) GROUP BY term_id` },
+    { key: 'calendar_events', sql: `SELECT term_id, COUNT(*)::int AS cnt FROM public.academic_calendar_events WHERE tenant_id = $1 AND term_id = ANY($2::uuid[]) GROUP BY term_id` },
+    { key: 'timetables', sql: `SELECT term_id, COUNT(*)::int AS cnt FROM public.timetables WHERE tenant_id = $1 AND term_id = ANY($2::uuid[]) GROUP BY term_id` },
+  ];
+
+  await Promise.all(
+    queries.map(async ({ key, sql }) => {
+      try {
+        const res = await pool.query(sql, [tenantId, termIds]);
+        for (const row of res.rows) {
+          if (row.term_id && map[row.term_id]) {
+            map[row.term_id][key] = Number(row.cnt) || 0;
+          }
+        }
+      } catch {
+        // Optional table or column may not exist in older schemas
+      }
+    })
+  );
+
+  return map;
+}
+
+async function getSingleTermLinkedCounts(
+  pool: NonNullable<ReturnType<typeof getPgPool>>,
+  tenantId: string,
+  termId: string
+): Promise<TermLinkedRecords> {
+  const map = await fetchLinkedCountsMap(pool, tenantId, [termId]);
+  return map[termId] || { ...EMPTY_LINKED_RECORDS };
+}
+
+async function checkTermOverlap(
+  pool: NonNullable<ReturnType<typeof getPgPool>>,
+  tenantId: string,
+  academicYearId: string,
+  startDate: string,
+  endDate: string,
+  excludeTermId?: string
+): Promise<string | null> {
+  const params: unknown[] = [tenantId, academicYearId, startDate, endDate];
+  let sql = `
+    SELECT name, start_date, end_date
+      FROM public.terms
+     WHERE tenant_id = $1
+       AND academic_year_id = $2
+       AND start_date <= $4::date
+       AND end_date >= $3::date
+  `;
+  if (excludeTermId) {
+    params.push(excludeTermId);
+    sql += ` AND id <> $5`;
+  }
+  sql += ` LIMIT 1`;
+
+  const res = await pool.query(sql, params);
+  if (res.rows[0]) {
+    const r = res.rows[0];
+    return `Dates overlap with "${r.name}" (${formatDt(r.start_date)} to ${formatDt(r.end_date)}).`;
+  }
+  return null;
+}
+
+// ─────────────────────────────────────────────────────────────
+// Academic Sessions (Years)
+// ─────────────────────────────────────────────────────────────
+
 export async function getAcademicSessions(tenantSlug: string): Promise<{
   success: boolean;
   data: AcademicSessionRecord[];
   error?: string;
 }> {
+  const auth = await requireRead(tenantSlug);
+  if (!auth.ok) {
+    return { success: false, data: [], error: auth.error };
+  }
+  const tenantId = auth.target.tenantId;
+
   try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    if (!tenantId) {
-      return { success: false, data: [], error: 'Tenant not found.' };
-    }
-
-    // 1. Try Supabase
-    let years: any[] | null = null;
-    let terms: any[] | null = null;
-    let studentCount = 540;
-
-    const { data: sbYears, error: yearsErr } = await supabaseAdmin
-      .from('academic_years')
-      .select('*')
-      .eq('tenant_id', tenantId)
-      .order('start_date', { ascending: false });
-
-    if (!yearsErr && sbYears) {
-      years = sbYears;
-      const yearIds = years.map((y) => y.id);
-      const { data: sbTerms } = await supabaseAdmin
-        .from('terms')
-        .select('*')
-        .in('academic_year_id', yearIds)
-        .order('sort_order', { ascending: true });
-      terms = sbTerms || [];
-    } else {
-      // Try PG Pool
-      const pool = getPgPool();
-      if (pool) {
-        const yrRes = await pool.query(
-          'SELECT * FROM academic_years WHERE tenant_id = $1 ORDER BY start_date DESC',
+    const pool = getPgPool();
+    if (pool) {
+      const [yrRes, termsRes, enrollRes] = await Promise.all([
+        pool.query(
+          `SELECT id, tenant_id, name, start_date, end_date, is_current
+             FROM public.academic_years
+            WHERE tenant_id = $1
+            ORDER BY start_date DESC`,
           [tenantId]
-        );
-        years = yrRes.rows;
-        if (years.length > 0) {
-          const tRes = await pool.query(
-            'SELECT * FROM terms WHERE tenant_id = $1 ORDER BY sort_order ASC',
+        ),
+        pool
+          .query(
+            `SELECT id, academic_year_id, name, start_date, end_date, is_current, sort_order, status, is_locked
+               FROM public.terms
+              WHERE tenant_id = $1
+              ORDER BY sort_order ASC, start_date ASC`,
             [tenantId]
-          );
-          terms = tRes.rows;
-        }
-      }
-    }
+          )
+          .catch(() =>
+            pool.query(
+              `SELECT id, academic_year_id, name, start_date, end_date, is_current, sort_order
+                 FROM public.terms
+                WHERE tenant_id = $1
+                ORDER BY sort_order ASC, start_date ASC`,
+              [tenantId]
+            )
+          ),
+        pool
+          .query(
+            `SELECT academic_year_id, COUNT(*)::int AS cnt
+               FROM public.class_enrollments
+              WHERE tenant_id = $1
+              GROUP BY academic_year_id`,
+            [tenantId]
+          )
+          .catch(() => ({ rows: [] as Array<{ academic_year_id: string; cnt: number }> })),
+      ]);
 
-    // If none exist, seed default years for this tenant
-    if (!years || years.length === 0) {
-      const defaultYear1 = {
-        tenant_id: tenantId,
-        name: '2025/2026',
-        start_date: '2025-09-01',
-        end_date: '2026-07-31',
-        is_current: true,
-      };
-      const defaultYear2 = {
-        tenant_id: tenantId,
-        name: '2026/2027',
-        start_date: '2026-09-01',
-        end_date: '2027-07-31',
-        is_current: false,
-      };
-
-      const pool = getPgPool();
-      if (pool) {
-        await pool.query(
-          `INSERT INTO academic_years (tenant_id, name, start_date, end_date, is_current)
-           VALUES ($1, $2, $3, $4, $5), ($1, $6, $7, $8, $9)
-           ON CONFLICT (tenant_id, name) DO NOTHING`,
-          [
-            tenantId,
-            defaultYear1.name, defaultYear1.start_date, defaultYear1.end_date, defaultYear1.is_current,
-            defaultYear2.name, defaultYear2.start_date, defaultYear2.end_date, defaultYear2.is_current,
-          ]
-        );
-        const yRows = (await pool.query('SELECT * FROM academic_years WHERE tenant_id = $1', [tenantId])).rows;
-        for (const yr of yRows) {
-          const startYear = parseInt(yr.name.split('/')[0]) || 2025;
-          const endYear = parseInt(yr.name.split('/')[1]) || startYear + 1;
-          await pool.query(
-            `INSERT INTO terms (tenant_id, academic_year_id, name, start_date, end_date, is_current, sort_order)
-             VALUES 
-               ($1, $2, 'First Term', '${startYear}-09-01', '${startYear}-12-20', ${yr.is_current}, 1),
-               ($1, $2, 'Second Term', '${endYear}-01-05', '${endYear}-04-10', false, 2),
-               ($1, $2, 'Third Term', '${endYear}-04-25', '${endYear}-07-20', false, 3)
-             ON CONFLICT (academic_year_id, name) DO NOTHING`,
-            [tenantId, yr.id]
-          );
-        }
+      const enrollMap = new Map<string, number>();
+      for (const r of enrollRes.rows) {
+        enrollMap.set(r.academic_year_id, Number(r.cnt) || 0);
       }
 
-      return getAcademicSessions(tenantSlug);
-    }
-
-    const formattedSessions: AcademicSessionRecord[] = years.map((y) => {
-      const yearTerms = (terms || []).filter((t) => t.academic_year_id === y.id);
-      
-      const formatDt = (d: any) => {
-        if (!d) return '';
-        if (typeof d === 'string') return d.split('T')[0];
-        if (d instanceof Date) return d.toISOString().split('T')[0];
-        return String(d);
-      };
-
-      return {
+      const formatted: AcademicSessionRecord[] = yrRes.rows.map((y) => ({
         id: y.id,
         tenant_id: y.tenant_id,
         name: y.name,
         start_date: formatDt(y.start_date),
         end_date: formatDt(y.end_date),
         is_current: !!y.is_current,
-        enrollment_count: y.is_current ? studentCount : Math.round(studentCount * 0.95),
-        terms: yearTerms.map((t) => ({
-          id: t.id,
-          name: t.name,
-          start_date: formatDt(t.start_date),
-          end_date: formatDt(t.end_date),
-          is_current: !!t.is_current,
-          sort_order: t.sort_order,
-        })),
-      };
-    });
-
-    return { success: true, data: formattedSessions };
-  } catch (err: any) {
-    console.error('getAcademicSessions error:', err);
-    return { success: false, data: [], error: err.message };
-  }
-}
-
-/**
- * Create a new academic session and its term dates with PG fallback.
- */
-export async function createAcademicSession(
-  tenantSlug: string,
-  payload: AcademicSessionPayload
-): Promise<{ success: boolean; session?: AcademicSessionRecord; error?: string }> {
-  try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    if (!tenantId) {
-      return { success: false, error: 'Tenant not found.' };
-    }
-
-    // Try direct PostgreSQL first for guaranteed zero-RLS execution
-    const pool = getPgPool();
-    if (pool) {
-      const trimmedName = payload.name.trim();
-
-      if (payload.isCurrent) {
-        await pool.query('UPDATE academic_years SET is_current = false WHERE tenant_id = $1', [tenantId]);
-      }
-
-      const yrRes = await pool.query(
-        `INSERT INTO academic_years (tenant_id, name, start_date, end_date, is_current)
-         VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (tenant_id, name) DO UPDATE SET
-           start_date = EXCLUDED.start_date,
-           end_date = EXCLUDED.end_date,
-           is_current = EXCLUDED.is_current,
-           updated_at = NOW()
-         RETURNING id`,
-        [tenantId, trimmedName, payload.startDate, payload.endDate, !!payload.isCurrent]
-      );
-
-      const targetId = yrRes.rows[0].id;
-
-      if (payload.terms && payload.terms.length > 0) {
-        for (let i = 0; i < payload.terms.length; i++) {
-          const t = payload.terms[i];
-          await pool.query(
-            `INSERT INTO terms (tenant_id, academic_year_id, name, start_date, end_date, is_current, sort_order)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)
-             ON CONFLICT (academic_year_id, name) DO UPDATE SET
-               start_date = EXCLUDED.start_date,
-               end_date = EXCLUDED.end_date,
-               is_current = EXCLUDED.is_current,
-               updated_at = NOW()`,
-            [tenantId, targetId, t.name, t.startDate, t.endDate, !!t.isCurrent || (payload.isCurrent && i === 0), i + 1]
-          );
-        }
-      }
-
-      revalidatePath(`/${tenantSlug}/admin/academics/years`);
-      revalidatePath(`/${tenantSlug}/admin/academics/terms`);
-      revalidatePath(`/${tenantSlug}/admin/academics`);
-      revalidatePath(`/${tenantSlug}/admin/settings`);
-
-      return { success: true };
-    }
-
-    // Supabase fallback
-    if (payload.isCurrent) {
-      await supabaseAdmin
-        .from('academic_years')
-        .update({ is_current: false })
-        .eq('tenant_id', tenantId);
-    }
-
-    const trimmedName = payload.name.trim();
-    const { data: existingYear } = await supabaseAdmin
-      .from('academic_years')
-      .select('id')
-      .eq('tenant_id', tenantId)
-      .eq('name', trimmedName)
-      .maybeSingle();
-
-    let targetYearId: string;
-
-    if (existingYear) {
-      targetYearId = existingYear.id;
-      await supabaseAdmin
-        .from('academic_years')
-        .update({
-          start_date: payload.startDate,
-          end_date: payload.endDate,
-          is_current: !!payload.isCurrent,
-        })
-        .eq('id', targetYearId);
-
-      await supabaseAdmin
-        .from('terms')
-        .delete()
-        .eq('academic_year_id', targetYearId);
-    } else {
-      const { data: newYear, error: insertErr } = await supabaseAdmin
-        .from('academic_years')
-        .insert({
-          tenant_id: tenantId,
-          name: trimmedName,
-          start_date: payload.startDate,
-          end_date: payload.endDate,
-          is_current: !!payload.isCurrent,
-        })
-        .select('*')
-        .single();
-
-      if (insertErr || !newYear) {
-        throw new Error(insertErr?.message || 'Failed to create academic year.');
-      }
-
-      targetYearId = newYear.id;
-    }
-
-    if (payload.terms && payload.terms.length > 0) {
-      const termRows = payload.terms.map((t, idx) => ({
-        tenant_id: tenantId,
-        academic_year_id: targetYearId,
-        name: t.name,
-        start_date: t.startDate,
-        end_date: t.endDate,
-        is_current: !!t.isCurrent || (payload.isCurrent && idx === 0),
-        sort_order: idx + 1,
-      }));
-
-      await supabaseAdmin.from('terms').insert(termRows);
-    }
-
-    revalidatePath(`/${tenantSlug}/admin/academics/years`);
-    revalidatePath(`/${tenantSlug}/admin/academics/terms`);
-    revalidatePath(`/${tenantSlug}/admin/academics`);
-    revalidatePath(`/${tenantSlug}/admin/settings`);
-
-    return { success: true };
-  } catch (err: any) {
-    console.error('createAcademicSession error:', err);
-    return { success: false, error: err.message };
-  }
-}
-
-/**
- * Update an existing academic session and its terms.
- */
-export async function updateAcademicSession(
-  tenantSlug: string,
-  sessionId: string,
-  payload: AcademicSessionPayload
-): Promise<{ success: boolean; error?: string }> {
-  try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    if (!tenantId) {
-      return { success: false, error: 'Tenant not found.' };
-    }
-
-    const pool = getPgPool();
-    if (pool) {
-      if (payload.isCurrent) {
-        await pool.query('UPDATE academic_years SET is_current = false WHERE tenant_id = $1', [tenantId]);
-      }
-
-      await pool.query(
-        `UPDATE academic_years
-         SET name = $1, start_date = $2, end_date = $3, is_current = $4, updated_at = NOW()
-         WHERE id = $5 AND tenant_id = $6`,
-        [payload.name.trim(), payload.startDate, payload.endDate, !!payload.isCurrent, sessionId, tenantId]
-      );
-
-
-      if (payload.terms && payload.terms.length > 0) {
-        for (let i = 0; i < payload.terms.length; i++) {
-          const t = payload.terms[i];
-          await pool.query(
-            `INSERT INTO terms (tenant_id, academic_year_id, name, start_date, end_date, is_current, sort_order)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)
-             ON CONFLICT (academic_year_id, name) DO UPDATE SET
-               start_date = EXCLUDED.start_date,
-               end_date = EXCLUDED.end_date,
-               is_current = EXCLUDED.is_current,
-               sort_order = EXCLUDED.sort_order,
-               updated_at = NOW()`,
-            [tenantId, sessionId, t.name, t.startDate, t.endDate, !!t.isCurrent, i + 1]
-          );
-        }
-      }
-
-      revalidatePath(`/${tenantSlug}/admin/academics/years`);
-      revalidatePath(`/${tenantSlug}/admin/academics/terms`);
-      revalidatePath(`/${tenantSlug}/admin/academics`);
-      revalidatePath(`/${tenantSlug}/admin/settings`);
-
-      return { success: true };
-    }
-
-    if (payload.isCurrent) {
-      await supabaseAdmin
-        .from('academic_years')
-        .update({ is_current: false })
-        .eq('tenant_id', tenantId);
-    }
-
-    const { error: yrErr } = await supabaseAdmin
-      .from('academic_years')
-      .update({
-        name: payload.name.trim(),
-        start_date: payload.startDate,
-        end_date: payload.endDate,
-        is_current: !!payload.isCurrent,
-      })
-      .eq('id', sessionId)
-      .eq('tenant_id', tenantId);
-
-    if (yrErr) {
-      return { success: false, error: yrErr.message };
-    }
-
-    if (payload.terms && payload.terms.length > 0) {
-      const termRows = payload.terms.map((t, idx) => ({
-        tenant_id: tenantId,
-        academic_year_id: sessionId,
-        name: t.name,
-        start_date: t.startDate,
-        end_date: t.endDate,
-        is_current: !!t.isCurrent,
-        sort_order: idx + 1,
-      }));
-
-      await supabaseAdmin.from('terms').upsert(termRows, { onConflict: 'academic_year_id, name' });
-    }
-
-    revalidatePath(`/${tenantSlug}/admin/academics/years`);
-    revalidatePath(`/${tenantSlug}/admin/academics/terms`);
-    revalidatePath(`/${tenantSlug}/admin/academics`);
-    revalidatePath(`/${tenantSlug}/admin/settings`);
-
-    return { success: true };
-  } catch (err: any) {
-    console.error('updateAcademicSession error:', err);
-    return { success: false, error: err.message };
-  }
-}
-
-/**
- * Delete an academic session.
- */
-export async function deleteAcademicSession(
-  tenantSlug: string,
-  sessionId: string
-): Promise<{ success: boolean; error?: string }> {
-  try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    if (!tenantId) {
-      return { success: false, error: 'Tenant not found.' };
-    }
-
-    const pool = getPgPool();
-    if (pool) {
-      await pool.query('DELETE FROM academic_years WHERE id = $1 AND tenant_id = $2', [sessionId, tenantId]);
-      revalidatePath(`/${tenantSlug}/admin/academics/years`);
-      revalidatePath(`/${tenantSlug}/admin/academics/terms`);
-      revalidatePath(`/${tenantSlug}/admin/academics`);
-      revalidatePath(`/${tenantSlug}/admin/settings`);
-      return { success: true };
-    }
-
-    const { error } = await supabaseAdmin
-      .from('academic_years')
-      .delete()
-      .eq('id', sessionId)
-      .eq('tenant_id', tenantId);
-
-    if (error) {
-      return { success: false, error: error.message };
-    }
-
-    revalidatePath(`/${tenantSlug}/admin/academics/years`);
-    revalidatePath(`/${tenantSlug}/admin/academics/terms`);
-    revalidatePath(`/${tenantSlug}/admin/academics`);
-    revalidatePath(`/${tenantSlug}/admin/settings`);
-
-    return { success: true };
-  } catch (err: any) {
-    console.error('deleteAcademicSession error:', err);
-    return { success: false, error: err.message };
-  }
-}
-
-/**
- * Set an academic session as active/current.
- */
-export async function setActiveAcademicSession(
-  tenantSlug: string,
-  sessionId: string
-): Promise<{ success: boolean; error?: string }> {
-  try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    if (!tenantId) {
-      return { success: false, error: 'Tenant not found.' };
-    }
-
-    const pool = getPgPool();
-    if (pool) {
-      await pool.query('UPDATE academic_years SET is_current = false WHERE tenant_id = $1', [tenantId]);
-      await pool.query('UPDATE academic_years SET is_current = true WHERE id = $1 AND tenant_id = $2', [sessionId, tenantId]);
-      revalidatePath(`/${tenantSlug}/admin/academics/years`);
-      revalidatePath(`/${tenantSlug}/admin/academics/terms`);
-      revalidatePath(`/${tenantSlug}/admin/academics`);
-      revalidatePath(`/${tenantSlug}/admin/settings`);
-      return { success: true };
-    }
-
-    await supabaseAdmin
-      .from('academic_years')
-      .update({ is_current: false })
-      .eq('tenant_id', tenantId);
-
-    const { error } = await supabaseAdmin
-      .from('academic_years')
-      .update({ is_current: true })
-      .eq('id', sessionId)
-      .eq('tenant_id', tenantId);
-
-    if (error) {
-      return { success: false, error: error.message };
-    }
-
-    revalidatePath(`/${tenantSlug}/admin/academics/years`);
-    revalidatePath(`/${tenantSlug}/admin/academics/terms`);
-    revalidatePath(`/${tenantSlug}/admin/academics`);
-    revalidatePath(`/${tenantSlug}/admin/settings`);
-
-    return { success: true };
-  } catch (err: any) {
-    console.error('setActiveAcademicSession error:', err);
-    return { success: false, error: err.message };
-  }
-}
-
-/**
- * Fetch all terms with parent year name for a tenant.
- */
-export async function getAllTerms(
-  tenantSlug: string,
-  academicYearId?: string
-): Promise<{ success: boolean; data: DetailedTermRecord[]; error?: string }> {
-  try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    if (!tenantId) {
-      return { success: false, data: [], error: 'Tenant not found.' };
-    }
-
-    const pool = getPgPool();
-    if (pool) {
-      let queryStr = `
-        SELECT t.id, t.tenant_id, t.academic_year_id, t.name, t.start_date, t.end_date, t.is_current, t.sort_order,
-               ay.name as academic_year_name
-        FROM terms t
-        LEFT JOIN academic_years ay ON t.academic_year_id = ay.id
-        WHERE t.tenant_id = $1
-      `;
-      const params: any[] = [tenantId];
-      if (academicYearId) {
-        queryStr += ' AND t.academic_year_id = $2';
-        params.push(academicYearId);
-      }
-      queryStr += ' ORDER BY t.start_date DESC';
-
-      const res = await pool.query(queryStr, params);
-      const formatted: DetailedTermRecord[] = res.rows.map((t: any) => ({
-        id: t.id,
-        tenant_id: t.tenant_id,
-        academic_year_id: t.academic_year_id,
-        academic_year_name: t.academic_year_name || 'Unknown Session',
-        name: t.name,
-        start_date: formatDt(t.start_date),
-        end_date: formatDt(t.end_date),
-        is_current: !!t.is_current,
-        sort_order: t.sort_order || 1,
+        enrollment_count: enrollMap.get(y.id) ?? 0,
+        terms: termsRes.rows
+          .filter((t) => t.academic_year_id === y.id)
+          .map((t) => {
+            const isLocked = Boolean(t.is_locked);
+            const isCurrent = Boolean(t.is_current);
+            return {
+              id: t.id,
+              name: t.name,
+              start_date: formatDt(t.start_date),
+              end_date: formatDt(t.end_date),
+              is_current: isCurrent,
+              status: normalizeTermStatus(t.status, isCurrent, isLocked),
+              is_locked: isLocked,
+              sort_order: Number(t.sort_order) || 1,
+            };
+          }),
       }));
 
       return { success: true, data: formatted };
     }
 
-    let query = supabaseAdmin
+    // Authenticated Supabase RLS fallback
+    const { data: years, error: yearsErr } = await auth.supabase
+      .from('academic_years')
+      .select('id, tenant_id, name, start_date, end_date, is_current')
+      .eq('tenant_id', tenantId)
+      .order('start_date', { ascending: false });
+
+    if (yearsErr) {
+      return { success: false, data: [], error: yearsErr.message };
+    }
+
+    const yearRows = (years || []) as Array<Record<string, unknown>>;
+    const yearIds = yearRows.map((y) => String(y.id));
+    let termRows: Array<Record<string, unknown>> = [];
+
+    if (yearIds.length > 0) {
+      const { data: tData } = await auth.supabase
+        .from('terms')
+        .select('id, academic_year_id, name, start_date, end_date, is_current, sort_order')
+        .eq('tenant_id', tenantId)
+        .in('academic_year_id', yearIds)
+        .order('sort_order', { ascending: true });
+      termRows = (tData || []) as Array<Record<string, unknown>>;
+    }
+
+    const formatted: AcademicSessionRecord[] = yearRows.map((y) => ({
+      id: String(y.id),
+      tenant_id: String(y.tenant_id),
+      name: String(y.name),
+      start_date: formatDt(y.start_date),
+      end_date: formatDt(y.end_date),
+      is_current: Boolean(y.is_current),
+      enrollment_count: 0,
+      terms: termRows
+        .filter((t) => t.academic_year_id === y.id)
+        .map((t) => {
+          const isCurrent = Boolean(t.is_current);
+          return {
+            id: String(t.id),
+            name: String(t.name),
+            start_date: formatDt(t.start_date),
+            end_date: formatDt(t.end_date),
+            is_current: isCurrent,
+            status: normalizeTermStatus(undefined, isCurrent, false),
+            is_locked: false,
+            sort_order: Number(t.sort_order) || 1,
+          };
+        }),
+    }));
+
+    return { success: true, data: formatted };
+  } catch (err: unknown) {
+    console.error('getAcademicSessions error:', err);
+    return {
+      success: false,
+      data: [],
+      error: err instanceof Error ? err.message : 'Failed to load academic sessions.',
+    };
+  }
+}
+
+export async function createAcademicSession(
+  tenantSlug: string,
+  payload: AcademicSessionPayload
+): Promise<{ success: boolean; session?: AcademicSessionRecord; error?: string }> {
+  const auth = await requireManage(tenantSlug);
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const tenantId = auth.target.tenantId;
+  const trimmedName = (payload.name || '').trim();
+  if (!trimmedName) return { success: false, error: 'Academic session name is required.' };
+  if (!isValidDateStr(payload.startDate) || !isValidDateStr(payload.endDate)) {
+    return { success: false, error: 'Please provide valid session start and end dates.' };
+  }
+  if (payload.endDate < payload.startDate) {
+    return { success: false, error: 'Session end date cannot be earlier than start date.' };
+  }
+
+  for (const t of payload.terms || []) {
+    const errMsg = validateTermWindows({
+      name: t.name,
+      startDate: t.startDate,
+      endDate: t.endDate,
+      yearStart: payload.startDate,
+      yearEnd: payload.endDate,
+    });
+    if (errMsg) return { success: false, error: errMsg };
+  }
+
+  const pool = getPgPool();
+  if (!pool) return { success: false, error: 'Database pool unavailable.' };
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    if (payload.isCurrent) {
+      await client.query(`UPDATE public.academic_years SET is_current = false WHERE tenant_id = $1`, [tenantId]);
+    }
+
+    const yrRes = await client.query(
+      `INSERT INTO public.academic_years (tenant_id, name, start_date, end_date, is_current)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (tenant_id, name) DO UPDATE SET
+         start_date = EXCLUDED.start_date,
+         end_date = EXCLUDED.end_date,
+         is_current = EXCLUDED.is_current,
+         updated_at = NOW()
+       RETURNING id`,
+      [tenantId, trimmedName, payload.startDate, payload.endDate, !!payload.isCurrent]
+    );
+    const targetId = yrRes.rows[0].id as string;
+
+    if (payload.terms && payload.terms.length > 0) {
+      const wantsCurrent = payload.terms.some((t, i) => Boolean(t.isCurrent) || (Boolean(payload.isCurrent) && i === 0));
+      if (wantsCurrent) {
+        await client.query(`UPDATE public.terms SET is_current = false WHERE tenant_id = $1`, [tenantId]);
+      }
+
+      for (let i = 0; i < payload.terms.length; i++) {
+        const t = payload.terms[i];
+        const isCurrent = Boolean(t.isCurrent) || (Boolean(payload.isCurrent) && i === 0 && !payload.terms.some(x => x.isCurrent));
+        await client.query(
+          `INSERT INTO public.terms (tenant_id, academic_year_id, name, start_date, end_date, is_current, sort_order)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
+           ON CONFLICT (academic_year_id, name) DO UPDATE SET
+             start_date = EXCLUDED.start_date,
+             end_date = EXCLUDED.end_date,
+             is_current = EXCLUDED.is_current,
+             sort_order = EXCLUDED.sort_order,
+             updated_at = NOW()`,
+          [tenantId, targetId, t.name.trim(), t.startDate, t.endDate, isCurrent, t.sortOrder || i + 1]
+        );
+      }
+    }
+
+    await client.query('COMMIT');
+    await logAcademicAudit(pool, tenantId, auth.user.id, 'session.saved', 'academic_years', targetId, {
+      name: trimmedName,
+      start_date: payload.startDate,
+      end_date: payload.endDate,
+      is_current: Boolean(payload.isCurrent),
+    });
+
+    revalidateAcademicPaths(tenantSlug);
+    return { success: true };
+  } catch (err: unknown) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    console.error('createAcademicSession error:', err);
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to create academic session.',
+    };
+  } finally {
+    client.release();
+  }
+}
+
+export async function updateAcademicSession(
+  tenantSlug: string,
+  sessionId: string,
+  payload: AcademicSessionPayload
+): Promise<{ success: boolean; error?: string }> {
+  const auth = await requireManage(tenantSlug);
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const tenantId = auth.target.tenantId;
+  if (!isValidUuid(sessionId)) return { success: false, error: 'Invalid academic session ID.' };
+
+  const trimmedName = (payload.name || '').trim();
+  if (!trimmedName) return { success: false, error: 'Academic session name is required.' };
+  if (!isValidDateStr(payload.startDate) || !isValidDateStr(payload.endDate)) {
+    return { success: false, error: 'Please provide valid session start and end dates.' };
+  }
+  if (payload.endDate < payload.startDate) {
+    return { success: false, error: 'Session end date cannot be earlier than start date.' };
+  }
+
+  for (const t of payload.terms || []) {
+    const errMsg = validateTermWindows({
+      name: t.name,
+      startDate: t.startDate,
+      endDate: t.endDate,
+      yearStart: payload.startDate,
+      yearEnd: payload.endDate,
+    });
+    if (errMsg) return { success: false, error: errMsg };
+  }
+
+  const pool = getPgPool();
+  if (!pool) return { success: false, error: 'Database pool unavailable.' };
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const ownRes = await client.query(
+      `SELECT id FROM public.academic_years WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+      [sessionId, tenantId]
+    );
+    if (ownRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return { success: false, error: 'Academic session not found.' };
+    }
+
+    if (payload.isCurrent) {
+      await client.query(`UPDATE public.academic_years SET is_current = false WHERE tenant_id = $1`, [tenantId]);
+    }
+
+    await client.query(
+      `UPDATE public.academic_years
+          SET name = $1, start_date = $2, end_date = $3, is_current = $4, updated_at = NOW()
+        WHERE id = $5 AND tenant_id = $6`,
+      [trimmedName, payload.startDate, payload.endDate, !!payload.isCurrent, sessionId, tenantId]
+    );
+
+    if (payload.terms && payload.terms.length > 0) {
+      if (payload.terms.some(t => Boolean(t.isCurrent))) {
+        await client.query(`UPDATE public.terms SET is_current = false WHERE tenant_id = $1`, [tenantId]);
+      }
+
+      for (let i = 0; i < payload.terms.length; i++) {
+        const t = payload.terms[i];
+        await client.query(
+          `INSERT INTO public.terms (tenant_id, academic_year_id, name, start_date, end_date, is_current, sort_order)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
+           ON CONFLICT (academic_year_id, name) DO UPDATE SET
+             start_date = EXCLUDED.start_date,
+             end_date = EXCLUDED.end_date,
+             is_current = EXCLUDED.is_current,
+             sort_order = EXCLUDED.sort_order,
+             updated_at = NOW()`,
+          [tenantId, sessionId, t.name.trim(), t.startDate, t.endDate, Boolean(t.isCurrent), t.sortOrder || i + 1]
+        );
+      }
+    }
+
+    await client.query('COMMIT');
+    await logAcademicAudit(pool, tenantId, auth.user.id, 'session.updated', 'academic_years', sessionId, {
+      name: trimmedName,
+      start_date: payload.startDate,
+      end_date: payload.endDate,
+      is_current: Boolean(payload.isCurrent),
+    });
+
+    revalidateAcademicPaths(tenantSlug);
+    return { success: true };
+  } catch (err: unknown) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    console.error('updateAcademicSession error:', err);
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to update academic session.',
+    };
+  } finally {
+    client.release();
+  }
+}
+
+export async function deleteAcademicSession(
+  tenantSlug: string,
+  sessionId: string
+): Promise<{ success: boolean; error?: string }> {
+  const auth = await requireManage(tenantSlug);
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const tenantId = auth.target.tenantId;
+  if (!isValidUuid(sessionId)) return { success: false, error: 'Invalid academic session ID.' };
+
+  const pool = getPgPool();
+  if (!pool) return { success: false, error: 'Database pool unavailable.' };
+
+  try {
+    const termsRes = await pool.query(
+      `SELECT id FROM public.terms WHERE tenant_id = $1 AND academic_year_id = $2`,
+      [tenantId, sessionId]
+    );
+    const termIds = termsRes.rows.map(r => String(r.id));
+    if (termIds.length > 0) {
+      const countsMap = await fetchLinkedCountsMap(pool, tenantId, termIds);
+      const totals = Object.values(countsMap).reduce(
+        (acc, c) => ({
+          grades: acc.grades + c.grades,
+          fee_invoices: acc.fee_invoices + c.fee_invoices,
+          term_offerings: acc.term_offerings + c.term_offerings,
+          exam_sessions: acc.exam_sessions + c.exam_sessions,
+        }),
+        { grades: 0, fee_invoices: 0, term_offerings: 0, exam_sessions: 0 }
+      );
+      if (totals.grades + totals.fee_invoices + totals.term_offerings + totals.exam_sessions > 0) {
+        return {
+          success: false,
+          error:
+            'Cannot delete this session because its terms have linked grades, fee invoices, offerings, or exam sessions.',
+        };
+      }
+    }
+
+    const del = await pool.query(
+      `DELETE FROM public.academic_years WHERE id = $1 AND tenant_id = $2 RETURNING name`,
+      [sessionId, tenantId]
+    );
+    if (del.rows.length === 0) {
+      return { success: false, error: 'Academic session not found.' };
+    }
+
+    await logAcademicAudit(pool, tenantId, auth.user.id, 'session.deleted', 'academic_years', sessionId, {
+      name: del.rows[0].name,
+    });
+
+    revalidateAcademicPaths(tenantSlug);
+    return { success: true };
+  } catch (err: unknown) {
+    console.error('deleteAcademicSession error:', err);
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to delete academic session.',
+    };
+  }
+}
+
+export async function setActiveAcademicSession(
+  tenantSlug: string,
+  sessionId: string
+): Promise<{ success: boolean; error?: string }> {
+  const auth = await requireManage(tenantSlug);
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const tenantId = auth.target.tenantId;
+  if (!isValidUuid(sessionId)) return { success: false, error: 'Invalid academic session ID.' };
+
+  const pool = getPgPool();
+  if (!pool) return { success: false, error: 'Database pool unavailable.' };
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const ownRes = await client.query(
+      `SELECT name FROM public.academic_years WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+      [sessionId, tenantId]
+    );
+    if (ownRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return { success: false, error: 'Academic session not found.' };
+    }
+
+    await client.query(`UPDATE public.academic_years SET is_current = false WHERE tenant_id = $1`, [tenantId]);
+    await client.query(`UPDATE public.academic_years SET is_current = true, updated_at = NOW() WHERE id = $1 AND tenant_id = $2`, [
+      sessionId,
+      tenantId,
+    ]);
+    await client.query('COMMIT');
+
+    await logAcademicAudit(pool, tenantId, auth.user.id, 'session.activated', 'academic_years', sessionId, {
+      name: ownRes.rows[0].name,
+    });
+
+    revalidateAcademicPaths(tenantSlug);
+    return { success: true };
+  } catch (err: unknown) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    console.error('setActiveAcademicSession error:', err);
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to activate academic session.',
+    };
+  } finally {
+    client.release();
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// Terms Management
+// ─────────────────────────────────────────────────────────────
+
+export async function getAllTerms(
+  tenantSlug: string,
+  academicYearId?: string
+): Promise<{
+  success: boolean;
+  data: DetailedTermRecord[];
+  migrationNotice?: string;
+  error?: string;
+}> {
+  const auth = await requireRead(tenantSlug);
+  if (!auth.ok) {
+    return { success: false, data: [], error: auth.error };
+  }
+  const tenantId = auth.target.tenantId;
+  const filterYearId = academicYearId && isValidUuid(academicYearId) ? academicYearId.trim() : null;
+
+  try {
+    const pool = getPgPool();
+    if (pool) {
+      let hasExtendedCols = true;
+      let rows: Array<Record<string, unknown>> = [];
+
+      const params: unknown[] = [tenantId];
+      const yearClause = filterYearId ? ` AND t.academic_year_id = $2` : '';
+      if (filterYearId) params.push(filterYearId);
+
+      try {
+        const res = await pool.query(
+          `SELECT t.id, t.tenant_id, t.academic_year_id, t.name, t.start_date, t.end_date,
+                  t.is_current, t.sort_order, t.status,
+                  t.midterm_break_start, t.midterm_break_end,
+                  t.exam_window_start, t.exam_window_end,
+                  t.mark_entry_open_date, t.mark_entry_deadline,
+                  t.is_locked, t.locked_at, t.notes,
+                  ay.name AS academic_year_name,
+                  ay.start_date AS academic_year_start_date,
+                  ay.end_date AS academic_year_end_date
+             FROM public.terms t
+             LEFT JOIN public.academic_years ay ON t.academic_year_id = ay.id AND ay.tenant_id = t.tenant_id
+            WHERE t.tenant_id = $1${yearClause}
+            ORDER BY ay.start_date DESC NULLS LAST, t.sort_order ASC, t.start_date ASC`,
+          params
+        );
+        rows = res.rows;
+      } catch (err) {
+        if (!isMissingSchemaError(err)) throw err;
+        hasExtendedCols = false;
+        const res = await pool.query(
+          `SELECT t.id, t.tenant_id, t.academic_year_id, t.name, t.start_date, t.end_date,
+                  t.is_current, t.sort_order,
+                  ay.name AS academic_year_name,
+                  ay.start_date AS academic_year_start_date,
+                  ay.end_date AS academic_year_end_date
+             FROM public.terms t
+             LEFT JOIN public.academic_years ay ON t.academic_year_id = ay.id AND ay.tenant_id = t.tenant_id
+            WHERE t.tenant_id = $1${yearClause}
+            ORDER BY ay.start_date DESC NULLS LAST, t.sort_order ASC, t.start_date ASC`,
+          params
+        );
+        rows = res.rows;
+      }
+
+      const termIds = rows.map((r) => String(r.id));
+      const linkedMap = await fetchLinkedCountsMap(pool, tenantId, termIds);
+
+      const formatted: DetailedTermRecord[] = rows.map((t) => {
+        const isCurrent = Boolean(t.is_current);
+        const isLocked = Boolean(t.is_locked);
+        const id = String(t.id);
+        return {
+          id,
+          tenant_id: String(t.tenant_id),
+          academic_year_id: String(t.academic_year_id),
+          academic_year_name: String(t.academic_year_name || 'Unknown Session'),
+          academic_year_start_date: formatDt(t.academic_year_start_date),
+          academic_year_end_date: formatDt(t.academic_year_end_date),
+          name: String(t.name),
+          start_date: formatDt(t.start_date),
+          end_date: formatDt(t.end_date),
+          is_current: isCurrent,
+          sort_order: Number(t.sort_order) || 1,
+          status: normalizeTermStatus(t.status, isCurrent, isLocked),
+          midterm_break_start: formatNullableDt(t.midterm_break_start),
+          midterm_break_end: formatNullableDt(t.midterm_break_end),
+          exam_window_start: formatNullableDt(t.exam_window_start),
+          exam_window_end: formatNullableDt(t.exam_window_end),
+          mark_entry_open_date: formatNullableDt(t.mark_entry_open_date),
+          mark_entry_deadline: formatNullableDt(t.mark_entry_deadline),
+          is_locked: isLocked,
+          locked_at: formatNullableIso(t.locked_at),
+          notes: t.notes ? String(t.notes) : null,
+          linked_records: linkedMap[id] || { ...EMPTY_LINKED_RECORDS },
+        };
+      });
+
+      return {
+        success: true,
+        data: formatted,
+        migrationNotice: hasExtendedCols ? undefined : MIGRATION_HINT,
+      };
+    }
+
+    // Authenticated Supabase RLS fallback
+    let query = auth.supabase
       .from('terms')
-      .select('id, tenant_id, academic_year_id, name, start_date, end_date, is_current, sort_order, academic_years(name)')
+      .select('id, tenant_id, academic_year_id, name, start_date, end_date, is_current, sort_order, academic_years(name, start_date, end_date)')
       .eq('tenant_id', tenantId);
 
-    if (academicYearId) {
-      query = query.eq('academic_year_id', academicYearId);
+    if (filterYearId) {
+      query = query.eq('academic_year_id', filterYearId);
     }
 
     const { data: terms, error } = await query.order('start_date', { ascending: false });
-
     if (error) {
       return { success: false, data: [], error: error.message };
     }
 
-    const formatted: DetailedTermRecord[] = (terms || []).map((t: any) => ({
-      id: t.id,
-      tenant_id: t.tenant_id,
-      academic_year_id: t.academic_year_id,
-      academic_year_name: t.academic_years?.name || 'Unknown Session',
-      name: t.name,
-      start_date: formatDt(t.start_date),
-      end_date: formatDt(t.end_date),
-      is_current: !!t.is_current,
-      sort_order: t.sort_order || 1,
-    }));
-
-    return { success: true, data: formatted };
-  } catch (err: any) {
-    console.error('getAllTerms error:', err);
-    return { success: false, data: [], error: err.message };
-  }
-}
-
-/**
- * Create a new term within an academic session.
- */
-export async function createSingleTerm(
-  tenantSlug: string,
-  payload: {
-    academicYearId: string;
-    name: string;
-    startDate: string;
-    endDate: string;
-    isCurrent?: boolean;
-    sortOrder?: number;
-  }
-): Promise<{ success: boolean; error?: string }> {
-  try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    if (!tenantId) {
-      return { success: false, error: 'Tenant not found.' };
-    }
-
-    const pool = getPgPool();
-    if (pool) {
-      if (payload.isCurrent) {
-        await pool.query('UPDATE terms SET is_current = false WHERE tenant_id = $1', [tenantId]);
-      }
-      await pool.query(
-        `INSERT INTO terms (tenant_id, academic_year_id, name, start_date, end_date, is_current, sort_order)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
-         ON CONFLICT (academic_year_id, name) DO UPDATE SET
-           start_date = EXCLUDED.start_date,
-           end_date = EXCLUDED.end_date,
-           is_current = EXCLUDED.is_current`,
-        [tenantId, payload.academicYearId, payload.name.trim(), payload.startDate, payload.endDate, !!payload.isCurrent, payload.sortOrder || 1]
-      );
-      revalidatePath(`/${tenantSlug}/admin/academics/terms`);
-      revalidatePath(`/${tenantSlug}/admin/academics/years`);
-      revalidatePath(`/${tenantSlug}/admin/settings`);
-      revalidatePath(`/${tenantSlug}/admin/academics`);
-      return { success: true };
-    }
-
-    if (payload.isCurrent) {
-      await supabaseAdmin
-        .from('terms')
-        .update({ is_current: false })
-        .eq('tenant_id', tenantId);
-    }
-
-    const { error } = await supabaseAdmin.from('terms').insert({
-      tenant_id: tenantId,
-      academic_year_id: payload.academicYearId,
-      name: payload.name.trim(),
-      start_date: payload.startDate,
-      end_date: payload.endDate,
-      is_current: !!payload.isCurrent,
-      sort_order: payload.sortOrder || 1,
+    const formatted: DetailedTermRecord[] = ((terms || []) as Array<Record<string, unknown>>).map((t) => {
+      const yr = (t.academic_years as { name?: string; start_date?: string; end_date?: string } | null) || null;
+      const isCurrent = Boolean(t.is_current);
+      return {
+        id: String(t.id),
+        tenant_id: String(t.tenant_id),
+        academic_year_id: String(t.academic_year_id),
+        academic_year_name: yr?.name || 'Unknown Session',
+        academic_year_start_date: formatDt(yr?.start_date),
+        academic_year_end_date: formatDt(yr?.end_date),
+        name: String(t.name),
+        start_date: formatDt(t.start_date),
+        end_date: formatDt(t.end_date),
+        is_current: isCurrent,
+        sort_order: Number(t.sort_order) || 1,
+        status: normalizeTermStatus(undefined, isCurrent, false),
+        midterm_break_start: null,
+        midterm_break_end: null,
+        exam_window_start: null,
+        exam_window_end: null,
+        mark_entry_open_date: null,
+        mark_entry_deadline: null,
+        is_locked: false,
+        locked_at: null,
+        notes: null,
+        linked_records: { ...EMPTY_LINKED_RECORDS },
+      };
     });
 
-    if (error) {
-      return { success: false, error: error.message };
-    }
-
-    revalidatePath(`/${tenantSlug}/admin/academics/terms`);
-    revalidatePath(`/${tenantSlug}/admin/academics/years`);
-    revalidatePath(`/${tenantSlug}/admin/settings`);
-    revalidatePath(`/${tenantSlug}/admin/academics`);
-
-    return { success: true };
-  } catch (err: any) {
-    console.error('createSingleTerm error:', err);
-    return { success: false, error: err.message };
+    return { success: true, data: formatted };
+  } catch (err: unknown) {
+    console.error('getAllTerms error:', err);
+    return {
+      success: false,
+      data: [],
+      error: err instanceof Error ? err.message : 'Failed to load academic terms.',
+    };
   }
 }
 
-/**
- * Update an existing term.
- */
+export async function createSingleTerm(
+  tenantSlug: string,
+  payload: SingleTermInput
+): Promise<{ success: boolean; error?: string; migrationNotice?: string }> {
+  const auth = await requireManage(tenantSlug);
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const tenantId = auth.target.tenantId;
+  if (!isValidUuid(payload.academicYearId)) {
+    return { success: false, error: 'Please select a valid parent academic session.' };
+  }
+
+  const pool = getPgPool();
+  if (!pool) return { success: false, error: 'Database pool unavailable.' };
+
+  const client = await pool.connect();
+  try {
+    // 1. Verify parent academic year belongs to this tenant
+    const yrRes = await client.query(
+      `SELECT id, name, start_date, end_date
+         FROM public.academic_years
+        WHERE id = $1 AND tenant_id = $2
+        LIMIT 1`,
+      [payload.academicYearId, tenantId]
+    );
+    if (yrRes.rows.length === 0) {
+      return { success: false, error: 'Selected academic session was not found for this school.' };
+    }
+    const yearRow = yrRes.rows[0];
+    const yearStart = formatDt(yearRow.start_date);
+    const yearEnd = formatDt(yearRow.end_date);
+
+    // 2. Validate dates & schedule windows
+    const validationErr = validateTermWindows({
+      name: payload.name,
+      startDate: payload.startDate,
+      endDate: payload.endDate,
+      yearStart,
+      yearEnd,
+      midtermBreakStart: payload.midtermBreakStart,
+      midtermBreakEnd: payload.midtermBreakEnd,
+      examWindowStart: payload.examWindowStart,
+      examWindowEnd: payload.examWindowEnd,
+      markEntryOpenDate: payload.markEntryOpenDate,
+      markEntryDeadline: payload.markEntryDeadline,
+    });
+    if (validationErr) return { success: false, error: validationErr };
+
+    const trimmedName = payload.name.trim();
+
+    // 3. Reject duplicate term name in the same session (no silent overwrite)
+    const dupRes = await client.query(
+      `SELECT id FROM public.terms
+        WHERE tenant_id = $1 AND academic_year_id = $2 AND LOWER(name) = LOWER($3)
+        LIMIT 1`,
+      [tenantId, payload.academicYearId, trimmedName]
+    );
+    if (dupRes.rows.length > 0) {
+      return {
+        success: false,
+        error: `A term named "${trimmedName}" already exists in ${yearRow.name}. Edit the existing term instead.`,
+      };
+    }
+
+    // 4. Reject overlapping term dates in the same session
+    const overlapErr = await checkTermOverlap(pool, tenantId, payload.academicYearId, payload.startDate, payload.endDate);
+    if (overlapErr) return { success: false, error: overlapErr };
+
+    // 5. Compute default next sort_order if omitted
+    let sortOrder = Number(payload.sortOrder);
+    if (!Number.isInteger(sortOrder) || sortOrder < 1) {
+      const ordRes = await client.query(
+        `SELECT COALESCE(MAX(sort_order), 0)::int + 1 AS next_order
+           FROM public.terms
+          WHERE tenant_id = $1 AND academic_year_id = $2`,
+        [tenantId, payload.academicYearId]
+      );
+      sortOrder = Number(ordRes.rows[0]?.next_order) || 1;
+    }
+
+    const isCurrent = Boolean(payload.isCurrent);
+    const status: TermStatus = isCurrent
+      ? 'active'
+      : payload.status && payload.status !== 'locked'
+        ? payload.status
+        : 'upcoming';
+
+    await client.query('BEGIN');
+
+    if (isCurrent) {
+      await client.query(`UPDATE public.terms SET is_current = false WHERE tenant_id = $1`, [tenantId]);
+      await client.query(`UPDATE public.academic_years SET is_current = false WHERE tenant_id = $1`, [tenantId]);
+      await client.query(`UPDATE public.academic_years SET is_current = true, updated_at = NOW() WHERE id = $1 AND tenant_id = $2`, [
+        payload.academicYearId,
+        tenantId,
+      ]);
+    }
+
+    let createdId: string | null = null;
+    let migrationNotice: string | undefined;
+
+    try {
+      const ins = await client.query(
+        `INSERT INTO public.terms (
+           tenant_id, academic_year_id, name, start_date, end_date,
+           is_current, sort_order, status,
+           midterm_break_start, midterm_break_end,
+           exam_window_start, exam_window_end,
+           mark_entry_open_date, mark_entry_deadline,
+           notes
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+         RETURNING id`,
+        [
+          tenantId,
+          payload.academicYearId,
+          trimmedName,
+          payload.startDate,
+          payload.endDate,
+          isCurrent,
+          sortOrder,
+          status,
+          normalizeOptionalDate(payload.midtermBreakStart),
+          normalizeOptionalDate(payload.midtermBreakEnd),
+          normalizeOptionalDate(payload.examWindowStart),
+          normalizeOptionalDate(payload.examWindowEnd),
+          normalizeOptionalDate(payload.markEntryOpenDate),
+          normalizeOptionalDate(payload.markEntryDeadline),
+          payload.notes?.trim() || null,
+        ]
+      );
+      createdId = ins.rows[0]?.id ?? null;
+    } catch (err) {
+      if (!isMissingSchemaError(err)) throw err;
+      migrationNotice = MIGRATION_HINT;
+      const ins = await client.query(
+        `INSERT INTO public.terms (tenant_id, academic_year_id, name, start_date, end_date, is_current, sort_order)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)
+         RETURNING id`,
+        [tenantId, payload.academicYearId, trimmedName, payload.startDate, payload.endDate, isCurrent, sortOrder]
+      );
+      createdId = ins.rows[0]?.id ?? null;
+    }
+
+    await client.query('COMMIT');
+
+    await logAcademicAudit(pool, tenantId, auth.user.id, 'term.created', 'terms', createdId, {
+      name: trimmedName,
+      academic_year: yearRow.name,
+      start_date: payload.startDate,
+      end_date: payload.endDate,
+      is_current: isCurrent,
+      sort_order: sortOrder,
+    });
+
+    revalidateAcademicPaths(tenantSlug);
+    return { success: true, migrationNotice };
+  } catch (err: unknown) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    console.error('createSingleTerm error:', err);
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to create term.',
+    };
+  } finally {
+    client.release();
+  }
+}
+
 export async function updateSingleTerm(
   tenantSlug: string,
   termId: string,
-  payload: {
-    name: string;
-    startDate: string;
-    endDate: string;
-    isCurrent?: boolean;
-    sortOrder?: number;
-  }
-): Promise<{ success: boolean; error?: string }> {
+  payload: UpdateTermInput
+): Promise<{ success: boolean; error?: string; migrationNotice?: string }> {
+  const auth = await requireManage(tenantSlug);
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const tenantId = auth.target.tenantId;
+  if (!isValidUuid(termId)) return { success: false, error: 'Invalid term ID.' };
+
+  const pool = getPgPool();
+  if (!pool) return { success: false, error: 'Database pool unavailable.' };
+
+  const client = await pool.connect();
   try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    if (!tenantId) {
-      return { success: false, error: 'Tenant not found.' };
-    }
+    let existing: Record<string, unknown> | undefined;
+    let hasExtendedCols = true;
 
-    const pool = getPgPool();
-    if (pool) {
-      if (payload.isCurrent) {
-        await pool.query('UPDATE terms SET is_current = false WHERE tenant_id = $1', [tenantId]);
-      }
-      await pool.query(
-        `UPDATE terms
-         SET name = $1, start_date = $2, end_date = $3, is_current = $4, sort_order = $5, updated_at = NOW()
-         WHERE id = $6 AND tenant_id = $7`,
-        [payload.name.trim(), payload.startDate, payload.endDate, !!payload.isCurrent, payload.sortOrder || 1, termId, tenantId]
+    try {
+      const res = await client.query(
+        `SELECT t.id, t.academic_year_id, t.name, t.start_date, t.end_date,
+                t.is_current, t.sort_order, t.status, t.is_locked,
+                ay.start_date AS year_start, ay.end_date AS year_end
+           FROM public.terms t
+           JOIN public.academic_years ay ON ay.id = t.academic_year_id AND ay.tenant_id = t.tenant_id
+          WHERE t.id = $1 AND t.tenant_id = $2
+          LIMIT 1`,
+        [termId, tenantId]
       );
-      revalidatePath(`/${tenantSlug}/admin/academics/terms`);
-      revalidatePath(`/${tenantSlug}/admin/academics/years`);
-      revalidatePath(`/${tenantSlug}/admin/settings`);
-      revalidatePath(`/${tenantSlug}/admin/academics`);
-      return { success: true };
+      existing = res.rows[0];
+    } catch (err) {
+      if (!isMissingSchemaError(err)) throw err;
+      hasExtendedCols = false;
+      const res = await client.query(
+        `SELECT t.id, t.academic_year_id, t.name, t.start_date, t.end_date,
+                t.is_current, t.sort_order,
+                ay.start_date AS year_start, ay.end_date AS year_end
+           FROM public.terms t
+           JOIN public.academic_years ay ON ay.id = t.academic_year_id AND ay.tenant_id = t.tenant_id
+          WHERE t.id = $1 AND t.tenant_id = $2
+          LIMIT 1`,
+        [termId, tenantId]
+      );
+      existing = res.rows[0];
     }
 
-    if (payload.isCurrent) {
-      await supabaseAdmin
-        .from('terms')
-        .update({ is_current: false })
-        .eq('tenant_id', tenantId);
+    if (!existing) {
+      return { success: false, error: 'Term not found.' };
     }
 
-    const { error } = await supabaseAdmin
-      .from('terms')
-      .update({
-        name: payload.name.trim(),
-        start_date: payload.startDate,
-        end_date: payload.endDate,
-        is_current: !!payload.isCurrent,
-        sort_order: payload.sortOrder || 1,
-      })
-      .eq('id', termId)
-      .eq('tenant_id', tenantId);
-
-    if (error) {
-      return { success: false, error: error.message };
+    if (Boolean(existing.is_locked)) {
+      return {
+        success: false,
+        error: 'This term is locked for mark entry. Unlock it before editing its schedule.',
+      };
     }
 
-    revalidatePath(`/${tenantSlug}/admin/academics/terms`);
-    revalidatePath(`/${tenantSlug}/admin/academics/years`);
-    revalidatePath(`/${tenantSlug}/admin/settings`);
-    revalidatePath(`/${tenantSlug}/admin/academics`);
+    const validationErr = validateTermWindows({
+      name: payload.name,
+      startDate: payload.startDate,
+      endDate: payload.endDate,
+      yearStart: formatDt(existing.year_start),
+      yearEnd: formatDt(existing.year_end),
+      midtermBreakStart: payload.midtermBreakStart,
+      midtermBreakEnd: payload.midtermBreakEnd,
+      examWindowStart: payload.examWindowStart,
+      examWindowEnd: payload.examWindowEnd,
+      markEntryOpenDate: payload.markEntryOpenDate,
+      markEntryDeadline: payload.markEntryDeadline,
+    });
+    if (validationErr) return { success: false, error: validationErr };
 
-    return { success: true };
-  } catch (err: any) {
+    const trimmedName = payload.name.trim();
+    const academicYearId = String(existing.academic_year_id);
+
+    // Reject duplicate name within the same academic session
+    const dupRes = await client.query(
+      `SELECT id FROM public.terms
+        WHERE tenant_id = $1 AND academic_year_id = $2 AND LOWER(name) = LOWER($3) AND id <> $4
+        LIMIT 1`,
+      [tenantId, academicYearId, trimmedName, termId]
+    );
+    if (dupRes.rows.length > 0) {
+      return {
+        success: false,
+        error: `Another term named "${trimmedName}" already exists in this academic session.`,
+      };
+    }
+
+    // Reject overlapping term dates within the same academic session
+    const overlapErr = await checkTermOverlap(pool, tenantId, academicYearId, payload.startDate, payload.endDate, termId);
+    if (overlapErr) return { success: false, error: overlapErr };
+
+    // Preserve existing values when omitted
+    const nextSortOrder =
+      payload.sortOrder !== undefined && Number.isInteger(Number(payload.sortOrder)) && Number(payload.sortOrder) >= 1
+        ? Number(payload.sortOrder)
+        : Number(existing.sort_order) || 1;
+    const nextIsCurrent = payload.isCurrent !== undefined ? Boolean(payload.isCurrent) : Boolean(existing.is_current);
+    const nextStatus: TermStatus = nextIsCurrent
+      ? 'active'
+      : payload.status && payload.status !== 'locked'
+        ? payload.status
+        : normalizeTermStatus(existing.status, false, false);
+
+    await client.query('BEGIN');
+
+    if (nextIsCurrent && !existing.is_current) {
+      await client.query(`UPDATE public.terms SET is_current = false WHERE tenant_id = $1`, [tenantId]);
+      await client.query(`UPDATE public.academic_years SET is_current = false WHERE tenant_id = $1`, [tenantId]);
+      await client.query(`UPDATE public.academic_years SET is_current = true, updated_at = NOW() WHERE id = $1 AND tenant_id = $2`, [
+        academicYearId,
+        tenantId,
+      ]);
+    }
+
+    let migrationNotice: string | undefined;
+    if (hasExtendedCols) {
+      await client.query(
+        `UPDATE public.terms
+            SET name = $1,
+                start_date = $2,
+                end_date = $3,
+                is_current = $4,
+                sort_order = $5,
+                status = $6,
+                midterm_break_start = $7,
+                midterm_break_end = $8,
+                exam_window_start = $9,
+                exam_window_end = $10,
+                mark_entry_open_date = $11,
+                mark_entry_deadline = $12,
+                notes = $13,
+                updated_at = NOW()
+          WHERE id = $14 AND tenant_id = $15`,
+        [
+          trimmedName,
+          payload.startDate,
+          payload.endDate,
+          nextIsCurrent,
+          nextSortOrder,
+          nextStatus,
+          normalizeOptionalDate(payload.midtermBreakStart),
+          normalizeOptionalDate(payload.midtermBreakEnd),
+          normalizeOptionalDate(payload.examWindowStart),
+          normalizeOptionalDate(payload.examWindowEnd),
+          normalizeOptionalDate(payload.markEntryOpenDate),
+          normalizeOptionalDate(payload.markEntryDeadline),
+          payload.notes?.trim() || null,
+          termId,
+          tenantId,
+        ]
+      );
+    } else {
+      migrationNotice = MIGRATION_HINT;
+      await client.query(
+        `UPDATE public.terms
+            SET name = $1,
+                start_date = $2,
+                end_date = $3,
+                is_current = $4,
+                sort_order = $5,
+                updated_at = NOW()
+          WHERE id = $6 AND tenant_id = $7`,
+        [trimmedName, payload.startDate, payload.endDate, nextIsCurrent, nextSortOrder, termId, tenantId]
+      );
+    }
+
+    await client.query('COMMIT');
+
+    await logAcademicAudit(pool, tenantId, auth.user.id, 'term.updated', 'terms', termId, {
+      name: trimmedName,
+      start_date: payload.startDate,
+      end_date: payload.endDate,
+      sort_order: nextSortOrder,
+      is_current: nextIsCurrent,
+      status: nextStatus,
+    });
+
+    revalidateAcademicPaths(tenantSlug);
+    return { success: true, migrationNotice };
+  } catch (err: unknown) {
+    await client.query('ROLLBACK').catch(() => undefined);
     console.error('updateSingleTerm error:', err);
-    return { success: false, error: err.message };
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to update term.',
+    };
+  } finally {
+    client.release();
   }
 }
 
-/**
- * Delete a term.
- */
+export async function setTermLockStatus(
+  tenantSlug: string,
+  termId: string,
+  locked: boolean
+): Promise<{ success: boolean; error?: string }> {
+  const auth = await requireManage(tenantSlug);
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const tenantId = auth.target.tenantId;
+  if (!isValidUuid(termId)) return { success: false, error: 'Invalid term ID.' };
+
+  const pool = getPgPool();
+  if (!pool) return { success: false, error: 'Database pool unavailable.' };
+
+  try {
+    const existingRes = await pool.query(
+      `SELECT id, name, is_current FROM public.terms WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+      [termId, tenantId]
+    );
+    if (existingRes.rows.length === 0) {
+      return { success: false, error: 'Term not found.' };
+    }
+    const existing = existingRes.rows[0];
+    const nextStatus: TermStatus = locked ? 'locked' : existing.is_current ? 'active' : 'closed';
+
+    await pool.query(
+      `UPDATE public.terms
+          SET is_locked = $1,
+              locked_at = CASE WHEN $1 THEN NOW() ELSE NULL END,
+              locked_by = CASE WHEN $1 THEN $2::uuid ELSE NULL END,
+              status = $3,
+              updated_at = NOW()
+        WHERE id = $4 AND tenant_id = $5`,
+      [locked, auth.user.id, nextStatus, termId, tenantId]
+    );
+
+    await logAcademicAudit(
+      pool,
+      tenantId,
+      auth.user.id,
+      locked ? 'term.locked' : 'term.unlocked',
+      'terms',
+      termId,
+      { name: existing.name, status: nextStatus }
+    );
+
+    revalidateAcademicPaths(tenantSlug);
+    return { success: true };
+  } catch (err: unknown) {
+    if (isMissingSchemaError(err)) {
+      return { success: false, error: MIGRATION_HINT };
+    }
+    console.error('setTermLockStatus error:', err);
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to update term lock status.',
+    };
+  }
+}
+
 export async function deleteSingleTerm(
   tenantSlug: string,
   termId: string
 ): Promise<{ success: boolean; error?: string }> {
+  const auth = await requireManage(tenantSlug);
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const tenantId = auth.target.tenantId;
+  if (!isValidUuid(termId)) return { success: false, error: 'Invalid term ID.' };
+
+  const pool = getPgPool();
+  if (!pool) return { success: false, error: 'Database pool unavailable.' };
+
   try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    if (!tenantId) {
-      return { success: false, error: 'Tenant not found.' };
+    let existing: { id: string; name: string; is_locked?: boolean } | undefined;
+    try {
+      const res = await pool.query(
+        `SELECT id, name, is_locked FROM public.terms WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+        [termId, tenantId]
+      );
+      existing = res.rows[0];
+    } catch (err) {
+      if (!isMissingSchemaError(err)) throw err;
+      const res = await pool.query(
+        `SELECT id, name FROM public.terms WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+        [termId, tenantId]
+      );
+      existing = res.rows[0];
     }
 
-    const pool = getPgPool();
-    if (pool) {
-      await pool.query('DELETE FROM terms WHERE id = $1 AND tenant_id = $2', [termId, tenantId]);
-      revalidatePath(`/${tenantSlug}/admin/academics/terms`);
-      revalidatePath(`/${tenantSlug}/admin/academics/years`);
-      revalidatePath(`/${tenantSlug}/admin/settings`);
-      revalidatePath(`/${tenantSlug}/admin/academics`);
-      return { success: true };
+    if (!existing) {
+      return { success: false, error: 'Term not found.' };
+    }
+    if (existing.is_locked) {
+      return { success: false, error: 'This term is locked. Unlock it before deleting.' };
     }
 
-    const { error } = await supabaseAdmin
-      .from('terms')
-      .delete()
-      .eq('id', termId)
-      .eq('tenant_id', tenantId);
+    const counts = await getSingleTermLinkedCounts(pool, tenantId, termId);
+    const blockers: string[] = [];
+    if (counts.grades > 0) blockers.push(`${counts.grades} grade record${counts.grades === 1 ? '' : 's'}`);
+    if (counts.fee_invoices > 0) blockers.push(`${counts.fee_invoices} fee invoice${counts.fee_invoices === 1 ? '' : 's'}`);
+    if (counts.term_offerings > 0) blockers.push(`${counts.term_offerings} term offering${counts.term_offerings === 1 ? '' : 's'}`);
+    if (counts.exam_sessions > 0) blockers.push(`${counts.exam_sessions} exam session${counts.exam_sessions === 1 ? '' : 's'}`);
 
-    if (error) {
-      return { success: false, error: error.message };
+    if (blockers.length > 0) {
+      return {
+        success: false,
+        error: `Cannot delete "${existing.name}" because it is linked to ${blockers.join(', ')}. Close or lock the term instead to protect historical records.`,
+      };
     }
 
-    revalidatePath(`/${tenantSlug}/admin/academics/terms`);
-    revalidatePath(`/${tenantSlug}/admin/academics/years`);
-    revalidatePath(`/${tenantSlug}/admin/settings`);
-    revalidatePath(`/${tenantSlug}/admin/academics`);
+    await pool.query(`DELETE FROM public.terms WHERE id = $1 AND tenant_id = $2`, [termId, tenantId]);
 
+    await logAcademicAudit(pool, tenantId, auth.user.id, 'term.deleted', 'terms', termId, {
+      name: existing.name,
+    });
+
+    revalidateAcademicPaths(tenantSlug);
     return { success: true };
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('deleteSingleTerm error:', err);
-    return { success: false, error: err.message };
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to delete term.',
+    };
   }
 }
 
-/**
- * Set a term as current/active.
- */
 export async function setActiveSingleTerm(
   tenantSlug: string,
   termId: string
 ): Promise<{ success: boolean; error?: string }> {
+  const auth = await requireManage(tenantSlug);
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const tenantId = auth.target.tenantId;
+  if (!isValidUuid(termId)) return { success: false, error: 'Invalid term ID.' };
+
+  const pool = getPgPool();
+  if (!pool) return { success: false, error: 'Database pool unavailable.' };
+
+  const client = await pool.connect();
   try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    if (!tenantId) {
-      return { success: false, error: 'Tenant not found.' };
+    await client.query('BEGIN');
+
+    const targetRes = await client.query(
+      `SELECT id, name, academic_year_id FROM public.terms WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+      [termId, tenantId]
+    );
+    if (targetRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return { success: false, error: 'Term not found.' };
+    }
+    const target = targetRes.rows[0];
+
+    await client.query(`UPDATE public.terms SET is_current = false WHERE tenant_id = $1`, [tenantId]);
+    await client.query(`UPDATE public.academic_years SET is_current = false WHERE tenant_id = $1`, [tenantId]);
+    await client.query(
+      `UPDATE public.academic_years SET is_current = true, updated_at = NOW() WHERE id = $1 AND tenant_id = $2`,
+      [target.academic_year_id, tenantId]
+    );
+
+    try {
+      await client.query(
+        `UPDATE public.terms
+            SET is_current = true,
+                status = CASE WHEN is_locked THEN 'locked' ELSE 'active' END,
+                updated_at = NOW()
+          WHERE id = $1 AND tenant_id = $2`,
+        [termId, tenantId]
+      );
+    } catch (err) {
+      if (!isMissingSchemaError(err)) throw err;
+      await client.query(
+        `UPDATE public.terms SET is_current = true, updated_at = NOW() WHERE id = $1 AND tenant_id = $2`,
+        [termId, tenantId]
+      );
     }
 
-    const pool = getPgPool();
-    if (pool) {
-      await pool.query('UPDATE terms SET is_current = false WHERE tenant_id = $1', [tenantId]);
-      await pool.query('UPDATE terms SET is_current = true WHERE id = $1 AND tenant_id = $2', [termId, tenantId]);
-      revalidatePath(`/${tenantSlug}/admin/academics/terms`);
-      revalidatePath(`/${tenantSlug}/admin/academics/years`);
-      revalidatePath(`/${tenantSlug}/admin/settings`);
-      revalidatePath(`/${tenantSlug}/admin/academics`);
-      return { success: true };
-    }
+    await client.query('COMMIT');
 
-    await supabaseAdmin
-      .from('terms')
-      .update({ is_current: false })
-      .eq('tenant_id', tenantId);
+    await logAcademicAudit(pool, tenantId, auth.user.id, 'term.activated', 'terms', termId, {
+      name: target.name,
+    });
 
-    const { error } = await supabaseAdmin
-      .from('terms')
-      .update({ is_current: true })
-      .eq('id', termId)
-      .eq('tenant_id', tenantId);
-
-    if (error) {
-      return { success: false, error: error.message };
-    }
-
-    revalidatePath(`/${tenantSlug}/admin/academics/terms`);
-    revalidatePath(`/${tenantSlug}/admin/academics/years`);
-    revalidatePath(`/${tenantSlug}/admin/settings`);
-    revalidatePath(`/${tenantSlug}/admin/academics`);
-
+    revalidateAcademicPaths(tenantSlug);
     return { success: true };
-  } catch (err: any) {
+  } catch (err: unknown) {
+    await client.query('ROLLBACK').catch(() => undefined);
     console.error('setActiveSingleTerm error:', err);
-    return { success: false, error: err.message };
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to activate term.',
+    };
+  } finally {
+    client.release();
   }
 }
 
-/**
- * Lightweight helper to get academic years for dropdowns without direct client DB imports.
- */
 export async function getSimpleAcademicYears(
   tenantSlug: string
 ): Promise<{ id: string; name: string; is_current: boolean }[]> {
