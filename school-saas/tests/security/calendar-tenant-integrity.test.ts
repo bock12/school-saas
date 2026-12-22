@@ -90,17 +90,19 @@ test('calendar tenant-integrity migration declares all tenant-aware foreign keys
       'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
       'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
     ]);
-    await client.query('INSERT INTO public.academic_years (id, tenant_id, name) VALUES ($1, $2, $3), ($4, $5, $6)', [
+    await client.query('INSERT INTO public.academic_years (id, tenant_id, name) VALUES ($1, $2, $3), ($4, $5, $6), ($7, $8, $9)', [
       'aaaaaaaa-0001-4000-8000-aaaaaaaaaaaa', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'Year A',
+      'aaaaaaaa-0008-4000-8000-aaaaaaaaaaaa', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'Year A2',
       'bbbbbbbb-0001-4000-8000-bbbbbbbbbbbb', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'Year B',
     ]);
-    await client.query('INSERT INTO public.terms (id, tenant_id, academic_year_id, name) VALUES ($1, $2, $3, $4), ($5, $6, $7, $8)', [
+    await client.query('INSERT INTO public.terms (id, tenant_id, academic_year_id, name) VALUES ($1, $2, $3, $4), ($5, $6, $7, $8), ($9, $10, $11, $12)', [
       'aaaaaaaa-0002-4000-8000-aaaaaaaaaaaa', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'aaaaaaaa-0001-4000-8000-aaaaaaaaaaaa', 'Term A',
+      'aaaaaaaa-0009-4000-8000-aaaaaaaaaaaa', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'aaaaaaaa-0008-4000-8000-aaaaaaaaaaaa', 'Term A2',
       'bbbbbbbb-0002-4000-8000-bbbbbbbbbbbb', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'bbbbbbbb-0001-4000-8000-bbbbbbbbbbbb', 'Term B',
     ]);
     await client.query(
       'INSERT INTO public.academic_calendar_events (id, tenant_id, academic_year_id, term_id) VALUES ($1, $2, $3, $4)',
-      ['aaaaaaaa-0003-4000-8000-aaaaaaaaaaaa', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'aaaaaaaa-0001-4000-8000-aaaaaaaaaaaa', 'bbbbbbbb-0002-4000-8000-bbbbbbbbbbbb'],
+      ['aaaaaaaa-0003-4000-8000-aaaaaaaaaaaa', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'aaaaaaaa-0001-4000-8000-aaaaaaaaaaaa', 'aaaaaaaa-0009-4000-8000-aaaaaaaaaaaa'],
     );
     await assert.rejects(
       client.query(migrationSql),
@@ -118,16 +120,18 @@ test('calendar tenant-integrity migration declares all tenant-aware foreign keys
       tenantA: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
       tenantB: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
       yearA: 'aaaaaaaa-0001-4000-8000-aaaaaaaaaaaa',
+      yearA2: 'aaaaaaaa-0008-4000-8000-aaaaaaaaaaaa',
       yearB: 'bbbbbbbb-0001-4000-8000-bbbbbbbbbbbb',
       termA: 'aaaaaaaa-0002-4000-8000-aaaaaaaaaaaa',
+      termA2: 'aaaaaaaa-0009-4000-8000-aaaaaaaaaaaa',
       termB: 'bbbbbbbb-0002-4000-8000-bbbbbbbbbbbb',
     };
     await client.query('INSERT INTO public.tenants (id) VALUES ($1), ($2)', [ids.tenantA, ids.tenantB]);
-    await client.query('INSERT INTO public.academic_years (id, tenant_id, name) VALUES ($1, $2, $3), ($4, $5, $6)', [
-      ids.yearA, ids.tenantA, 'Year A', ids.yearB, ids.tenantB, 'Year B',
+    await client.query('INSERT INTO public.academic_years (id, tenant_id, name) VALUES ($1, $2, $3), ($4, $5, $6), ($7, $8, $9)', [
+      ids.yearA, ids.tenantA, 'Year A', ids.yearA2, ids.tenantA, 'Year A2', ids.yearB, ids.tenantB, 'Year B',
     ]);
-    await client.query('INSERT INTO public.terms (id, tenant_id, academic_year_id, name) VALUES ($1, $2, $3, $4), ($5, $6, $7, $8)', [
-      ids.termA, ids.tenantA, ids.yearA, 'Term A', ids.termB, ids.tenantB, ids.yearB, 'Term B',
+    await client.query('INSERT INTO public.terms (id, tenant_id, academic_year_id, name) VALUES ($1, $2, $3, $4), ($5, $6, $7, $8), ($9, $10, $11, $12)', [
+      ids.termA, ids.tenantA, ids.yearA, 'Term A', ids.termA2, ids.tenantA, ids.yearA2, 'Term A2', ids.termB, ids.tenantB, ids.yearB, 'Term B',
     ]);
 
     async function expectForeignKeyViolation(sql: string, params: unknown[]) {
@@ -162,7 +166,7 @@ test('calendar tenant-integrity migration declares all tenant-aware foreign keys
     // Same-tenant but mismatched year/term is rejected by the triple-key FK.
     await expectForeignKeyViolation(
       'INSERT INTO public.academic_calendar_events (id, tenant_id, academic_year_id, term_id) VALUES ($1, $2, $3, $4)',
-      ['aaaaaaaa-0006-4000-8000-aaaaaaaaaaaa', ids.tenantA, ids.yearA, ids.termB],
+      ['aaaaaaaa-0006-4000-8000-aaaaaaaaaaaa', ids.tenantA, ids.yearA, ids.termA2],
     );
 
     // A term may be supplied without an explicit event year, but must still belong to the tenant.
