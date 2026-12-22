@@ -414,3 +414,30 @@ test('new assessment schemes start blank instead of assuming a fixed CA1-CA3 str
   assert.match(source, /label: `Assessment \$\{nextNum\}`/);
   assert.match(source, /category: 'test'/);
 });
+
+
+test('server-authoritative scoring requires every configured mandatory component score', () => {
+  const configured = ASSESSMENT_PRESETS[0].components.map((component, index) => ({
+    ...component,
+    id: `component-${index + 1}`,
+    rule_id: 'rule-1',
+    is_exam: component.is_exam ?? component.category === 'exam',
+    is_required: true,
+    sort_order: index + 1,
+  }));
+  const submitted = configured.map((component) => ({
+    component_id: component.id,
+    component_code: component.code,
+    component_label: component.label,
+    category: component.category,
+    is_exam: component.is_exam,
+    raw_score: 5,
+    max_score: component.max_score,
+    weight: component.weight,
+  }));
+  submitted[1].raw_score = null;
+
+  const result = computeScoresFromConfiguredComponents(configured, submitted);
+  assert.equal(result.ok, false);
+  assert.match(result.error || '', /score is required/i);
+});
