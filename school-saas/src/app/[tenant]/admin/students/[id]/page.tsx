@@ -1,6 +1,7 @@
 import { createClient } from '@/lib/supabase/server';
 import { StudentDetailClient } from './_components/student-detail-client';
 import { notFound } from 'next/navigation';
+import { getStudentDisciplineSummary } from '@/lib/actions/discipline';
 
 export default async function StudentDetailPage({
   params,
@@ -263,11 +264,17 @@ export default async function StudentDetailPage({
     sections: (c.sections || []).map(s => ({ id: s.id, name: s.name })),
   }));
 
+  const disciplineRes = await getStudentDisciplineSummary(tenant, id).catch(() => ({
+    success: false as const,
+    data: undefined,
+  }));
+
   return (
     <StudentDetailClient
       student={studentData}
       classOptions={classOptions}
       tenant={tenant}
+      disciplineSummary={disciplineRes.success ? disciplineRes.data : undefined}
     />
   );
 }

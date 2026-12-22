@@ -24,6 +24,7 @@ import {
 import { PublicPluginInjector } from '@/components/cms/PublicPluginInjector';
 import { VacancyCarousel } from '@/components/vacancy/vacancy-carousel';
 import type { JobVacancy } from '@/lib/types/vacancy';
+import { useTheme } from '@/components/theme-provider';
 
 type MemberSchool = {
   id: string;
@@ -283,35 +284,7 @@ function SchoolCard({
 
 export default function HomePage() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
-
-  // Initialize theme from localStorage or system preference
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem('schoolsaas-theme') as 'dark' | 'light' | null;
-      if (stored) {
-        setTheme(stored);
-        document.documentElement.setAttribute('data-theme', stored);
-        document.documentElement.setAttribute('data-bs-theme', stored);
-      } else {
-        const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-        const initial = prefersDark ? 'dark' : 'light';
-        setTheme(initial);
-        document.documentElement.setAttribute('data-theme', initial);
-        document.documentElement.setAttribute('data-bs-theme', initial);
-      }
-    }
-  }, []);
-
-  const toggleTheme = () => {
-    const next = theme === 'dark' ? 'light' : 'dark';
-    setTheme(next);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('schoolsaas-theme', next);
-      document.documentElement.setAttribute('data-theme', next);
-      document.documentElement.setAttribute('data-bs-theme', next);
-    }
-  };
+  const { theme, toggleTheme } = useTheme();
 
   const [selectedTypeFilter, setSelectedTypeFilter] = useState<'all' | 'standalone' | 'organization' | 'member'>('all');
   const [selectedRegionFilter, setSelectedRegionFilter] = useState<'all' | 'western' | 'eastern' | 'southern' | 'northern'>('all');

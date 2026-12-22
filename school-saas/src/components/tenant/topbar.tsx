@@ -5,6 +5,7 @@ import { useState, useTransition } from 'react';
 import { signOut } from '@/app/[tenant]/login/actions';
 import { sanitizeRelativePath } from '@/lib/tenant-url';
 import { useSidebar } from './sidebar-provider';
+import { ThemeToggle } from '@/components/theme-provider';
 import Link from 'next/link';
 
 interface TenantTopbarProps {
@@ -63,13 +64,6 @@ export function TenantTopbar({
     });
   }
 
-  const notifTypeStyles: Record<string, string> = {
-    warning: 'bg-amber-500/20 text-amber-400',
-    info: 'bg-blue-500/20 text-blue-400',
-    success: 'bg-emerald-500/20 text-emerald-400',
-    danger: 'bg-red-500/20 text-red-400',
-  };
-
   return (
     <header className="sticky top-0 z-30 h-16 border-b border-[hsl(var(--border))] bg-[hsl(var(--bg-primary)/0.85)] backdrop-blur-xl">
       <div className="flex items-center h-full px-4 gap-3">
@@ -94,6 +88,9 @@ export function TenantTopbar({
 
         {/* Right side actions */}
         <div className="flex items-center gap-2 ml-auto">
+          {/* Theme Switcher */}
+          <ThemeToggle />
+
           {/* Quick Settings */}
           <Link
             href={`/${tenantSlug}/settings`}
@@ -136,10 +133,10 @@ export function TenantTopbar({
                       <div
                         className={`mt-0.5 w-2 h-2 rounded-full flex-shrink-0 ${
                           n.type === 'warning'
-                            ? 'bg-amber-400'
+                            ? 'bg-amber-500'
                             : n.type === 'success'
-                            ? 'bg-emerald-400'
-                            : 'bg-blue-400'
+                            ? 'bg-emerald-500'
+                            : 'bg-blue-500'
                         }`}
                       />
                       <div className="flex-1 min-w-0">
@@ -153,7 +150,7 @@ export function TenantTopbar({
                   <Link
                     href={`/${tenantSlug}/exam-office?tab=communications`}
                     onClick={() => setShowNotifications(false)}
-                    className="text-xs font-bold text-violet-400 hover:underline"
+                    className="text-xs font-bold text-violet-600 dark:text-violet-400 hover:underline"
                   >
                     Open Exam Communication Center →
                   </Link>
@@ -173,7 +170,6 @@ export function TenantTopbar({
             >
               <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[hsl(var(--accent)/0.3)] to-[hsl(var(--info)/0.3)] flex items-center justify-center flex-shrink-0">
                 {userAvatar ? (
-                  // eslint-disable-next-line @next/next/no-img-element
                   <img src={userAvatar} alt={userName} className="w-8 h-8 rounded-full object-cover" />
                 ) : (
                   <span className="text-xs font-bold text-[hsl(var(--accent))]">{initials}</span>
@@ -191,7 +187,7 @@ export function TenantTopbar({
             </button>
 
             {showProfile && (
-              <div className="absolute right-0 top-12 w-52 rounded-xl bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] shadow-lg animate-fade-in-scale overflow-hidden z-50 p-1">
+              <div className="absolute right-0 top-12 w-56 rounded-xl bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] shadow-lg animate-fade-in-scale overflow-hidden z-50 p-1">
                 <div className="px-3 py-2.5 mb-1">
                   <p className="text-sm font-semibold text-[hsl(var(--text-primary))] truncate">{userName}</p>
                   <p className="text-[10px] text-[hsl(var(--text-tertiary))] mt-0.5">
@@ -210,6 +206,7 @@ export function TenantTopbar({
                   <Settings className="w-4 h-4" />
                   Settings
                 </Link>
+                <ThemeToggle variant="menu-item" onAfterToggle={() => setShowProfile(false)} />
                 <div className="my-0.5 mx-1 border-t border-[hsl(var(--border))]" />
                 <button
                   onClick={handleSignOut}

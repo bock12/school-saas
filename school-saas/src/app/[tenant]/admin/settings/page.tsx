@@ -43,6 +43,7 @@ import DigitalSignatureModal from '@/components/shared/DigitalSignatureModal';
 import AcademicStructure from '@/components/admin/settings/AcademicStructure';
 import CampusesAndDivisionsSettings from '@/components/admin/settings/CampusesAndDivisionsSettings';
 import BillingSettings from '@/components/admin/settings/BillingSettings';
+import { useTheme } from '@/components/theme-provider';
 
 type ActiveTab =
   | 'organization'
@@ -141,7 +142,18 @@ export default function AdminSettingsPage() {
   const [notifCalendar, setNotifCalendar] = useState(true);
 
   // ── Dashboard & Appearance State ─────────────────────────────────────────
-  const [theme, setTheme] = useState<'light' | 'dark' | 'contrast'>('light');
+  const { theme: globalTheme, setTheme: setGlobalTheme } = useTheme();
+  const [contrastMode, setContrastMode] = useState(false);
+  const theme = contrastMode ? 'contrast' : globalTheme;
+  const setTheme = (next: 'light' | 'dark' | 'contrast') => {
+    if (next === 'contrast') {
+      setContrastMode(true);
+      setGlobalTheme('dark');
+    } else {
+      setContrastMode(false);
+      setGlobalTheme(next);
+    }
+  };
   const [defaultLandingPage, setDefaultLandingPage] = useState('home');
   const [fontSize, setFontSize] = useState<'sm' | 'base' | 'lg' | 'xl'>('base');
   const [timeFormat, setTimeFormat] = useState<'12h' | '24h'>('12h');
