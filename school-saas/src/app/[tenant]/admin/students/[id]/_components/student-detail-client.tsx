@@ -11,6 +11,7 @@ import {
 import Link from 'next/link';
 import { updateStudent, deleteStudent, toggleStudentActive } from '../../actions';
 import { StudentIdCardModal } from '../../_components/student-id-card-modal';
+import type { StudentDisciplineSummaryData } from '@/lib/actions/discipline';
 
 interface StudentData {
   id: string;
@@ -83,9 +84,10 @@ interface StudentDetailClientProps {
   student: StudentData;
   classOptions: ClassOption[];
   tenant: string;
+  disciplineSummary?: StudentDisciplineSummaryData;
 }
 
-export function StudentDetailClient({ student, classOptions, tenant }: StudentDetailClientProps) {
+export function StudentDetailClient({ student, classOptions, tenant, disciplineSummary }: StudentDetailClientProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [activeTab, setActiveTab] = useState('overview');
@@ -622,11 +624,99 @@ export function StudentDetailClient({ student, classOptions, tenant }: StudentDe
 
         {/* DISCIPLINE TAB */}
         {activeTab === 'discipline' && (
-          <div className="glass-card p-4 sm:p-5 animate-fade-in space-y-4">
-            <h3 className="text-base font-semibold text-[hsl(var(--text-primary))] pb-2 border-b border-[hsl(var(--border))]">Discipline Record</h3>
-            <div className="text-center py-8">
-              <Shield className="w-8 h-8 text-[hsl(var(--text-tertiary))] mx-auto mb-2" />
-              <p className="text-xs text-[hsl(var(--text-tertiary))]">Discipline records will appear here.</p>
+          <div className="space-y-4 animate-fade-in">
+            <div className="glass-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-semibold text-[hsl(var(--text-primary))]">Conduct &amp; Discipline Record</h3>
+                <p className="text-xs text-[hsl(var(--text-tertiary))] mt-0.5">
+                  Merit and demerit balance, open behavioral cases, and administrative sanctions.
+                </p>
+              </div>
+              <Link
+                href={`/${tenant}/admin/students/discipline`}
+                className="px-3.5 py-2 rounded-lg bg-[hsl(var(--accent))] text-white text-xs font-semibold hover:opacity-90 inline-flex items-center gap-1.5 self-start sm:self-auto"
+              >
+                <Shield className="w-3.5 h-3.5" /> Open Discipline Console
+              </Link>
+            </div>
+
+            {disciplineSummary?.migrationNotice && (
+              <div className="glass-card p-4 border border-amber-500/30 bg-amber-500/10 text-xs text-amber-500">
+                {disciplineSummary.migrationNotice}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="glass-card p-4">
+                <span className="text-[11px] text-[hsl(var(--text-tertiary))] block">Standing Tier</span>
+                <span className="text-sm font-bold text-[hsl(var(--text-primary))] mt-1 block">
+                  {disciplineSummary?.standing.tier || 'Good Standing'}
+                </span>
+              </div>
+              <div className="glass-card p-4">
+                <span className="text-[11px] text-[hsl(var(--text-tertiary))] block">Net Score</span>
+                <span className="text-lg font-bold text-[hsl(var(--text-primary))] tabular-nums mt-0.5 block">
+                  {(disciplineSummary?.standing.netScore ?? 0) >= 0
+                    ? `+${disciplineSummary?.standing.netScore ?? 0}`
+                    : disciplineSummary?.standing.netScore}
+                </span>
+              </div>
+              <div className="glass-card p-4">
+                <span className="text-[11px] text-[hsl(var(--text-tertiary))] block">Merits / Demerits</span>
+                <span className="text-sm font-semibold tabular-nums mt-1 block">
+                  <span className="text-emerald-500">+{disciplineSummary?.standing.meritPoints ?? 0}</span>
+                  {' / '}
+                  <span className="text-rose-500">-{disciplineSummary?.standing.demeritPoints ?? 0}</span>
+                </span>
+              </div>
+              <div className="glass-card p-4">
+                <span className="text-[11px] text-[hsl(var(--text-tertiary))] block">Open Cases</span>
+                <span className="text-lg font-bold text-[hsl(var(--text-primary))] tabular-nums mt-0.5 block">
+                  {disciplineSummary?.standing.openCases ?? 0}
+                </span>
+              </div>
+            </div>
+
+            <div className="glass-card p-4 sm:p-5 space-y-3">
+              {!disciplineSummary || disciplineSummary.incidents.length === 0 ? (
+                <div className="text-center py-8">
+                  <Shield className="w-8 h-8 text-[hsl(var(--text-tertiary))] mx-auto mb-2" />
+                  <p className="text-xs text-[hsl(var(--text-tertiary))]">No discipline or commendation records logged for this student.</p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {disciplineSummary.incidents.map((inc) => (
+                    <div
+                      key={inc.id}
+                      className="p-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-tertiary)/0.35)] space-y-2 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono font-semibold text-[hsl(var(--text-tertiary))]">{inc.case_number}</span>
+                          <span className="font-semibold text-[hsl(var(--text-primary))]">{inc.title}</span>
+                          <span className="px-2 py-0.5 rounded bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-secondary))] capitalize text-[10px] font-semibold">
+                            {inc.record_type} · {inc.severity}
+                          </span>
+                        </div>
+                        <span className="font-mono tabular-nums text-[11px] text-[hsl(var(--text-tertiary))]">
+                          {inc.incident_date} · {inc.status.replace(/_/g, ' ')}
+                        </span>
+                      </div>
+                      <p className="text-[hsl(var(--text-secondary))]">{inc.description}</p>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[hsl(var(--text-tertiary))] pt-1 border-t border-[hsl(var(--border)/0.5)]">
+                        <span>
+                          Sanction: <strong className="text-[hsl(var(--text-primary))] capitalize">{inc.sanction_type.replace(/_/g, ' ')}</strong>
+                          {inc.action_taken ? ` · ${inc.action_taken}` : ''}
+                        </span>
+                        <span className="font-mono tabular-nums">
+                          {inc.merit_points > 0 ? `+${inc.merit_points} merits` : ''}
+                          {inc.demerit_points > 0 ? `-${inc.demerit_points} demerits` : ''}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}

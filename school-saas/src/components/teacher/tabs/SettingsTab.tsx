@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import type { TeacherData } from '../TeacherDashboardContent';
 import { User, Camera, Save, Key, Shield, Palette, Bell, Monitor, Globe } from 'lucide-react';
+import { useTheme, type ThemePreference } from '@/components/theme-provider';
 
 const settingsSections = [
   { id: 'profile', label: 'Profile & Account', icon: User },
@@ -13,6 +14,7 @@ const settingsSections = [
 
 export function SettingsTab({ teacher }: { teacher: TeacherData }) {
   const [activeSection, setActiveSection] = useState('profile');
+  const { preference, setTheme } = useTheme();
   const [notifPrefs, setNotifPrefs] = useState({
     emailAttendance: true,
     emailAssignments: true,
@@ -182,19 +184,32 @@ export function SettingsTab({ teacher }: { teacher: TeacherData }) {
                 <label className="block text-xs font-bold text-[hsl(var(--text-secondary))] mb-3">Theme</label>
                 <div className="grid grid-cols-3 gap-3">
                   {[
-                    { id: 'dark', label: 'Dark', colors: ['#0f172a', '#1e293b', '#6366f1'] },
-                    { id: 'light', label: 'Light', colors: ['#f8fafc', '#f1f5f9', '#6366f1'] },
-                    { id: 'system', label: 'System', colors: ['#0f172a', '#f8fafc', '#6366f1'] },
-                  ].map((theme) => (
-                    <button key={theme.id} className="glass-card rounded-xl p-4 text-center hover:ring-1 hover:ring-[hsl(var(--accent))] transition-all">
-                      <div className="flex gap-1 justify-center mb-2">
-                        {theme.colors.map((c, i) => (
-                          <div key={i} className="w-4 h-4 rounded-full" style={{ background: c }} />
-                        ))}
-                      </div>
-                      <p className="text-xs font-bold text-[hsl(var(--text-secondary))]">{theme.label}</p>
-                    </button>
-                  ))}
+                    { id: 'dark' as ThemePreference, label: 'Dark', colors: ['#0f172a', '#1e293b', '#6366f1'] },
+                    { id: 'light' as ThemePreference, label: 'Light', colors: ['#f8fafc', '#f1f5f9', '#6366f1'] },
+                    { id: 'system' as ThemePreference, label: 'System', colors: ['#0f172a', '#f8fafc', '#6366f1'] },
+                  ].map((themeOption) => {
+                    const isSelected = preference === themeOption.id;
+                    return (
+                      <button
+                        key={themeOption.id}
+                        type="button"
+                        onClick={() => setTheme(themeOption.id)}
+                        className={
+                          'glass-card rounded-xl p-4 text-center transition-all cursor-pointer ' +
+                          (isSelected
+                            ? 'ring-2 ring-[hsl(var(--accent))] border-[hsl(var(--accent))]'
+                            : 'hover:ring-1 hover:ring-[hsl(var(--accent))]')
+                        }
+                      >
+                        <div className="flex gap-1 justify-center mb-2">
+                          {themeOption.colors.map((c, i) => (
+                            <div key={i} className="w-4 h-4 rounded-full border border-[hsl(var(--border))]" style={{ background: c }} />
+                          ))}
+                        </div>
+                        <p className="text-xs font-bold text-[hsl(var(--text-secondary))]">{themeOption.label}</p>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
               <div>

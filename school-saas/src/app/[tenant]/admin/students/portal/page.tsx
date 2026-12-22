@@ -13,6 +13,8 @@ import {
   Video, PhoneCall, CheckCheck, Pin, MoreVertical, Paperclip, Bus, Navigation, FolderDown, TrendingUp, QrCode
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { useTheme } from '@/components/theme-provider';
+import { getPortalConductRecords } from '@/lib/actions/discipline';
 
 type StudentTab =
   | 'dashboard'
@@ -278,6 +280,7 @@ export default function StudentPortalPage() {
 
   // Discipline & Behavior Transparency Module Interactive State
   const [disciplineSubTab, setDisciplineSubTab] = useState<'overview' | 'commendations' | 'warnings' | 'records' | 'merits' | 'demerits' | 'health'>('overview');
+  const [conductStandingTier, setConductStandingTier] = useState<string>('Good Standing');
 
   const [commendationsData, setCommendationsData] = useState<any[]>([
     {
@@ -1040,7 +1043,7 @@ export default function StudentPortalPage() {
   ]);
 
   // Settings & Student Preferences Center Interactive State
-  const [selectedTheme, setSelectedTheme] = useState<'dark' | 'light' | 'system'>('dark');
+  const { preference: selectedTheme, setTheme: setSelectedTheme } = useTheme();
   const [selectedLanguage, setSelectedLanguage] = useState<'en' | 'fr' | 'es' | 'ha' | 'yo' | 'ig'>('en');
   const [settingsToast, setSettingsToast] = useState<string | null>(null);
 
@@ -1522,13 +1525,90 @@ export default function StudentPortalPage() {
               studentId: profile.staff_id || `STU-${user.id.substring(0, 6).toUpperCase()}`,
             }));
           }
+
+          if (tenant) {
+            const conductRes = await getPortalConductRecords(tenant, 'student');
+            if (conductRes.success && conductRes.data.length > 0) {
+              const stuView = conductRes.data[0];
+              const recs = stuView.records;
+              setConductStandingTier(stuView.standing.tier);
+
+              setCommendationsData(
+                recs
+                  .filter(r => r.record_type === 'commendation' || r.record_type === 'achievement')
+                  .map(r => ({
+                    id: r.id,
+                    title: r.title,
+                    issuedBy: r.reported_by_name || 'Faculty',
+                    date: r.incident_date,
+                    pointsAwarded: `+${r.merit_points} Merits`,
+                    badge: r.category_name || r.record_type,
+                    description: r.description,
+                  })),
+              );
+
+              setWarningsData(
+                recs
+                  .filter(r => r.record_type === 'warning')
+                  .map(r => ({
+                    id: r.id,
+                    title: r.title,
+                    issuedBy: r.reported_by_name || 'Faculty',
+                    date: r.incident_date,
+                    deduction: `-${r.demerit_points} Demerits`,
+                    status: r.status.replace(/_/g, ' '),
+                    description: r.description,
+                  })),
+              );
+
+              setDisciplineRecordsData(
+                recs
+                  .filter(r => r.record_type === 'misconduct' || r.record_type === 'incident' || r.record_type === 'counselling')
+                  .map(r => ({
+                    id: r.id,
+                    incident: r.title,
+                    category: r.category_name || r.record_type,
+                    date: r.incident_date,
+                    reportedBy: r.reported_by_name || 'Staff',
+                    actionTaken: r.action_taken || r.sanction_type.replace(/_/g, ' '),
+                    status: r.status.replace(/_/g, ' '),
+                    severity: r.severity,
+                    demerits: r.demerit_points,
+                  })),
+              );
+
+              setMeritsData(
+                recs
+                  .filter(r => r.merit_points > 0)
+                  .map(r => ({
+                    id: r.id,
+                    date: r.incident_date,
+                    title: r.title,
+                    points: `+${r.merit_points}`,
+                    category: r.category_name || r.record_type,
+                  })),
+              );
+
+              setDemeritsData(
+                recs
+                  .filter(r => r.demerit_points > 0)
+                  .map(r => ({
+                    id: r.id,
+                    date: r.incident_date,
+                    title: r.title,
+                    points: `-${r.demerit_points}`,
+                    category: r.category_name || r.record_type,
+                  })),
+              );
+            }
+          }
         }
       } catch (e) {
         // Fallback to default
       }
     }
     loadStudentProfile();
-  }, []);
+  }, [tenant]);
 
   const handleAction = (msg: string) => {
     setSaving(true);
@@ -7068,43 +7148,61 @@ export default function StudentPortalPage() {
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-3">
-                      <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-right">
-                        <span className="text-[10px] text-emerald-400 font-extrabold uppercase block">Net Standing</span>
-                        <span className="text-xl font-black text-emerald-400">+75 Net Merits</span>
-                        <span className="text-[10px] text-emerald-300 block font-semibold">Tier 1: Model Conduct</span>
-                      </div>
-                    </div>
+                    {(() => {
+                      const totalMerits = meritsData.reduce((sum, m) => sum + Math.abs(parseInt(String(m.points), 10) || 0), 0);
+                      const totalDemerits = demeritsData.reduce((sum, d) => sum + Math.abs(parseInt(String(d.points), 10) || 0), 0);
+                      const netMerits = totalMerits - totalDemerits;
+                      return (
+                        <div className="flex items-center gap-3">
+                          <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-right">
+                            <span className="text-[10px] text-emerald-400 font-extrabold uppercase block">Net Standing</span>
+                            <span className="text-xl font-black text-emerald-400 tabular-nums">
+                              {netMerits >= 0 ? `+${netMerits}` : netMerits} Net Merits
+                            </span>
+                            <span className="text-[10px] text-emerald-300 block font-semibold">{conductStandingTier}</span>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Discipline Sub-Navigation Tabs */}
-                  <div className="flex flex-wrap gap-2 pt-2 border-t border-[hsl(var(--border))]">
-                    {[
-                      { id: 'overview', label: '📊 Conduct Overview' },
-                      { id: 'commendations', label: '🌟 Commendations (3)' },
-                      { id: 'warnings', label: '⚠️ Warnings (2)' },
-                      { id: 'records', label: '📋 Discipline Records (2)' },
-                      { id: 'merits', label: '🏆 Merit Points (+85)' },
-                      { id: 'demerits', label: '🔻 Demerits (-10)' },
-                      { id: 'health', label: '🏥 Health & Clinic Logs' }
-                    ].map(st => (
-                      <button
-                        key={st.id}
-                        onClick={() => setDisciplineSubTab(st.id as any)}
-                        className={`px-4 py-2 rounded-2xl text-xs font-bold transition-all ${
-                          disciplineSubTab === st.id
-                            ? 'bg-emerald-600 text-white shadow-md'
-                            : 'bg-[hsl(var(--bg-tertiary)/0.6)] text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))]'
-                        }`}
-                      >
-                        {st.label}
-                      </button>
-                    ))}
-                  </div>
+                  {(() => {
+                    const totalMerits = meritsData.reduce((sum, m) => sum + Math.abs(parseInt(String(m.points), 10) || 0), 0);
+                    const totalDemerits = demeritsData.reduce((sum, d) => sum + Math.abs(parseInt(String(d.points), 10) || 0), 0);
+                    return (
+                      <div className="flex flex-wrap gap-2 pt-2 border-t border-[hsl(var(--border))]">
+                        {[
+                          { id: 'overview', label: 'Conduct Overview' },
+                          { id: 'commendations', label: `Commendations (${commendationsData.length})` },
+                          { id: 'warnings', label: `Warnings (${warningsData.length})` },
+                          { id: 'records', label: `Discipline Records (${disciplineRecordsData.length})` },
+                          { id: 'merits', label: `Merit Points (+${totalMerits})` },
+                          { id: 'demerits', label: `Demerits (-${totalDemerits})` },
+                          { id: 'health', label: 'Health & Clinic Logs' }
+                        ].map(st => (
+                          <button
+                            key={st.id}
+                            onClick={() => setDisciplineSubTab(st.id as any)}
+                            className={`px-4 py-2 rounded-2xl text-xs font-bold transition-all tabular-nums ${
+                              disciplineSubTab === st.id
+                                ? 'bg-emerald-600 text-white shadow-md'
+                                : 'bg-[hsl(var(--bg-tertiary)/0.6)] text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))]'
+                            }`}
+                          >
+                            {st.label}
+                          </button>
+                        ))}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* 1. OVERVIEW VIEW */}
-                {disciplineSubTab === 'overview' && (
+                {disciplineSubTab === 'overview' && (() => {
+                  const totalMerits = meritsData.reduce((sum, m) => sum + Math.abs(parseInt(String(m.points), 10) || 0), 0);
+                  const totalDemerits = demeritsData.reduce((sum, d) => sum + Math.abs(parseInt(String(d.points), 10) || 0), 0);
+                  return (
                   <div className="space-y-6 animate-fade-in">
                     {/* Summary KPI Metric Cards */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -7113,17 +7211,17 @@ export default function StudentPortalPage() {
                           <span>COMMENDATIONS</span>
                           <Award className="w-4 h-4" />
                         </div>
-                        <div className="text-2xl font-black text-emerald-400">3 Citations</div>
-                        <p className="text-[10px] text-emerald-300 font-semibold">Exemplary Character</p>
+                        <div className="text-2xl font-black text-emerald-400 tabular-nums">{commendationsData.length} Citations</div>
+                        <p className="text-[10px] text-emerald-300 font-semibold">Character &amp; Leadership</p>
                       </div>
 
                       <div className="glass-card p-5 border border-amber-500/20 bg-amber-500/5 rounded-3xl space-y-1 shadow-md">
                         <div className="flex justify-between items-center text-xs font-extrabold text-amber-400">
-                          <span>ACTIVE WARNINGS</span>
+                          <span>WARNINGS &amp; ADVISORIES</span>
                           <AlertTriangle className="w-4 h-4" />
                         </div>
-                        <div className="text-2xl font-black text-[hsl(var(--text-primary))]">2 Advisories</div>
-                        <p className="text-[10px] text-amber-400 font-semibold">All Resolved with Counseling</p>
+                        <div className="text-2xl font-black text-[hsl(var(--text-primary))] tabular-nums">{warningsData.length} Advisories</div>
+                        <p className="text-[10px] text-amber-400 font-semibold">Conduct Notices</p>
                       </div>
 
                       <div className="glass-card p-5 border border-blue-500/20 bg-blue-500/5 rounded-3xl space-y-1 shadow-md">
@@ -7131,8 +7229,8 @@ export default function StudentPortalPage() {
                           <span>TOTAL MERITS</span>
                           <Trophy className="w-4 h-4" />
                         </div>
-                        <div className="text-2xl font-black text-blue-400">+85 Points</div>
-                        <p className="text-[10px] text-[hsl(var(--text-tertiary))]">Leadership &amp; Tutoring</p>
+                        <div className="text-2xl font-black text-blue-400 tabular-nums">+{totalMerits} Points</div>
+                        <p className="text-[10px] text-[hsl(var(--text-tertiary))]">Earned Conduct Points</p>
                       </div>
 
                       <div className="glass-card p-5 border border-rose-500/20 bg-rose-500/5 rounded-3xl space-y-1 shadow-md">
@@ -7140,8 +7238,8 @@ export default function StudentPortalPage() {
                           <span>TOTAL DEMERITS</span>
                           <ShieldAlert className="w-4 h-4" />
                         </div>
-                        <div className="text-2xl font-black text-rose-400">-10 Points</div>
-                        <p className="text-[10px] text-[hsl(var(--text-tertiary))]">Assembly &amp; Lab Apparel</p>
+                        <div className="text-2xl font-black text-rose-400 tabular-nums">-{totalDemerits} Points</div>
+                        <p className="text-[10px] text-[hsl(var(--text-tertiary))]">Deductions Logged</p>
                       </div>
                     </div>
 
@@ -7209,7 +7307,8 @@ export default function StudentPortalPage() {
                       </div>
                     </div>
                   </div>
-                )}
+                  );
+                })()}
 
                 {/* 2. COMMENDATIONS VIEW */}
                 {disciplineSubTab === 'commendations' && (

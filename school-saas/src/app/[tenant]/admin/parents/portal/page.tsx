@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useParams } from 'next/navigation';
 import {
   GraduationCap, CalendarCheck, BookOpen, Clock, Users, ShieldAlert,
@@ -11,6 +11,8 @@ import {
   DollarSign, ShieldCheck, Briefcase, Eye, Shield, UsersRound, Scale, Phone, Trash2, BookMarked,
   CheckSquare, Trophy, HeartHandshake, Bus, Lock
 } from 'lucide-react';
+import { useTheme, type ThemePreference } from '@/components/theme-provider';
+import { getPortalConductRecords, type PortalConductStudentView } from '@/lib/actions/discipline';
 
 type ParentTab =
   | 'dashboard'
@@ -113,11 +115,28 @@ const mockSiblings: Sibling[] = [
 export default function ParentPortalDashboard() {
   const params = useParams();
   const tenant = params.tenant as string;
+  const { preference: themePreference, setTheme } = useTheme();
   
   const [siblings, setSiblings] = useState<Sibling[]>(mockSiblings);
   const [selectedChildId, setSelectedChildId] = useState<string>('child_1');
   const [activeTab, setActiveTab] = useState<ParentTab>('dashboard');
   const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const [liveConductChildren, setLiveConductChildren] = useState<PortalConductStudentView[]>([]);
+
+  useEffect(() => {
+    async function loadConduct() {
+      if (!tenant) return;
+      try {
+        const res = await getPortalConductRecords(tenant, 'parent');
+        if (res.success && res.data.length > 0) {
+          setLiveConductChildren(res.data);
+        }
+      } catch {
+        // Fallback when previewing unauthenticated demo portal
+      }
+    }
+    void loadConduct();
+  }, [tenant]);
 
   // Simulated parent role switcher state
   const [parentRole, setParentRole] = useState<ParentRole>('parent_guardian');
@@ -730,11 +749,76 @@ export default function ParentPortalDashboard() {
             {/* Tab 7: Behavior */}
             {activeTab === 'conduct' && (
               <div className="glass-card p-6 border border-[hsl(var(--border))] space-y-6 rounded-2xl animate-fade-in text-xs">
-                <h3 className="text-base font-bold text-[hsl(var(--text-primary))]">Conduct &amp; Discipline Logs</h3>
-                <p className="text-xs text-[hsl(var(--text-tertiary))]">Disciplinary actions, counselor references, or class merit warnings.</p>
-                <div className="p-4 rounded-xl border border-emerald-500/20 bg-emerald-500/5 text-emerald-400 font-semibold text-center">
-                  {activeChild.conductSummary}
+                <div>
+                  <h3 className="text-base font-bold text-[hsl(var(--text-primary))]">Conduct &amp; Discipline Logs</h3>
+                  <p className="text-xs text-[hsl(var(--text-tertiary))]">
+                    Released commendations, behavioral advisories, merit balances, and formal notices for your linked children.
+                  </p>
                 </div>
+
+                {liveConductChildren.length > 0 ? (
+                  <div className="space-y-6">
+                    {liveConductChildren.map((child) => (
+                      <div key={child.student_id} className="space-y-3 p-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))]">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[hsl(var(--border))]">
+                          <div>
+                            <h4 className="text-sm font-bold text-[hsl(var(--text-primary))]">{child.student_name}</h4>
+                            <span className="text-[11px] text-[hsl(var(--text-tertiary))]">
+                              {child.class_label || 'Enrolled'} · Standing: <strong className="text-[hsl(var(--text-primary))]">{child.standing.tier}</strong>
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-3 font-mono tabular-nums font-bold">
+                            <span className="text-emerald-500">+{child.standing.meritPoints} Merits</span>
+                            <span className="text-rose-500">-{child.standing.demeritPoints} Demerits</span>
+                            <span className="px-2.5 py-1 rounded bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-primary))]">
+                              Net: {child.standing.netScore >= 0 ? `+${child.standing.netScore}` : child.standing.netScore}
+                            </span>
+                          </div>
+                        </div>
+
+                        {child.records.length === 0 ? (
+                          <p className="text-xs text-[hsl(var(--text-tertiary))] py-3 text-center">
+                            No published conduct records or advisories logged for this student.
+                          </p>
+                        ) : (
+                          <div className="space-y-2.5">
+                            {child.records.map((rec) => (
+                              <div key={rec.id} className="p-3.5 rounded-xl border border-[hsl(var(--border)/0.8)] bg-[hsl(var(--bg-tertiary)/0.35)] space-y-1.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-mono text-[11px] text-[hsl(var(--text-tertiary))]">{rec.case_number}</span>
+                                    <span className="font-bold text-[hsl(var(--text-primary))]">{rec.title}</span>
+                                    <span className="px-2 py-0.5 rounded bg-[hsl(var(--bg-secondary))] text-[10px] font-semibold capitalize">
+                                      {rec.record_type}
+                                    </span>
+                                  </div>
+                                  <span className="font-mono tabular-nums text-[11px] text-[hsl(var(--text-tertiary))]">
+                                    {rec.incident_date} · {rec.status.replace(/_/g, ' ')}
+                                  </span>
+                                </div>
+                                <p className="text-[hsl(var(--text-secondary))]">{rec.description}</p>
+                                <div className="flex flex-wrap items-center justify-between text-[11px] text-[hsl(var(--text-tertiary))] pt-1">
+                                  <span>
+                                    Action: <strong className="text-[hsl(var(--text-primary))] capitalize">{rec.sanction_type.replace(/_/g, ' ')}</strong>
+                                    {rec.action_taken ? ` · ${rec.action_taken}` : ''}
+                                  </span>
+                                  <span className="font-mono tabular-nums">
+                                    {rec.merit_points > 0 ? `+${rec.merit_points} merits` : ''}
+                                    {rec.demerit_points > 0 ? `-${rec.demerit_points} demerits` : ''}
+                                  </span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="p-4 rounded-xl border border-emerald-500/20 bg-emerald-500/5 text-emerald-400 font-semibold text-center">
+                    {activeChild.conductSummary}
+                  </div>
+                )}
               </div>
             )}
 
@@ -796,10 +880,16 @@ export default function ParentPortalDashboard() {
                           <input type="email" defaultValue="c.obi@dreamday.com" className="w-full bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] rounded-xl p-2.5 font-mono text-[hsl(var(--text-primary))]" />
                         </div>
                         <div>
-                          <label className="block text-[10px] text-[hsl(var(--text-tertiary))] uppercase font-bold mb-1">System color theme</label>
-                          <select className="w-full bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] rounded-xl p-2.5 text-[hsl(var(--text-primary))]">
-                            <option>Dark Mode</option>
-                            <option>Light Mode</option>
+                          <label htmlFor="parent-theme-select" className="block text-[10px] text-[hsl(var(--text-tertiary))] uppercase font-bold mb-1">System color theme</label>
+                          <select
+                            id="parent-theme-select"
+                            value={themePreference}
+                            onChange={(e) => setTheme(e.target.value as ThemePreference)}
+                            className="w-full bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] rounded-xl p-2.5 text-[hsl(var(--text-primary))]"
+                          >
+                            <option value="dark">Dark Mode</option>
+                            <option value="light">Light Mode</option>
+                            <option value="system">System Default</option>
                           </select>
                         </div>
                       </div>

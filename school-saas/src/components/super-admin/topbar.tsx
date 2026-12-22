@@ -6,6 +6,7 @@ import { APP_NAME } from '@/lib/constants';
 import { signOut } from '@/app/[tenant]/login/actions';
 import { sanitizeRelativePath } from '@/lib/tenant-url';
 import { useSidebar } from './sidebar-provider';
+import { ThemeToggle } from '@/components/theme-provider';
 
 export function Topbar() {
   const [showUserMenu, setShowUserMenu] = useState(false);
@@ -51,6 +52,9 @@ export function Topbar() {
 
         {/* Right: Actions */}
         <div className="flex items-center gap-2">
+          {/* Theme Switcher */}
+          <ThemeToggle />
+
           {/* Notifications */}
           <div className="relative">
             <button
@@ -110,6 +114,7 @@ export function Topbar() {
                     <User className="w-4 h-4" />
                     Profile
                   </button>
+                  <ThemeToggle variant="menu-item" onAfterToggle={() => setShowUserMenu(false)} />
                   <div className="my-1 border-t border-[hsl(var(--border))]" />
                   <button
                     onClick={handleSignOut}
