@@ -18,6 +18,9 @@ const integrityMigration = fs.readFileSync(
 (databaseUrl ? test : test.skip)(
   'PostgreSQL 17 enforces calendar RLS tenant isolation for reads and writes',
   async () => {
+    const testHost = new URL(databaseUrl).hostname;
+    assert.ok(['localhost', '127.0.0.1', '::1'].includes(testHost), 'TASK_0007_TEST_DATABASE_URL must use a local disposable PostgreSQL instance');
+
     const client = new Client({
       connectionString: databaseUrl,
       ssl: false,
