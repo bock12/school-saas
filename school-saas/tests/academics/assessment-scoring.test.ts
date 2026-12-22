@@ -387,3 +387,13 @@ test('server-authoritative scoring rejects a persisted scheme whose weights do n
 
   assert.equal(computeScoresFromConfiguredComponents(configured, submitted).ok, false);
 });
+
+
+test('examination Server Actions resolve and validate component marks against the saved scheme', () => {
+  const actionsPath = path.join(process.cwd(), 'src/lib/actions/examinations.ts');
+  const source = fs.readFileSync(actionsPath, 'utf8');
+  assert.match(source, /computeScoresFromConfiguredComponents\(configuredComponents, payload\.components\)/);
+  assert.match(source, /assessment_rule_id/);
+  assert.match(source, /Assign an assessment scheme to this exam session/);
+  assert.doesNotMatch(source, /computeScoresFromComponents\(payload\.components\)/);
+});
