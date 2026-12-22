@@ -12,6 +12,7 @@ import {
   type ExamMarkComponentInput,
   type ExamMarkComponentRecord,
   computeScoresFromComponents,
+  computeScoresFromConfiguredComponents,
   isValidCategory,
   synthesizeComponentsFromLegacyRule,
 } from '@/lib/academics/assessment-scoring';
@@ -1476,25 +1477,48 @@ export async function updateExamMark(
 
     // Component-based scoring path (validates every score against max_score & snapshots metadata)
     if (Array.isArray(payload.components) && payload.components.length > 0) {
-      const computed = computeScoresFromComponents(payload.components);
-      if (!computed.ok || !computed.totals) {
-        return { success: false, error: computed.error || 'Invalid component scores.' };
-      }
-
       const ruleId = validUuidOrNull(payload.assessment_rule_id);
+      if (!ruleId) {
+        return { success: false, error: 'A valid assessment scheme is required for component-based marks.' };
+      }
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
 
-        if (ruleId) {
-          const ruleCheck = await client.query(
-            `SELECT id FROM public.assessment_rules WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
-            [ruleId, tenantId]
-          );
-          if (ruleCheck.rows.length === 0) {
-            await client.query('ROLLBACK');
-            return { success: false, error: 'Selected assessment rule does not belong to this school.' };
-          }
+        const ruleCheck = await client.query(
+          `SELECT id FROM public.assessment_rules WHERE id = $1 AND tenant_id = $2 FOR SHARE`,
+          [ruleId, tenantId]
+        );
+        if (ruleCheck.rows.length === 0) {
+          await client.query('ROLLBACK');
+          return { success: false, error: 'Selected assessment rule does not belong to this school.' };
+        }
+
+        const configuredRes = await client.query(
+          `SELECT id, rule_id, code, label, category, max_score, weight, is_exam, is_required, sort_order
+             FROM public.assessment_components
+            WHERE tenant_id = $1 AND rule_id = $2
+            ORDER BY sort_order ASC, code ASC`,
+          [tenantId, ruleId]
+        );
+        const configuredComponents: AssessmentComponentRecord[] = configuredRes.rows.map((component: any) => ({
+          id: String(component.id),
+          rule_id: String(component.rule_id),
+          code: String(component.code),
+          label: String(component.label),
+          category: isValidCategory(String(component.category))
+            ? (String(component.category) as AssessmentComponentRecord['category'])
+            : 'ca',
+          max_score: Number(component.max_score),
+          weight: Number(component.weight),
+          is_exam: Boolean(component.is_exam),
+          is_required: component.is_required !== false,
+          sort_order: Number(component.sort_order) || 0,
+        }));
+        const computed = computeScoresFromConfiguredComponents(configuredComponents, payload.components);
+        if (!computed.ok || !computed.totals) {
+          await client.query('ROLLBACK');
+          return { success: false, error: computed.error || 'Invalid component scores for the selected assessment scheme.' };
         }
 
         const markCheck = await client.query(
@@ -1504,18 +1528,6 @@ export async function updateExamMark(
         if (markCheck.rows.length === 0) {
           await client.query('ROLLBACK');
           return { success: false, error: 'Exam mark record not found for this school.' };
-        }
-
-        const validCompIds = new Set<string>();
-        const candidateCompIds = computed.totals.components
-          .map((c) => validUuidOrNull(c.component_id))
-          .filter((id): id is string => Boolean(id));
-        if (candidateCompIds.length > 0) {
-          const compCheck = await client.query(
-            `SELECT id FROM public.assessment_components WHERE tenant_id = $1 AND id = ANY($2::uuid[])`,
-            [tenantId, candidateCompIds]
-          );
-          for (const row of compCheck.rows) validCompIds.add(row.id);
         }
 
         // total_score is a GENERATED ALWAYS column in exam_marks and must not be written directly.
@@ -1559,7 +1571,7 @@ export async function updateExamMark(
         );
 
         for (const c of computed.totals.components) {
-          const verifiedCompId = c.component_id && validCompIds.has(c.component_id) ? c.component_id : null;
+          const verifiedCompId = c.component_id || null;
           await client.query(
             `INSERT INTO public.exam_mark_components
                (tenant_id, exam_mark_id, component_id, component_code, component_label,
