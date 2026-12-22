@@ -21,7 +21,7 @@ test('calendar tenant-integrity migration declares all tenant-aware foreign keys
   assert.match(migrationSql, /ON DELETE SET NULL \(term_id\)/);
 });
 
-(databaseUrl ? test : test.skip)('PostgreSQL 17 enforces tenant-safe academic calendar references', async (t) => {
+(databaseUrl ? test : test.skip)('PostgreSQL 17 enforces tenant-safe academic calendar references', async () => {
   const client = new Client({
     connectionString: databaseUrl,
     ssl: false,
@@ -34,32 +34,58 @@ test('calendar tenant-integrity migration declares all tenant-aware foreign keys
     const versionNum = Number(version.rows[0].server_version_num);
     assert.ok(versionNum >= 170000 && versionNum < 180000, 'TASK_0007_TEST_DATABASE_URL must point to PostgreSQL 17');
 
+    async function createBaselineSchema() {
+      await client.query(`
+        CREATE TABLE public.tenants (
+          id uuid PRIMARY KEY
+        );
+        CREATE TABLE public.academic_years (
+          id uuid PRIMARY KEY,
+          tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+          name text NOT NULL,
+          CONSTRAINT academic_years_tenant_name_key UNIQUE (tenant_id, name)
+        );
+        CREATE TABLE public.terms (
+          id uuid PRIMARY KEY,
+          tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+          academic_year_id uuid NOT NULL REFERENCES public.academic_years(id) ON DELETE CASCADE,
+          name text NOT NULL,
+          CONSTRAINT terms_year_name_key UNIQUE (academic_year_id, name)
+        );
+        CREATE TABLE public.academic_calendar_events (
+          id uuid PRIMARY KEY,
+          tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+          academic_year_id uuid REFERENCES public.academic_years(id) ON DELETE SET NULL,
+          term_id uuid REFERENCES public.terms(id) ON DELETE SET NULL
+        );
+      `);
+    }
+
+    // Existing inconsistent data must make the migration fail without repair or data loss.
     await client.query('BEGIN');
-    // Reproduce the pre-062 table keys/FKs in an isolated disposable database.
-    await client.query(`
-      CREATE TABLE public.tenants (
-        id uuid PRIMARY KEY
-      );
-      CREATE TABLE public.academic_years (
-        id uuid PRIMARY KEY,
-        tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
-        name text NOT NULL,
-        CONSTRAINT academic_years_tenant_name_key UNIQUE (tenant_id, name)
-      );
-      CREATE TABLE public.terms (
-        id uuid PRIMARY KEY,
-        tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
-        academic_year_id uuid NOT NULL REFERENCES public.academic_years(id) ON DELETE CASCADE,
-        name text NOT NULL,
-        CONSTRAINT terms_year_name_key UNIQUE (academic_year_id, name)
-      );
-      CREATE TABLE public.academic_calendar_events (
-        id uuid PRIMARY KEY,
-        tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
-        academic_year_id uuid REFERENCES public.academic_years(id) ON DELETE SET NULL,
-        term_id uuid REFERENCES public.terms(id) ON DELETE SET NULL
-      );
-    `);
+    await createBaselineSchema();
+    await client.query(
+      'INSERT INTO public.tenants (id) VALUES ($1), ($2)',
+      ['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'],
+    );
+    await client.query(
+      'INSERT INTO public.academic_years (id, tenant_id, name) VALUES ($1, $2, $3)',
+      ['bbbbbbbb-0001-4000-8000-bbbbbbbbbbbb', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'Foreign Year'],
+    );
+    await client.query(
+      'INSERT INTO public.terms (id, tenant_id, academic_year_id, name) VALUES ($1, $2, $3, $4)',
+      ['aaaaaaaa-0002-4000-8000-aaaaaaaaaaaa', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'bbbbbbbb-0001-4000-8000-bbbbbbbbbbbb', 'Legacy cross-tenant term'],
+    );
+    await assert.rejects(
+      client.query(migrationSql),
+      (error: { code?: string }) => error.code === '23503',
+      'migration must reject pre-existing cross-tenant terms',
+    );
+    await client.query('ROLLBACK');
+
+    // Reproduce a clean pre-062 schema and verify all new constraints on PostgreSQL 17.
+    await client.query('BEGIN');
+    await createBaselineSchema();
     await client.query(migrationSql);
 
     const ids = {
