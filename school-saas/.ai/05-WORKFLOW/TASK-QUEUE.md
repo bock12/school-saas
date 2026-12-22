@@ -134,3 +134,28 @@ Objective: establish a verified repository, governance, architecture, dependency
 **Still open:** action-entry-point behavioral proof for every exported calendar/offering action; disposable PostgreSQL 17 tenant-isolation/RLS integration tests; safe review and possible addition of composite tenant foreign keys for calendar academic-year/term references; full merged-diff review against Phase 3D-2 acceptance criteria. The helper tests and static source contracts are not substitutes for those runtime proofs.
 
 **Gate:** Issue #31 remains OPEN. Cohort 3D-3 and GRAD-001 remain BLOCKED. PR #43 is not authorized to merge yet. No live database access, migration, or test was performed.
+
+
+## Supervisory Addendum — TASK-0007 Issue #31 continuation (2026-12-22)
+
+**Current main HEAD:** `7bd5a239d22e76ca05f641200e108d5dfdbcd58a`.  
+**PR #43 branch head at addendum:** `8e9dbdbe1c76642e73cd7f415e8e6ab21a633fcc` (draft; synchronized with main; compare reports 0 commits behind).  
+**Merge synchronization:** merge commit `54e4caabf3dd6e20b3e44b7f51b78968db676159` preserves current-main changes and the PR work. PR currently reports mergeable; checks are pending.
+
+### Reconciliation completed
+- Current main already contains `061_discipline_module.sql`. The PR's discipline permission-catalog migration was therefore renumbered to `062_discipline_permissions_catalog.sql`; the calendar tenant-integrity migration was renumbered to `063_academic_calendar_tenant_integrity.sql`. The calendar PostgreSQL integration test now applies migration 063. No duplicate migration sequence remains in the PR diff.
+- Reconciled the branch package test command with current-main theme and discipline tests while retaining all TASK-0007 security tests.
+- Restored the PR branch lockfile to PapaParse 5.7.1, matching `package.json` and the dependency remediation already merged in PR #42. Current main's lockfile had regressed to 5.7.0; the PR now carries the 5.7.1 lockfile correction.
+
+### Additional authorization and database verification
+- All 13 exported offering actions now route their protected operation through `executeAuthorizedServerAction`; the calendar create/update/delete actions use the same boundary. Source-contract tests require the wrapper to precede privileged PostgreSQL access for each in-scope action.
+- Existing dependency-injected authorization behavior tests verify unauthenticated, inactive, insufficient-permission, missing-tenant, forged-tenant, foreign-resource, and missing-resource denials do not invoke protected work. This is shared-boundary behavior plus action source-contract coverage; it is not represented as a direct invocation test of every exported action.
+- Added `calendar-rls-tenant-isolation.test.ts`, which applies the actual calendar RLS migration 040 and tenant-integrity migration 063 to a disposable PostgreSQL 17 database. It verifies tenant-scoped reads, same-tenant admin writes, foreign-tenant insert denial, cross-tenant update/delete isolation, teacher write denial, and tenant B isolation. Both calendar PostgreSQL tests require `TASK_0007_TEST_DATABASE_URL` to point to localhost/loopback; they do not fall back to `DATABASE_URL` or `.env.local`.
+- The existing calendar integrity test continues to verify migration rejection of pre-existing cross-tenant/mismatched references and the new composite foreign-key behavior.
+
+### Latest validation status
+- Earlier head `63d919c72f0b950243129f8ee9e3f1ff442c70e7`: CI primary job passed typecheck, security tests, production dependency audit and production build; CodeQL and Dependency Review passed. Separate lint baseline failed on the existing repository-wide lint backlog.
+- Newer changes (migration renumbering, branch sync, offering execution boundary, and PostgreSQL 17 RLS test) require fresh validation. Latest observed CI run: `50947241294` pending/in progress; CodeQL `50947241324` queued; Dependency Review `50947241299` queued.
+- No live database access, migration, or test was performed.
+
+**Decision:** Issue #31 remains OPEN pending fresh CI, final review of the merged diff, and confirmation that action-boundary evidence is sufficient for the acceptance criteria. Cohort 3D-3 and GRAD-001 remain BLOCKED. PR #43 remains draft and must not be merged until the gate is explicitly cleared.
