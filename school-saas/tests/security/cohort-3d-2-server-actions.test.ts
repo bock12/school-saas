@@ -63,7 +63,7 @@ test('Phase 3D-2 Server Actions contain the canonical authorization boundary', (
 });
 
 test('Phase 3D-2 mutation and student read actions authorize before privileged DB access', () => {
-  const checkedFiles = ACTIONS.filter((file) => !file.endsWith('academic-calendar.ts'));
+  const checkedFiles = ACTIONS;
   for (const relativePath of checkedFiles) {
     const source = read(relativePath);
     const functionMatches = [...source.matchAll(/export async function\s+([A-Za-z0-9_]+)[\s\S]*?(?=\nexport async function|$)/g)];
@@ -72,13 +72,17 @@ test('Phase 3D-2 mutation and student read actions authorize before privileged D
       const fnName = match[1];
       const body = match[0];
 
+      const isCalendarMutation =
+        relativePath === 'src/app/actions/academic-calendar.ts' &&
+        ['createCalendarEvent', 'updateCalendarEvent', 'deleteCalendarEvent'].includes(fnName);
       const requiresEveryFunction =
         relativePath === 'src/lib/actions/students.ts' ||
         relativePath === 'src/lib/actions/examinations.ts' ||
         relativePath === 'src/lib/actions/graduation.ts' ||
-        relativePath === 'src/lib/actions/offerings.ts';
+        relativePath === 'src/lib/actions/offerings.ts' ||
+        isCalendarMutation;
       const actionBoundaryPattern =
-        relativePath === 'src/lib/actions/offerings.ts'
+        relativePath === 'src/lib/actions/offerings.ts' || isCalendarMutation
           ? /executeAuthorizedServerAction\([\s\S]*?requireServerActionAuthorization/
           : GUARD_PATTERN;
       if (requiresEveryFunction) {
