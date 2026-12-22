@@ -172,7 +172,7 @@ describe('GRAD-001 — Hybrid Eligibility, Lifecycle Separation & Migration 055'
     assert.equal(summarizeClearances(['cleared', 'waived']), 'cleared');
   });
 
-  test('migration 055 reconciles all 54 permissions, enforces strict RLS, omits alumni table, and protects history', () => {
+  test('migration 055 reconciles all 70 canonical permissions, enforces strict RLS, omits alumni table, and protects history', () => {
     const sql047 = read('supabase/migrations/047_rbac_database_foundation.sql');
     const sql054 = read('supabase/migrations/054_exam_rls_and_schema_alignment.sql');
     const sql055 = read('supabase/migrations/055_academic_lifecycle_foundation.sql');
@@ -187,6 +187,7 @@ describe('GRAD-001 — Hybrid Eligibility, Lifecycle Separation & Migration 055'
     const sql057 = read('supabase/migrations/057_medical_health_module.sql');
     const sql058 = read('supabase/migrations/058_documents_module.sql');
     const sql060 = read('supabase/migrations/060_calendar_events_permission.sql');
+    const sql061 = read('supabase/migrations/061_discipline_permissions_catalog.sql');
     const allSeeded = new Set([
       ...extractKeys(sql047),
       ...extractKeys(sql054),
@@ -195,11 +196,12 @@ describe('GRAD-001 — Hybrid Eligibility, Lifecycle Separation & Migration 055'
       ...extractKeys(sql057),
       ...extractKeys(sql058),
       ...extractKeys(sql060),
+      ...extractKeys(sql061),
     ]);
     assert.deepEqual(
       [...allSeeded].sort(),
       [...CANONICAL_PERMISSIONS].sort(),
-      '047 + 054 + 055 + 056 + 057 + 058 + 060 permissions_catalog seed must match all 68 CANONICAL_PERMISSIONS exactly',
+      '047 + 054 + 055 + 056 + 057 + 058 + 060 + 061 permissions_catalog seed must match all 70 CANONICAL_PERMISSIONS exactly',
     );
 
     // Alumni table is explicitly deferred
