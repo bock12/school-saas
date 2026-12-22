@@ -5,7 +5,7 @@ import path from 'node:path';
 import pg from 'pg';
 
 const { Client } = pg;
-const migrationPath = path.join(process.cwd(), 'supabase/migrations/062_academic_calendar_tenant_integrity.sql');
+const migrationPath = path.join(process.cwd(), 'supabase/migrations/063_academic_calendar_tenant_integrity.sql');
 const migrationSql = fs.readFileSync(migrationPath, 'utf8');
 const databaseUrl = process.env.TASK_0007_TEST_DATABASE_URL;
 
@@ -111,7 +111,7 @@ test('calendar tenant-integrity migration declares all tenant-aware foreign keys
     );
     await client.query('ROLLBACK');
 
-    // Reproduce a clean pre-062 schema and verify all new constraints on PostgreSQL 17.
+    // Reproduce a clean pre-063 schema and verify all new constraints on PostgreSQL 17.
     await client.query('BEGIN');
     await createBaselineSchema();
     await client.query(migrationSql);
