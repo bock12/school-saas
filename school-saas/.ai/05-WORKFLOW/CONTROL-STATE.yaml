@@ -9,17 +9,17 @@ engineering_memory: .ai/
 active_task:
   id: TASK-0007-PHASE-3D-COHORT-2
   parent_task: TASK-0007
-  status: ACTIVE
+  status: COMPLETED
   title: "Phase 3D Cohort 3D-2: post-merge authorization verification (Issue #31)"
   branch: security/task-0007-issue-31-behavioral-verification
   target_migration: null
   canonical_permissions: 70
 last_completed_task:
-  id: TASK-0007-PHASE-3D-COHORT-1
-  status: MERGED_ON_MAIN
-  commit: 428eab7
-  pr_number: 20
-  branch: ai-eos/task-0007-phase-3d-cohort-1-api-containment
+  id: TASK-0007-PHASE-3D-COHORT-2
+  status: MERGED_AND_POST_MERGE_VERIFIED
+  commit: 91a00013b73457e8f39bcde0c7b747bdbe62649c
+  pr_number: 43
+  branch: security/task-0007-issue-31-behavioral-verification
 previous_completed_task:
   id: TASK-0007-PHASE-3C-COHORT-4
   status: MERGED_ON_MAIN
@@ -152,3 +152,7 @@ protocol:
 # - **Cohort 3D-3: NOT APPROVED yet.** Implementation and verification evidence are ready for owner review, but PR #43 has not been merged and Issue #31 remains open. The task gate will be cleared only after owner approval to merge, merge verification, and issue closure.
 # - GRAD-001 remains blocked pending TASK-0007 and L1-01 gate completion.
 # - No live database was accessed, migrated, or tested.
+
+# TASK-0007 Phase 3D-2 closed 2026-12-22: PR #43 merged at 91a00013b73457e8f39bcde0c7b747bdbe62649c; post-merge CI 51036702324 primary job passed; CodeQL 51036702399 passed. Lint baseline remains failing on existing debt.
+# PapaParse diagnostic: nested app package.json ^5.7.1 and package-lock resolves 5.7.1; npm ci passed post-merge. Supplied 5.7.2 vs 5.7.0 error did not match checked-in main.
+# Cohort 3D-3 gate APPROVED to proceed with recorded limitations. GRAD-001 remains BLOCKED pending L1-01 clearance. No live DB migration/test/deployment.
