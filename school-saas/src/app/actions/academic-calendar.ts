@@ -199,73 +199,73 @@ export async function createCalendarEvent(
       const authorizedTenantId = authorization.target.tenantId;
 
       try {
-    const pool = getPgPool();
-    await validateCalendarEventReferences(authorizedTenantId, cleanUuid(payload.academicYearId), cleanUuid(payload.termId), pool, authorizedSupabase);
-    if (pool) {
-      const res = await pool.query(
-        `INSERT INTO academic_calendar_events 
-         (tenant_id, academic_year_id, term_id, title, description, category, start_date, end_date, start_time, end_time, is_all_day, location, audience, is_published, color)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
-         RETURNING *`,
-        [
-          authorizedTenantId,
-          cleanUuid(payload.academicYearId),
-          cleanUuid(payload.termId),
-          payload.title.trim(),
-          payload.description || null,
-          payload.category,
-          payload.startDate,
-          payload.endDate || payload.startDate,
-          payload.startTime || null,
-          payload.endTime || null,
-          payload.isAllDay !== false,
-          payload.location || null,
-          payload.audience || 'all',
-          payload.isPublished !== false,
-          payload.color || 'blue',
-        ]
-      );
-
-      revalidatePath(`/${tenantSlug}/admin/academics/calendar`);
-      revalidatePath(`/${tenantSlug}/admin/academics`);
-
-      return { success: true, event: res.rows[0] };
-    }
-
-    const { data: created, error } = await authorizedSupabase
-      .from('academic_calendar_events')
-      .insert({
-        tenant_id: authorizedTenantId,
-        academic_year_id: cleanUuid(payload.academicYearId),
-        term_id: cleanUuid(payload.termId),
-        title: payload.title.trim(),
-        description: payload.description,
-        category: payload.category,
-        start_date: payload.startDate,
-        end_date: payload.endDate || payload.startDate,
-        start_time: payload.startTime || null,
-        end_time: payload.endTime || null,
-        is_all_day: payload.isAllDay !== false,
-        location: payload.location,
-        audience: payload.audience || 'all',
-        is_published: payload.isPublished !== false,
-        color: payload.color || 'blue',
-      })
-      .select('*')
-      .single();
-
-    if (error) {
-      return { success: false, error: error.message };
-    }
-
-    revalidatePath(`/${tenantSlug}/admin/academics/calendar`);
-    revalidatePath(`/${tenantSlug}/admin/academics`);
-
-    return { success: true, event: created };
-  } catch (err: any) {
-    console.error('createCalendarEvent error:', err);
-    return { success: false, error: err.message };
-  }
+        const pool = getPgPool();
+        await validateCalendarEventReferences(authorizedTenantId, cleanUuid(payload.academicYearId), cleanUuid(payload.termId), pool, authorizedSupabase);
+        if (pool) {
+          const res = await pool.query(
+            `INSERT INTO academic_calendar_events 
+             (tenant_id, academic_year_id, term_id, title, description, category, start_date, end_date, start_time, end_time, is_all_day, location, audience, is_published, color)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+             RETURNING *`,
+            [
+              authorizedTenantId,
+              cleanUuid(payload.academicYearId),
+              cleanUuid(payload.termId),
+              payload.title.trim(),
+              payload.description || null,
+              payload.category,
+              payload.startDate,
+              payload.endDate || payload.startDate,
+              payload.startTime || null,
+              payload.endTime || null,
+              payload.isAllDay !== false,
+              payload.location || null,
+              payload.audience || 'all',
+              payload.isPublished !== false,
+              payload.color || 'blue',
+            ]
+          );
+    
+          revalidatePath(`/${tenantSlug}/admin/academics/calendar`);
+          revalidatePath(`/${tenantSlug}/admin/academics`);
+    
+          return { success: true, event: res.rows[0] };
+        }
+    
+        const { data: created, error } = await authorizedSupabase
+          .from('academic_calendar_events')
+          .insert({
+            tenant_id: authorizedTenantId,
+            academic_year_id: cleanUuid(payload.academicYearId),
+            term_id: cleanUuid(payload.termId),
+            title: payload.title.trim(),
+            description: payload.description,
+            category: payload.category,
+            start_date: payload.startDate,
+            end_date: payload.endDate || payload.startDate,
+            start_time: payload.startTime || null,
+            end_time: payload.endTime || null,
+            is_all_day: payload.isAllDay !== false,
+            location: payload.location,
+            audience: payload.audience || 'all',
+            is_published: payload.isPublished !== false,
+            color: payload.color || 'blue',
+          })
+          .select('*')
+          .single();
+    
+        if (error) {
+          return { success: false, error: error.message };
+        }
+    
+        revalidatePath(`/${tenantSlug}/admin/academics/calendar`);
+        revalidatePath(`/${tenantSlug}/admin/academics`);
+    
+        return { success: true, event: created };
+      } catch (err: any) {
+        console.error('createCalendarEvent error:', err);
+        return { success: false, error: err.message };
+      }
       },
   );
 }
@@ -289,75 +289,75 @@ export async function updateCalendarEvent(
       const authorizedTenantId = authorization.target.tenantId;
 
       try {
-    const pool = getPgPool();
-    await validateCalendarEventReferences(authorizedTenantId, cleanUuid(payload.academicYearId), cleanUuid(payload.termId), pool, authorizedSupabase);
-    if (pool) {
-      await pool.query(
-        `UPDATE academic_calendar_events
-         SET academic_year_id = $1, term_id = $2, title = $3, description = $4, category = $5,
-             start_date = $6, end_date = $7, start_time = $8, end_time = $9, is_all_day = $10,
-             location = $11, audience = $12, is_published = $13, color = $14, updated_at = NOW()
-         WHERE id = $15 AND tenant_id = $16`,
-        [
-          cleanUuid(payload.academicYearId),
-          cleanUuid(payload.termId),
-          payload.title.trim(),
-          payload.description || null,
-          payload.category,
-          payload.startDate,
-          payload.endDate || payload.startDate,
-          payload.startTime || null,
-          payload.endTime || null,
-          payload.isAllDay !== false,
-          payload.location || null,
-          payload.audience || 'all',
-          payload.isPublished !== false,
-          payload.color || 'blue',
-          eventId,
-          authorizedTenantId,
-        ]
-      );
-
-      revalidatePath(`/${tenantSlug}/admin/academics/calendar`);
-      revalidatePath(`/${tenantSlug}/admin/academics`);
-
-      return { success: true };
-    }
-
-    const { error } = await authorizedSupabase
-      .from('academic_calendar_events')
-      .update({
-        academic_year_id: cleanUuid(payload.academicYearId),
-        term_id: cleanUuid(payload.termId),
-        title: payload.title.trim(),
-        description: payload.description,
-        category: payload.category,
-        start_date: payload.startDate,
-        end_date: payload.endDate || payload.startDate,
-        start_time: payload.startTime || null,
-        end_time: payload.endTime || null,
-        is_all_day: payload.isAllDay !== false,
-        location: payload.location,
-        audience: payload.audience || 'all',
-        is_published: payload.isPublished !== false,
-        color: payload.color || 'blue',
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', eventId)
-      .eq('tenant_id', authorizedTenantId);
-
-    if (error) {
-      return { success: false, error: error.message };
-    }
-
-    revalidatePath(`/${tenantSlug}/admin/academics/calendar`);
-    revalidatePath(`/${tenantSlug}/admin/academics`);
-
-    return { success: true };
-  } catch (err: any) {
-    console.error('updateCalendarEvent error:', err);
-    return { success: false, error: err.message };
-  }
+        const pool = getPgPool();
+        await validateCalendarEventReferences(authorizedTenantId, cleanUuid(payload.academicYearId), cleanUuid(payload.termId), pool, authorizedSupabase);
+        if (pool) {
+          await pool.query(
+            `UPDATE academic_calendar_events
+             SET academic_year_id = $1, term_id = $2, title = $3, description = $4, category = $5,
+                 start_date = $6, end_date = $7, start_time = $8, end_time = $9, is_all_day = $10,
+                 location = $11, audience = $12, is_published = $13, color = $14, updated_at = NOW()
+             WHERE id = $15 AND tenant_id = $16`,
+            [
+              cleanUuid(payload.academicYearId),
+              cleanUuid(payload.termId),
+              payload.title.trim(),
+              payload.description || null,
+              payload.category,
+              payload.startDate,
+              payload.endDate || payload.startDate,
+              payload.startTime || null,
+              payload.endTime || null,
+              payload.isAllDay !== false,
+              payload.location || null,
+              payload.audience || 'all',
+              payload.isPublished !== false,
+              payload.color || 'blue',
+              eventId,
+              authorizedTenantId,
+            ]
+          );
+    
+          revalidatePath(`/${tenantSlug}/admin/academics/calendar`);
+          revalidatePath(`/${tenantSlug}/admin/academics`);
+    
+          return { success: true };
+        }
+    
+        const { error } = await authorizedSupabase
+          .from('academic_calendar_events')
+          .update({
+            academic_year_id: cleanUuid(payload.academicYearId),
+            term_id: cleanUuid(payload.termId),
+            title: payload.title.trim(),
+            description: payload.description,
+            category: payload.category,
+            start_date: payload.startDate,
+            end_date: payload.endDate || payload.startDate,
+            start_time: payload.startTime || null,
+            end_time: payload.endTime || null,
+            is_all_day: payload.isAllDay !== false,
+            location: payload.location,
+            audience: payload.audience || 'all',
+            is_published: payload.isPublished !== false,
+            color: payload.color || 'blue',
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', eventId)
+          .eq('tenant_id', authorizedTenantId);
+    
+        if (error) {
+          return { success: false, error: error.message };
+        }
+    
+        revalidatePath(`/${tenantSlug}/admin/academics/calendar`);
+        revalidatePath(`/${tenantSlug}/admin/academics`);
+    
+        return { success: true };
+      } catch (err: any) {
+        console.error('updateCalendarEvent error:', err);
+        return { success: false, error: err.message };
+      }
       },
   );
 }
@@ -380,32 +380,32 @@ export async function deleteCalendarEvent(
       const authorizedTenantId = authorization.target.tenantId;
 
       try {
-    const pool = getPgPool();
-    if (pool) {
-      await pool.query('DELETE FROM academic_calendar_events WHERE id = $1 AND tenant_id = $2', [eventId, authorizedTenantId]);
-      revalidatePath(`/${tenantSlug}/admin/academics/calendar`);
-      revalidatePath(`/${tenantSlug}/admin/academics`);
-      return { success: true };
-    }
-
-    const { error } = await authorizedSupabase
-      .from('academic_calendar_events')
-      .delete()
-      .eq('id', eventId)
-      .eq('tenant_id', authorizedTenantId);
-
-    if (error) {
-      return { success: false, error: error.message };
-    }
-
-    revalidatePath(`/${tenantSlug}/admin/academics/calendar`);
-    revalidatePath(`/${tenantSlug}/admin/academics`);
-
-    return { success: true };
-  } catch (err: any) {
-    console.error('deleteCalendarEvent error:', err);
-    return { success: false, error: err.message };
-  }
+        const pool = getPgPool();
+        if (pool) {
+          await pool.query('DELETE FROM academic_calendar_events WHERE id = $1 AND tenant_id = $2', [eventId, authorizedTenantId]);
+          revalidatePath(`/${tenantSlug}/admin/academics/calendar`);
+          revalidatePath(`/${tenantSlug}/admin/academics`);
+          return { success: true };
+        }
+    
+        const { error } = await authorizedSupabase
+          .from('academic_calendar_events')
+          .delete()
+          .eq('id', eventId)
+          .eq('tenant_id', authorizedTenantId);
+    
+        if (error) {
+          return { success: false, error: error.message };
+        }
+    
+        revalidatePath(`/${tenantSlug}/admin/academics/calendar`);
+        revalidatePath(`/${tenantSlug}/admin/academics`);
+    
+        return { success: true };
+      } catch (err: any) {
+        console.error('deleteCalendarEvent error:', err);
+        return { success: false, error: err.message };
+      }
       },
   );
 }
