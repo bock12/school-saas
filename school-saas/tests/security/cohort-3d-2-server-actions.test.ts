@@ -244,7 +244,7 @@ test('migrations 047, 054 and 060 reconcile the canonical pre-GRAD permission ca
   const sql047 = read('supabase/migrations/047_rbac_database_foundation.sql');
   const sql054 = read('supabase/migrations/054_exam_rls_and_schema_alignment.sql');
   const sql060 = read('supabase/migrations/060_calendar_events_permission.sql');
-  const sql061 = read('supabase/migrations/061_discipline_permissions_catalog.sql');
+  const sql062 = read('supabase/migrations/062_discipline_permissions_catalog.sql');
 
   const extractSeededKeys = (sql: string): string[] => {
     const blockMatch = sql.match(/INSERT INTO public\.permissions_catalog[\s\S]*?VALUES([\s\S]*?)ON CONFLICT/i);
@@ -255,7 +255,7 @@ test('migrations 047, 054 and 060 reconcile the canonical pre-GRAD permission ca
   const keys047 = extractSeededKeys(sql047);
   const keys054 = extractSeededKeys(sql054);
   const keys060 = extractSeededKeys(sql060);
-  const keys061 = extractSeededKeys(sql061);
+  const keys061 = extractSeededKeys(sql062);
   const unionKeys = new Set([...keys047, ...keys054, ...keys060, ...keys061]);
   const preGradCanonical = CANONICAL_PERMISSIONS.filter(
     (k) =>
