@@ -72,7 +72,7 @@ BEGIN
       'hold',
       'waived'
     );
-  END IF;git
+  END IF;
 
   IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'candidate_status') THEN
     CREATE TYPE candidate_status AS ENUM (
