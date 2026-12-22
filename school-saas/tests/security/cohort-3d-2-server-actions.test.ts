@@ -308,6 +308,9 @@ test('academic calendar reads use authenticated RLS and never seed through privi
   assert.ok(body.includes(".from('academic_calendar_events')"), 'calendar reads must use the session Supabase client');
   assert.doesNotMatch(body, /getPgPool\(|createAdminClient\(|INSERT INTO/i, 'calendar reads must not access privileged DB paths or seed rows');
   assert.ok(source.includes("permission: 'calendar.events.manage'"), 'calendar mutations must use the dedicated canonical permission');
+  assert.ok(source.includes('validateCalendarEventReferences('), 'calendar create/update must validate references before either database path');
+  assert.ok(source.includes('assertCalendarEventReferences'), 'calendar actions must use the tested reference validator');
+  assert.ok(source.includes(".eq('tenant_id', authorizedTenantId)"), 'Supabase fallback reference lookups must enforce authorized tenant ownership');
   assert.ok(!source.includes("permission: 'curriculum.version.create'"), 'calendar mutations must not reuse curriculum permissions');
 });
 
