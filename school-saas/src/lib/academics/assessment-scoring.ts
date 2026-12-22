@@ -517,6 +517,13 @@ export function computeScoresFromConfiguredComponents(
       return { ok: false, error: `Missing submitted mark for configured component "${component.label}".` };
     }
 
+    if (
+      component.is_required &&
+      (item.raw_score === null || item.raw_score === undefined || String(item.raw_score).trim() === '')
+    ) {
+      return { ok: false, error: `A score is required for "${component.label}".` };
+    }
+
     const isLegacySyntheticId = component.id.startsWith('legacy-');
     if (!isLegacySyntheticId && item.component_id !== component.id) {
       return { ok: false, error: `Assessment component "${component.label}" does not match the selected scheme.` };
