@@ -397,3 +397,20 @@ test('examination Server Actions resolve and validate component marks against th
   assert.match(source, /Assign an assessment scheme to this exam session/);
   assert.doesNotMatch(source, /computeScoresFromComponents\(payload\.components\)/);
 });
+
+
+test('new assessment schemes start blank instead of assuming a fixed CA1-CA3 structure', () => {
+  const pagePath = path.join(
+    process.cwd(),
+    'src/app/[tenant]/admin/academics/assessment-rules/page.tsx',
+  );
+  const source = fs.readFileSync(pagePath, 'utf8');
+  const openCreateStart = source.indexOf('const openCreate = () => {');
+  const openCreateEnd = source.indexOf('const openEdit =', openCreateStart);
+  assert.ok(openCreateStart >= 0 && openCreateEnd > openCreateStart);
+  const openCreateSource = source.slice(openCreateStart, openCreateEnd);
+  assert.match(openCreateSource, /components: \[\]/);
+  assert.doesNotMatch(openCreateSource, /ASSESSMENT_PRESETS\[0\]/);
+  assert.match(source, /label: `Assessment \$\{nextNum\}`/);
+  assert.match(source, /category: 'test'/);
+});
