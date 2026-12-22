@@ -1237,7 +1237,7 @@ export async function getScheduleAssessmentConfig(
 
           // Exclude rules explicitly restricted to a different term/year/class/subject
           if (r.term_id && r.term_id !== sessionTermId) return -1;
-          if (r.academic_year_id && sessionAcademicYearId && r.academic_year_id !== sessionAcademicYearId) return -1;
+          if (r.academic_year_id && r.academic_year_id !== sessionAcademicYearId) return -1;
           if (classes.length > 0 && !hasMatch(classes, classLower)) return -1;
           if (subjects.length > 0 && !hasMatch(subjects, subjectLower)) return -1;
 
@@ -1259,7 +1259,7 @@ export async function getScheduleAssessmentConfig(
           if (classMatch && subjectMatch) return 50;
           if (classMatch) return 40;
           if (subjectMatch) return 30;
-          return r.is_default ? 20 : 10;
+          return r.is_default ? 20 : candidates.length === 1 ? 10 : -1;
         };
 
         let bestScore = -1;
