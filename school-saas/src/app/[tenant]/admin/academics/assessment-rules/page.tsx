@@ -601,8 +601,14 @@ export default function AssessmentRulesPage() {
                     <button
                       type="button"
                       onClick={() => setDeleteId(rule.id)}
+                      disabled={Boolean(rule.is_locked || rule.recorded_marks_count > 0)}
+                      title={
+                        rule.is_locked || rule.recorded_marks_count > 0
+                          ? 'Historical assessment schemes cannot be deleted. Deactivate them instead.'
+                          : 'Delete assessment scheme'
+                      }
                       aria-label={`Delete ${rule.name}`}
-                      className="p-2 rounded-lg text-[hsl(var(--text-secondary))] hover:bg-rose-500/10 hover:text-rose-500"
+                      className="p-2 rounded-lg text-[hsl(var(--text-secondary))] hover:bg-rose-500/10 hover:text-rose-500 disabled:opacity-30 disabled:cursor-not-allowed"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
