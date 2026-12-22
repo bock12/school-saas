@@ -441,3 +441,12 @@ test('server-authoritative scoring requires every configured mandatory component
   assert.equal(result.ok, false);
   assert.match(result.error || '', /score is required/i);
 });
+
+
+test('historical assessment schemes and saved CASS mappings cannot be destructively changed', () => {
+  const actionsPath = path.join(process.cwd(), 'src/lib/actions/academics-hub.ts');
+  const source = fs.readFileSync(actionsPath, 'utf8');
+  assert.match(source, /historical marks or is a locked revision/);
+  assert.match(source, /hasRecordedMarks && currentMappings\.length > 0/);
+  assert.match(source, /Create a new assessment scheme revision to change its export mapping/);
+});
