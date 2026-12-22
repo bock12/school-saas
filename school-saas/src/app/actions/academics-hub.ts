@@ -7,6 +7,11 @@ export type {
   ClassSectionItem,
   ClassRecord,
   ClassTeacherOption,
+  AssessmentComponentInput,
+  AssessmentComponentRecord,
+  CassComponentMappingInput,
+  CassComponentMappingRecord,
+  AssessmentScopeOption,
   AssessmentRuleRecord,
   GradingBandInput,
   GradingBandRecord,
@@ -29,6 +34,7 @@ import {
   getAssessmentRules as getAssessmentRulesAction,
   saveAssessmentRule as saveAssessmentRuleAction,
   deleteAssessmentRule as deleteAssessmentRuleAction,
+  saveCassMappings as saveCassMappingsAction,
   getGradingSchemes as getGradingSchemesAction,
   saveGradingScheme as saveGradingSchemeAction,
   deleteGradingScheme as deleteGradingSchemeAction,
@@ -70,6 +76,9 @@ export async function saveAssessmentRule(...args: Parameters<typeof saveAssessme
 }
 export async function deleteAssessmentRule(...args: Parameters<typeof deleteAssessmentRuleAction>) {
   return deleteAssessmentRuleAction(...args);
+}
+export async function saveCassMappings(...args: Parameters<typeof saveCassMappingsAction>) {
+  return saveCassMappingsAction(...args);
 }
 export async function getGradingSchemes(...args: Parameters<typeof getGradingSchemesAction>) {
   return getGradingSchemesAction(...args);

@@ -3,6 +3,26 @@
 import { revalidatePath } from 'next/cache';
 import { authorizeServerAction } from '@/lib/auth/server-action-guard';
 import { getPgPool } from '@/lib/db/pg-fallback';
+import {
+  type AssessmentComponentInput,
+  type AssessmentComponentRecord,
+  type CassComponentMappingInput,
+  type CassComponentMappingRecord,
+  type CassTargetSlot,
+  deriveSummaryWeights,
+  isValidCategory,
+  normalizeComponentCode,
+  synthesizeComponentsFromLegacyRule,
+  validateAssessmentComponents,
+  validateCassMapping,
+} from '@/lib/academics/assessment-scoring';
+
+export type {
+  AssessmentComponentInput,
+  AssessmentComponentRecord,
+  CassComponentMappingInput,
+  CassComponentMappingRecord,
+};
 
 // ─────────────────────────────────────────────────────────────
 // Shared Helpers
@@ -165,15 +185,33 @@ export interface AssessmentRuleRecord {
   name: string;
   description: string | null;
   academic_year_id: string | null;
+  academic_year_name: string | null;
+  term_id: string | null;
+  term_name: string | null;
   assignments_weight: number;
   project_weight: number;
   ca_weight: number;
   final_exam_weight: number;
   pass_mark: number;
   applicable_class_levels: string[];
+  applicable_subject_names: string[];
+  version: number;
+  parent_rule_id: string | null;
+  is_locked: boolean;
+  recorded_marks_count: number;
   is_default: boolean;
   is_active: boolean;
   updated_at: string;
+  components: AssessmentComponentRecord[];
+  cass_mappings: CassComponentMappingRecord[];
+  cass_mapping_status: 'mapped' | 'unmapped' | 'invalid';
+  cass_mapping_errors: string[];
+}
+
+export interface AssessmentScopeOption {
+  id: string;
+  name: string;
+  academic_year_id?: string | null;
 }
 
 export interface GradingBandInput {
@@ -857,60 +895,268 @@ export async function getAssessmentRules(
   success: boolean;
   data: AssessmentRuleRecord[];
   classLevels: string[];
+  subjectNames: string[];
+  academicYears: AssessmentScopeOption[];
+  terms: AssessmentScopeOption[];
   migrationNotice?: string;
   error?: string;
 }> {
   const auth = await requireRead(tenantSlug);
-  if (!auth.ok) return { success: false, data: [], classLevels: [], error: auth.error };
+  if (!auth.ok) {
+    return {
+      success: false,
+      data: [],
+      classLevels: [],
+      subjectNames: [],
+      academicYears: [],
+      terms: [],
+      error: auth.error,
+    };
+  }
 
   const tenantId = auth.target.tenantId;
-  if (!tenantId) return { success: false, data: [], classLevels: [], error: 'Tenant not found.' };
+  if (!tenantId) {
+    return {
+      success: false,
+      data: [],
+      classLevels: [],
+      subjectNames: [],
+      academicYears: [],
+      terms: [],
+      error: 'Tenant not found.',
+    };
+  }
 
   const pool = getPgPool();
-  if (!pool) return { success: false, data: [], classLevels: [], error: 'Database pool unavailable.' };
+  if (!pool) {
+    return {
+      success: false,
+      data: [],
+      classLevels: [],
+      subjectNames: [],
+      academicYears: [],
+      terms: [],
+      error: 'Database pool unavailable.',
+    };
+  }
 
   try {
-    const [rulesRes, classesRes] = await Promise.all([
-      pool.query(
-        `SELECT id, name, description, academic_year_id,
-                assignments_weight, project_weight, ca_weight, final_exam_weight,
-                pass_mark, applicable_class_levels, is_default, is_active, updated_at
-           FROM public.assessment_rules
-          WHERE tenant_id = $1
-          ORDER BY is_default DESC, is_active DESC, name ASC`,
+    let hasVersioningCols = true;
+    let rulesRows: Record<string, any>[] = [];
+
+    try {
+      const rulesRes = await pool.query(
+        `SELECT r.id, r.name, r.description, r.academic_year_id, ay.name AS academic_year_name,
+                r.term_id, t.name AS term_name,
+                r.assignments_weight, r.project_weight, r.ca_weight, r.final_exam_weight,
+                r.pass_mark, r.applicable_class_levels, r.applicable_subject_names,
+                r.version, r.parent_rule_id, r.is_locked,
+                r.is_default, r.is_active, r.updated_at
+           FROM public.assessment_rules r
+           LEFT JOIN public.academic_years ay ON ay.id = r.academic_year_id AND ay.tenant_id = r.tenant_id
+           LEFT JOIN public.terms t ON t.id = r.term_id AND t.tenant_id = r.tenant_id
+          WHERE r.tenant_id = $1
+          ORDER BY r.is_default DESC, r.is_active DESC, r.version DESC, r.name ASC`,
         [tenantId]
-      ),
-      pool.query(
-        `SELECT name FROM public.classes WHERE tenant_id = $1 ORDER BY sort_order ASC, name ASC`,
+      );
+      rulesRows = rulesRes.rows;
+    } catch (ruleErr) {
+      if (!isMissingSchemaError(ruleErr)) throw ruleErr;
+      hasVersioningCols = false;
+      const rulesRes = await pool.query(
+        `SELECT r.id, r.name, r.description, r.academic_year_id, ay.name AS academic_year_name,
+                r.assignments_weight, r.project_weight, r.ca_weight, r.final_exam_weight,
+                r.pass_mark, r.applicable_class_levels, r.is_default, r.is_active, r.updated_at
+           FROM public.assessment_rules r
+           LEFT JOIN public.academic_years ay ON ay.id = r.academic_year_id AND ay.tenant_id = r.tenant_id
+          WHERE r.tenant_id = $1
+          ORDER BY r.is_default DESC, r.is_active DESC, r.name ASC`,
         [tenantId]
-      ).catch(() => ({ rows: [] })),
+      );
+      rulesRows = rulesRes.rows;
+    }
+
+    const [classesRes, subjectsRes, yearsRes, termsRes] = await Promise.all([
+      pool
+        .query(`SELECT name FROM public.classes WHERE tenant_id = $1 ORDER BY sort_order ASC, name ASC`, [tenantId])
+        .catch(() => ({ rows: [] })),
+      pool
+        .query(`SELECT name FROM public.subjects WHERE tenant_id = $1 ORDER BY name ASC`, [tenantId])
+        .catch(() => ({ rows: [] })),
+      pool
+        .query(`SELECT id, name FROM public.academic_years WHERE tenant_id = $1 ORDER BY is_current DESC, start_date DESC`, [tenantId])
+        .catch(() => ({ rows: [] })),
+      pool
+        .query(`SELECT id, name, academic_year_id FROM public.terms WHERE tenant_id = $1 ORDER BY is_current DESC, start_date DESC`, [tenantId])
+        .catch(() => ({ rows: [] })),
     ]);
+
+    let componentsByRule = new Map<string, AssessmentComponentRecord[]>();
+    const notices: string[] = [];
+    if (!hasVersioningCols) {
+      notices.push(
+        'Run migration 066_assessment_scheme_versioning_and_cass_mapping.sql in Supabase to enable term/subject scoping, immutable versioning, and CASS mapping.'
+      );
+    }
+
+    try {
+      const compRes = await pool.query(
+        `SELECT id, rule_id, code, label, category, max_score, weight, is_exam, is_required, sort_order
+           FROM public.assessment_components
+          WHERE tenant_id = $1
+          ORDER BY sort_order ASC, code ASC`,
+        [tenantId]
+      );
+      for (const c of compRes.rows) {
+        const list = componentsByRule.get(c.rule_id) || [];
+        list.push({
+          id: c.id,
+          rule_id: c.rule_id,
+          code: String(c.code),
+          label: String(c.label),
+          category: isValidCategory(String(c.category))
+            ? (String(c.category) as AssessmentComponentRecord['category'])
+            : 'ca',
+          max_score: Number(c.max_score) || 0,
+          weight: Number(c.weight) || 0,
+          is_exam: Boolean(c.is_exam),
+          is_required: c.is_required !== false,
+          sort_order: Number(c.sort_order) || 0,
+        });
+        componentsByRule.set(c.rule_id, list);
+      }
+    } catch (compErr) {
+      if (isMissingSchemaError(compErr)) {
+        notices.push(
+          'Run migration 065_customizable_assessment_components.sql in Supabase to enable customizable CA/test/assignment components.'
+        );
+        componentsByRule = new Map();
+      } else {
+        throw compErr;
+      }
+    }
+
+    const mappingsByRule = new Map<string, CassComponentMappingRecord[]>();
+    try {
+      const mapRes = await pool.query(
+        `SELECT id, rule_id, target_slot, source_component_codes, target_max_score
+           FROM public.cass_component_mappings
+          WHERE tenant_id = $1
+          ORDER BY target_slot ASC`,
+        [tenantId]
+      );
+      for (const m of mapRes.rows) {
+        const list = mappingsByRule.get(m.rule_id) || [];
+        list.push({
+          id: m.id,
+          rule_id: m.rule_id,
+          target_slot: String(m.target_slot) as CassTargetSlot,
+          source_component_codes: Array.isArray(m.source_component_codes)
+            ? m.source_component_codes.map(String)
+            : [],
+          target_max_score: Number(m.target_max_score) || 10,
+        });
+        mappingsByRule.set(m.rule_id, list);
+      }
+    } catch (mapErr) {
+      if (!isMissingSchemaError(mapErr)) throw mapErr;
+    }
+
+    const marksCountByRule = new Map<string, number>();
+    try {
+      const cntRes = await pool.query(
+        `SELECT assessment_rule_id, COUNT(*)::int AS cnt
+           FROM public.exam_marks
+          WHERE tenant_id = $1 AND assessment_rule_id IS NOT NULL
+          GROUP BY assessment_rule_id`,
+        [tenantId]
+      );
+      for (const row of cntRes.rows) {
+        marksCountByRule.set(row.assessment_rule_id, Number(row.cnt) || 0);
+      }
+    } catch (cntErr) {
+      if (!isMissingSchemaError(cntErr)) throw cntErr;
+    }
 
     return {
       success: true,
-      data: rulesRes.rows.map(r => ({
-        id: r.id,
-        name: r.name,
-        description: r.description || null,
-        academic_year_id: r.academic_year_id || null,
-        assignments_weight: Number(r.assignments_weight) || 0,
-        project_weight: Number(r.project_weight) || 0,
-        ca_weight: Number(r.ca_weight) || 0,
-        final_exam_weight: Number(r.final_exam_weight) || 0,
-        pass_mark: Number(r.pass_mark) || 50,
-        applicable_class_levels: Array.isArray(r.applicable_class_levels) ? r.applicable_class_levels : [],
-        is_default: Boolean(r.is_default),
-        is_active: Boolean(r.is_active),
-        updated_at: r.updated_at instanceof Date ? r.updated_at.toISOString() : String(r.updated_at),
+      data: rulesRows.map((r) => {
+        const baseRule = {
+          id: r.id,
+          name: r.name,
+          description: r.description || null,
+          academic_year_id: r.academic_year_id || null,
+          academic_year_name: r.academic_year_name || null,
+          term_id: r.term_id || null,
+          term_name: r.term_name || null,
+          assignments_weight: Number(r.assignments_weight) || 0,
+          project_weight: Number(r.project_weight) || 0,
+          ca_weight: Number(r.ca_weight) || 0,
+          final_exam_weight: Number(r.final_exam_weight) || 0,
+          pass_mark: Number(r.pass_mark) || 50,
+          applicable_class_levels: Array.isArray(r.applicable_class_levels)
+            ? r.applicable_class_levels
+            : [],
+          applicable_subject_names: Array.isArray(r.applicable_subject_names)
+            ? r.applicable_subject_names
+            : [],
+          version: Number(r.version) || 1,
+          parent_rule_id: r.parent_rule_id || null,
+          is_locked: Boolean(r.is_locked),
+          recorded_marks_count: marksCountByRule.get(r.id) || 0,
+          is_default: Boolean(r.is_default),
+          is_active: Boolean(r.is_active),
+          updated_at:
+            r.updated_at instanceof Date ? r.updated_at.toISOString() : String(r.updated_at),
+        };
+        const ruleComponents = componentsByRule.get(r.id);
+        const finalComponents =
+          ruleComponents && ruleComponents.length > 0
+            ? ruleComponents
+            : synthesizeComponentsFromLegacyRule(baseRule);
+        const cassMappings = mappingsByRule.get(r.id) || [];
+        const cassCheck = validateCassMapping(finalComponents, cassMappings);
+
+        return {
+          ...baseRule,
+          components: finalComponents,
+          cass_mappings: cassMappings,
+          cass_mapping_status: cassCheck.status,
+          cass_mapping_errors: cassCheck.errors,
+        };
+      }),
+      classLevels: classesRes.rows.map((c) => String(c.name)),
+      subjectNames: subjectsRes.rows.map((s) => String(s.name)),
+      academicYears: yearsRes.rows.map((y) => ({ id: String(y.id), name: String(y.name) })),
+      terms: termsRes.rows.map((t) => ({
+        id: String(t.id),
+        name: String(t.name),
+        academic_year_id: t.academic_year_id ? String(t.academic_year_id) : null,
       })),
-      classLevels: classesRes.rows.map(c => String(c.name)),
+      migrationNotice: notices.length > 0 ? notices.join(' ') : undefined,
     };
   } catch (err) {
     if (isMissingSchemaError(err)) {
-      return { success: true, data: [], classLevels: [], migrationNotice: MIGRATION_HINT };
+      return {
+        success: true,
+        data: [],
+        classLevels: [],
+        subjectNames: [],
+        academicYears: [],
+        terms: [],
+        migrationNotice: MIGRATION_HINT,
+      };
     }
     console.error('getAssessmentRules error:', err);
-    return { success: false, data: [], classLevels: [], error: 'Failed to load assessment rules.' };
+    return {
+      success: false,
+      data: [],
+      classLevels: [],
+      subjectNames: [],
+      academicYears: [],
+      terms: [],
+      error: 'Failed to load assessment rules.',
+    };
   }
 }
 
@@ -920,16 +1166,21 @@ export async function saveAssessmentRule(
     id?: string;
     name: string;
     description?: string;
-    assignments_weight: number;
-    project_weight: number;
-    ca_weight: number;
-    final_exam_weight: number;
+    academic_year_id?: string | null;
+    term_id?: string | null;
+    assignments_weight?: number;
+    project_weight?: number;
+    ca_weight?: number;
+    final_exam_weight?: number;
     pass_mark: number;
     applicable_class_levels: string[];
+    applicable_subject_names?: string[];
     is_default?: boolean;
     is_active?: boolean;
+    createNewRevision?: boolean;
+    components?: AssessmentComponentInput[];
   }
-): Promise<{ success: boolean; id?: string; error?: string }> {
+): Promise<{ success: boolean; id?: string; version?: number; revisedFromId?: string; error?: string }> {
   const auth = await requireExamConfigManage(tenantSlug);
   if (!auth.ok) return { success: false, error: auth.error };
 
@@ -939,96 +1190,293 @@ export async function saveAssessmentRule(
   const name = payload.name.trim();
   if (!name) return { success: false, error: 'Rule name is required.' };
 
-  const assignments = Math.round(Number(payload.assignments_weight) || 0);
-  const project = Math.round(Number(payload.project_weight) || 0);
-  const ca = Math.round(Number(payload.ca_weight) || 0);
-  const finalExam = Math.round(Number(payload.final_exam_weight) || 0);
   const passMark = Math.max(0, Math.min(100, Math.round(Number(payload.pass_mark) || 50)));
+  const academicYearId = toValidUuid(payload.academic_year_id);
+  const termId = toValidUuid(payload.term_id);
 
-  if ([assignments, project, ca, finalExam].some(v => v < 0 || v > 100)) {
-    return { success: false, error: 'Each weighting percentage must be between 0 and 100.' };
-  }
-  const total = assignments + project + ca + finalExam;
-  if (total !== 100) {
-    return { success: false, error: `Weightings must add up to exactly 100% (currently ${total}%).` };
+  let assignments = Math.round(Number(payload.assignments_weight) || 0);
+  let project = Math.round(Number(payload.project_weight) || 0);
+  let ca = Math.round(Number(payload.ca_weight) || 0);
+  let finalExam = Math.round(Number(payload.final_exam_weight) || 0);
+  let validatedComponents: ReturnType<typeof validateAssessmentComponents>['normalized'] | null = null;
+
+  if (payload.components && payload.components.length > 0) {
+    const check = validateAssessmentComponents(payload.components);
+    if (!check.ok) {
+      return { success: false, error: check.error || 'Invalid assessment components.' };
+    }
+    validatedComponents = check.normalized;
+    const summary = deriveSummaryWeights(validatedComponents);
+    assignments = summary.assignments_weight;
+    project = summary.project_weight;
+    ca = summary.ca_weight;
+    finalExam = summary.final_exam_weight;
+  } else {
+    if ([assignments, project, ca, finalExam].some((v) => v < 0 || v > 100)) {
+      return { success: false, error: 'Each weighting percentage must be between 0 and 100.' };
+    }
+    const total = assignments + project + ca + finalExam;
+    if (total !== 100) {
+      return { success: false, error: `Weightings must add up to exactly 100% (currently ${total}%).` };
+    }
   }
 
   const levels = Array.isArray(payload.applicable_class_levels)
-    ? payload.applicable_class_levels.map(s => s.trim()).filter(Boolean)
+    ? payload.applicable_class_levels.map((s) => s.trim()).filter(Boolean)
+    : [];
+  const subjects = Array.isArray(payload.applicable_subject_names)
+    ? payload.applicable_subject_names.map((s) => s.trim()).filter(Boolean)
     : [];
 
   const pool = getPgPool();
   if (!pool) return { success: false, error: 'Database pool unavailable.' };
 
+  const client = await pool.connect();
   try {
+    await client.query('BEGIN');
+
+    // Verify referenced academic_year_id / term_id belong to this tenant
+    if (academicYearId) {
+      const yrCheck = await client.query(
+        `SELECT id FROM public.academic_years WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+        [academicYearId, tenantId]
+      );
+      if (yrCheck.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return { success: false, error: 'Selected academic year does not belong to this school.' };
+      }
+    }
+    if (termId) {
+      const tmCheck = await client.query(
+        `SELECT id FROM public.terms WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+        [termId, tenantId]
+      );
+      if (tmCheck.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return { success: false, error: 'Selected term does not belong to this school.' };
+      }
+    }
+
+    const editId = toValidUuid(payload.id);
+    let ruleId: string;
+    let actionName: string;
+    let savedVersion = 1;
+    let revisedFromId: string | undefined;
+
+    // Historical accuracy check: if marks already exist under editId (or it is locked),
+    // automatically create a NEW versioned revision instead of silently altering past grades.
+    let mustCreateRevision = Boolean(payload.createNewRevision && editId);
+    let prevVersion = 1;
+
+    if (editId) {
+      const prevRes = await client.query(
+        `SELECT id, name, version, is_locked FROM public.assessment_rules WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+        [editId, tenantId]
+      );
+      if (prevRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return { success: false, error: 'Assessment rule not found.' };
+      }
+      prevVersion = Number(prevRes.rows[0].version) || 1;
+      const isLocked = Boolean(prevRes.rows[0].is_locked);
+
+      let recordedMarks = 0;
+      try {
+        const cntRes = await client.query(
+          `SELECT COUNT(*)::int AS cnt FROM public.exam_marks WHERE tenant_id = $1 AND assessment_rule_id = $2`,
+          [tenantId, editId]
+        );
+        recordedMarks = Number(cntRes.rows[0]?.cnt) || 0;
+      } catch (cntErr) {
+        if (!isMissingSchemaError(cntErr)) throw cntErr;
+      }
+
+      if (isLocked || recordedMarks > 0) {
+        mustCreateRevision = true;
+      }
+    }
+
     if (payload.is_default) {
-      await pool.query(
+      await client.query(
         `UPDATE public.assessment_rules SET is_default = false WHERE tenant_id = $1`,
         [tenantId]
       );
     }
 
-    const editId = toValidUuid(payload.id);
-    if (editId) {
-      const res = await pool.query(
+    if (editId && !mustCreateRevision) {
+      await client.query(
         `UPDATE public.assessment_rules
-            SET name = $1, description = $2, assignments_weight = $3, project_weight = $4,
-                ca_weight = $5, final_exam_weight = $6, pass_mark = $7,
-                applicable_class_levels = $8::text[], is_default = $9, is_active = $10,
-                updated_at = NOW()
-          WHERE id = $11 AND tenant_id = $12
-          RETURNING id`,
+            SET name = $1, description = $2, academic_year_id = $3, term_id = $4,
+                assignments_weight = $5, project_weight = $6,
+                ca_weight = $7, final_exam_weight = $8, pass_mark = $9,
+                applicable_class_levels = $10::text[], applicable_subject_names = $11::text[],
+                is_default = $12, is_active = $13, updated_at = NOW()
+          WHERE id = $14 AND tenant_id = $15`,
         [
           name,
           payload.description?.trim() || null,
+          academicYearId,
+          termId,
           assignments,
           project,
           ca,
           finalExam,
           passMark,
           levels,
+          subjects,
           Boolean(payload.is_default),
           payload.is_active !== false,
           editId,
           tenantId,
         ]
       );
-      if (res.rows.length === 0) return { success: false, error: 'Assessment rule not found.' };
-      await logAcademicAudit(pool, tenantId, auth.authContext.actorId, 'assessment_rule.updated', 'assessment_rule', editId, { name, ca, finalExam });
-      revalidatePath(`/${tenantSlug}/admin/academics/assessment-rules`);
-      return { success: true, id: editId };
+      ruleId = editId;
+      savedVersion = prevVersion;
+      actionName = 'assessment_rule.updated';
+    } else if (editId && mustCreateRevision) {
+      savedVersion = prevVersion + 1;
+      revisedFromId = editId;
+      // Lock & archive previous version so historical marks remain unchanged
+      await client.query(
+        `UPDATE public.assessment_rules
+            SET is_locked = true, locked_at = COALESCE(locked_at, NOW()),
+                is_active = false, is_default = false, updated_at = NOW()
+          WHERE id = $1 AND tenant_id = $2`,
+        [editId, tenantId]
+      );
+
+      // Avoid UNIQUE(tenant_id, name) collision by suffixing version if name unchanged
+      const baseName = name.replace(/\s*\(v\d+\)$/i, '').trim();
+      const revisionName = `${baseName} (v${savedVersion})`;
+
+      const res = await client.query(
+        `INSERT INTO public.assessment_rules
+           (tenant_id, name, description, academic_year_id, term_id,
+            assignments_weight, project_weight, ca_weight, final_exam_weight,
+            pass_mark, applicable_class_levels, applicable_subject_names,
+            version, parent_rule_id, is_locked, is_default, is_active, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::text[], $12::text[], $13, $14, false, $15, $16, $17)
+         RETURNING id`,
+        [
+          tenantId,
+          revisionName,
+          payload.description?.trim() || null,
+          academicYearId,
+          termId,
+          assignments,
+          project,
+          ca,
+          finalExam,
+          passMark,
+          levels,
+          subjects,
+          savedVersion,
+          editId,
+          Boolean(payload.is_default),
+          payload.is_active !== false,
+          auth.authContext.actorId,
+        ]
+      );
+      ruleId = res.rows[0].id;
+      actionName = 'assessment_rule.revised';
+    } else {
+      const res = await client.query(
+        `INSERT INTO public.assessment_rules
+           (tenant_id, name, description, academic_year_id, term_id,
+            assignments_weight, project_weight, ca_weight, final_exam_weight,
+            pass_mark, applicable_class_levels, applicable_subject_names,
+            version, is_locked, is_default, is_active, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::text[], $12::text[], 1, false, $13, $14, $15)
+         RETURNING id`,
+        [
+          tenantId,
+          name,
+          payload.description?.trim() || null,
+          academicYearId,
+          termId,
+          assignments,
+          project,
+          ca,
+          finalExam,
+          passMark,
+          levels,
+          subjects,
+          Boolean(payload.is_default),
+          payload.is_active !== false,
+          auth.authContext.actorId,
+        ]
+      );
+      ruleId = res.rows[0].id;
+      actionName = 'assessment_rule.created';
     }
 
-    const res = await pool.query(
-      `INSERT INTO public.assessment_rules
-         (tenant_id, name, description, assignments_weight, project_weight, ca_weight, final_exam_weight, pass_mark, applicable_class_levels, is_default, is_active, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::text[], $10, $11, $12)
-       RETURNING id`,
-      [
-        tenantId,
-        name,
-        payload.description?.trim() || null,
-        assignments,
-        project,
-        ca,
-        finalExam,
-        passMark,
-        levels,
-        Boolean(payload.is_default),
-        payload.is_active !== false,
-        auth.authContext.actorId,
-      ]
-    );
+    if (validatedComponents) {
+      const keepCodes = validatedComponents.map((c) => c.code);
+      await client.query(
+        `DELETE FROM public.assessment_components
+          WHERE tenant_id = $1 AND rule_id = $2 AND NOT (code = ANY($3::text[]))`,
+        [tenantId, ruleId, keepCodes]
+      );
 
-    await logAcademicAudit(pool, tenantId, auth.authContext.actorId, 'assessment_rule.created', 'assessment_rule', res.rows[0].id, { name, ca, finalExam });
+      for (let i = 0; i < validatedComponents.length; i++) {
+        const comp = validatedComponents[i];
+        await client.query(
+          `INSERT INTO public.assessment_components
+             (tenant_id, rule_id, code, label, category, max_score, weight, is_exam, is_required, sort_order)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+           ON CONFLICT (rule_id, code) DO UPDATE SET
+             label = EXCLUDED.label,
+             category = EXCLUDED.category,
+             max_score = EXCLUDED.max_score,
+             weight = EXCLUDED.weight,
+             is_exam = EXCLUDED.is_exam,
+             is_required = EXCLUDED.is_required,
+             sort_order = EXCLUDED.sort_order,
+             updated_at = NOW()`,
+          [
+            tenantId,
+            ruleId,
+            comp.code,
+            comp.label,
+            comp.category,
+            comp.max_score,
+            comp.weight,
+            comp.is_exam,
+            comp.is_required,
+            i + 1,
+          ]
+        );
+      }
+    }
+
+    await client.query('COMMIT');
+    await logAcademicAudit(pool, tenantId, auth.authContext.actorId, actionName, 'assessment_rule', ruleId, {
+      name,
+      version: savedVersion,
+      revisedFromId: revisedFromId || null,
+      ca,
+      finalExam,
+      componentCount: validatedComponents?.length ?? 0,
+    });
     revalidatePath(`/${tenantSlug}/admin/academics/assessment-rules`);
-    return { success: true, id: res.rows[0].id };
+    revalidatePath(`/${tenantSlug}/admin/academics/examinations/marks`);
+    revalidatePath(`/${tenantSlug}/admin/academics/examinations/list`);
+    return { success: true, id: ruleId, version: savedVersion, revisedFromId };
   } catch (err) {
-    if (isMissingSchemaError(err)) return { success: false, error: MIGRATION_HINT };
+    await client.query('ROLLBACK').catch(() => {});
+    if (isMissingSchemaError(err)) {
+      return {
+        success: false,
+        error:
+          'Run migrations 065_customizable_assessment_components.sql and 066_assessment_scheme_versioning_and_cass_mapping.sql in Supabase first.',
+      };
+    }
     const e = err as { code?: string };
     if (e.code === '23505') return { success: false, error: `An assessment rule named "${name}" already exists.` };
     console.error('saveAssessmentRule error:', err);
     return { success: false, error: 'Failed to save assessment rule.' };
+  } finally {
+    client.release();
   }
 }
 
@@ -1055,6 +1503,114 @@ export async function deleteAssessmentRule(
     if (isMissingSchemaError(err)) return { success: false, error: MIGRATION_HINT };
     console.error('deleteAssessmentRule error:', err);
     return { success: false, error: 'Failed to delete assessment rule.' };
+  }
+}
+
+export async function saveCassMappings(
+  tenantSlug: string,
+  ruleId: string,
+  mappings: CassComponentMappingInput[]
+): Promise<{ success: boolean; error?: string; errors?: string[] }> {
+  const auth = await requireExamConfigManage(tenantSlug);
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const tenantId = auth.target.tenantId;
+  const validRuleId = toValidUuid(ruleId);
+  if (!tenantId || !validRuleId) {
+    return { success: false, error: 'Invalid assessment rule identifier.' };
+  }
+
+  const pool = getPgPool();
+  if (!pool) return { success: false, error: 'Database pool unavailable.' };
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const ruleRes = await client.query(
+      `SELECT id FROM public.assessment_rules WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+      [validRuleId, tenantId]
+    );
+    if (ruleRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return { success: false, error: 'Assessment rule not found.' };
+    }
+
+    const compRes = await client.query(
+      `SELECT code, label, weight, is_exam, category
+         FROM public.assessment_components
+        WHERE tenant_id = $1 AND rule_id = $2`,
+      [tenantId, validRuleId]
+    );
+
+    // Allow explicitly clearing mappings when empty array is passed
+    if (!Array.isArray(mappings) || mappings.length === 0) {
+      await client.query(
+        `DELETE FROM public.cass_component_mappings WHERE tenant_id = $1 AND rule_id = $2`,
+        [tenantId, validRuleId]
+      );
+      await client.query('COMMIT');
+      revalidatePath(`/${tenantSlug}/admin/academics/assessment-rules`);
+      return { success: true };
+    }
+
+    const check = validateCassMapping(
+      compRes.rows.map((c) => ({
+        code: String(c.code),
+        label: String(c.label),
+        weight: Number(c.weight) || 0,
+        is_exam: Boolean(c.is_exam),
+        category: String(c.category),
+      })),
+      mappings
+    );
+
+    if (!check.valid) {
+      await client.query('ROLLBACK');
+      return {
+        success: false,
+        error: check.errors.join(' '),
+        errors: check.errors,
+      };
+    }
+
+    await client.query(
+      `DELETE FROM public.cass_component_mappings WHERE tenant_id = $1 AND rule_id = $2`,
+      [tenantId, validRuleId]
+    );
+
+    for (const m of mappings) {
+      const targetMax = m.target_slot === 'EXAM' ? 70 : 10;
+      const cleanCodes = Array.from(
+        new Set((m.source_component_codes || []).map(normalizeComponentCode).filter(Boolean))
+      );
+      await client.query(
+        `INSERT INTO public.cass_component_mappings
+           (tenant_id, rule_id, target_slot, source_component_codes, target_max_score)
+         VALUES ($1, $2, $3, $4::text[], $5)`,
+        [tenantId, validRuleId, m.target_slot, cleanCodes, targetMax]
+      );
+    }
+
+    await client.query('COMMIT');
+    await logAcademicAudit(pool, tenantId, auth.authContext.actorId, 'cass_mapping.updated', 'assessment_rule', validRuleId, {
+      slots: mappings.map((m) => m.target_slot),
+    });
+    revalidatePath(`/${tenantSlug}/admin/academics/assessment-rules`);
+    return { success: true };
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    if (isMissingSchemaError(err)) {
+      return {
+        success: false,
+        error:
+          'Run migration 066_assessment_scheme_versioning_and_cass_mapping.sql in Supabase to save CASS mappings.',
+      };
+    }
+    console.error('saveCassMappings error:', err);
+    return { success: false, error: 'Failed to save CASS export mapping.' };
+  } finally {
+    client.release();
   }
 }
 

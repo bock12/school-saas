@@ -12,6 +12,10 @@ export type {
   ExamPublishRecord,
   ExamMarkRecord,
   ExamMarkPayload,
+  AssessmentComponentRecord,
+  ExamMarkComponentInput,
+  ExamMarkComponentRecord,
+  ScheduleAssessmentConfig,
   InvigilationRecord,
   ExamCategoryRecord,
   ExamCategoryPayload,
@@ -34,6 +38,7 @@ import {
   toggleExamPublication as toggleExamPublicationAction,
   getInvigilationAssignments as getInvigilationAssignmentsAction,
   assignInvigilator as assignInvigilatorAction,
+  getScheduleAssessmentConfig as getScheduleAssessmentConfigAction,
   getExamMarks as getExamMarksAction,
   updateExamMark as updateExamMarkAction,
   createExamMark as createExamMarkAction,
@@ -106,6 +111,12 @@ export async function getInvigilationAssignments(...args: Parameters<typeof getI
 
 export async function assignInvigilator(...args: Parameters<typeof assignInvigilatorAction>) {
   return assignInvigilatorAction(...args);
+}
+
+export async function getScheduleAssessmentConfig(
+  ...args: Parameters<typeof getScheduleAssessmentConfigAction>
+) {
+  return getScheduleAssessmentConfigAction(...args);
 }
 
 export async function getExamMarks(...args: Parameters<typeof getExamMarksAction>) {

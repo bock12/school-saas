@@ -535,10 +535,10 @@ test('SEC-13: Authorized cassGET queries strictly within authorized tenant', asy
 
     assert.equal(res.status, 200);
     const queries = transport.getAdminQueries();
-    const applicantQuery = queries.find((q) => q.table === 'applicants');
-    assert.ok(applicantQuery);
-    const tenantFilter = applicantQuery.filters.find((f) => f.col === 'tenant_id');
-    assert.ok(tenantFilter);
+    const marksQuery = queries.find((q) => q.table === 'exam_marks');
+    assert.ok(marksQuery, 'CASS export must query real exam_marks table');
+    const tenantFilter = marksQuery.filters.find((f) => f.col === 'tenant_id');
+    assert.ok(tenantFilter, 'exam_marks query must filter on tenant_id');
     assert.equal(tenantFilter.val, TENANT_A.id);
   } finally {
     resetTestClientOverride();

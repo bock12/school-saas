@@ -209,6 +209,22 @@ function createMockSupabase(options: {
           if (table === 'applicants') {
             return [{ id: 'app-1', national_index_no: 'WAEC-001', first_name: 'John', last_name: 'Doe' }];
           }
+          if (table === 'exam_marks') {
+            return [
+              {
+                id: 'mark-1',
+                tenant_id: TENANT_A_ID,
+                student_id: 'stu-1',
+                student_name: 'John Doe',
+                admission_number: 'ADM-001',
+                class_name: 'SSS 3',
+                subject_name: 'Mathematics',
+                ca_score: 24,
+                exam_score: 58,
+                total_score: 82,
+              },
+            ];
+          }
           if (table === 'sl_cass_export_batches') {
             return [{ id: 'batch-1' }];
           }
@@ -641,6 +657,10 @@ test('TASK-0007 Phase 3B: Route Handler Invocations (Cohort 1 Endpoints)', async
     assert.strictEqual(res.status, 200);
     assert.strictEqual(json.success, true);
     assert.strictEqual(json.data.candidateCount, 1);
+    assert.strictEqual(json.data.rows[0].caTotal, 24);
+    assert.strictEqual(json.data.rows[0].exam, 58);
+    assert.strictEqual(json.data.rows[0].ca1, null);
+    assert.strictEqual(json.data.rows[0].breakdownSource, 'legacy_aggregate');
     resetTestClientOverride();
   });
 

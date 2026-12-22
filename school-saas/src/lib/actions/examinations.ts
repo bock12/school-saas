@@ -7,6 +7,32 @@ import {
 import { getPgPool } from '@/lib/db/pg-fallback';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { revalidatePath } from 'next/cache';
+import {
+  type AssessmentComponentRecord,
+  type ExamMarkComponentInput,
+  type ExamMarkComponentRecord,
+  computeScoresFromComponents,
+  isValidCategory,
+  synthesizeComponentsFromLegacyRule,
+} from '@/lib/academics/assessment-scoring';
+
+export type { AssessmentComponentRecord, ExamMarkComponentInput, ExamMarkComponentRecord };
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isMissingSchemaError(err: unknown): boolean {
+  const e = err as { code?: string; message?: string } | null;
+  if (!e) return false;
+  if (e.code === '42P01' || e.code === '42703') return true;
+  const msg = String(e.message || '');
+  return msg.includes('does not exist') && (msg.includes('relation') || msg.includes('column'));
+}
+
+function validUuidOrNull(value?: string | null): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  return UUID_PATTERN.test(trimmed) ? trimmed : null;
+}
 
 // ─────────────────────────────────────────────────────────────
 // Types
@@ -28,6 +54,7 @@ export interface ExamSessionRecord {
   candidates_count: number;
   clearance_required: boolean;
   mark_deadline: string | null;
+  assessment_rule_id?: string | null;
   approved_by: string | null;
   approved_at: string | null;
   created_by: string | null;
@@ -116,6 +143,7 @@ export interface ExamSessionPayload {
   status?: string;
   clearance_required?: boolean;
   mark_deadline?: string | null;
+  assessment_rule_id?: string | null;
 }
 
 export interface ExamSchedulePayload {
@@ -239,28 +267,85 @@ export async function createExamSession(
     const pool = getPgPool();
     if (!pool) return { success: false, error: 'Database connection unavailable.' };
 
-    const res = await pool.query(
-      `INSERT INTO exam_sessions (
-        tenant_id, name, academic_year, term, type, mode, weightage,
-        start_date, end_date, status, clearance_required, mark_deadline, created_by
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-      RETURNING *`,
-      [
-        tenantId,
-        payload.name.trim(),
-        payload.academic_year.trim(),
-        payload.term.trim(),
-        payload.type || 'EXAM',
-        payload.mode || 'OFFLINE',
-        payload.weightage || '-',
-        payload.start_date || null,
-        payload.end_date || null,
-        payload.status || 'Upcoming',
-        payload.clearance_required ?? true,
-        payload.mark_deadline || null,
-        authorization.user.id,
-      ]
-    );
+    let resolvedRuleId: string | null = null;
+    if (payload.assessment_rule_id) {
+      const candidateRuleId = validUuidOrNull(payload.assessment_rule_id);
+      if (!candidateRuleId) {
+        return { success: false, error: 'Invalid assessment scheme identifier.' };
+      }
+      try {
+        const ruleCheck = await pool.query(
+          `SELECT id FROM public.assessment_rules WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+          [candidateRuleId, tenantId]
+        );
+        if (ruleCheck.rows.length === 0) {
+          return { success: false, error: 'Selected assessment scheme does not belong to this school.' };
+        }
+        resolvedRuleId = candidateRuleId;
+      } catch (err) {
+        if (isMissingSchemaError(err)) {
+          return {
+            success: false,
+            error: 'Run migration 065_customizable_assessment_components.sql before linking an assessment scheme.',
+          };
+        }
+        throw err;
+      }
+    }
+
+    let res;
+    try {
+      res = await pool.query(
+        `INSERT INTO exam_sessions (
+          tenant_id, name, academic_year, term, type, mode, weightage,
+          start_date, end_date, status, clearance_required, mark_deadline,
+          assessment_rule_id, created_by
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+        RETURNING *`,
+        [
+          tenantId,
+          payload.name.trim(),
+          payload.academic_year.trim(),
+          payload.term.trim(),
+          payload.type || 'EXAM',
+          payload.mode || 'OFFLINE',
+          payload.weightage || '-',
+          payload.start_date || null,
+          payload.end_date || null,
+          payload.status || 'Upcoming',
+          payload.clearance_required ?? true,
+          payload.mark_deadline || null,
+          resolvedRuleId,
+          authorization.user.id,
+        ]
+      );
+    } catch (insertErr) {
+      if (!isMissingSchemaError(insertErr) || resolvedRuleId) {
+        throw insertErr;
+      }
+      res = await pool.query(
+        `INSERT INTO exam_sessions (
+          tenant_id, name, academic_year, term, type, mode, weightage,
+          start_date, end_date, status, clearance_required, mark_deadline, created_by
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+        RETURNING *`,
+        [
+          tenantId,
+          payload.name.trim(),
+          payload.academic_year.trim(),
+          payload.term.trim(),
+          payload.type || 'EXAM',
+          payload.mode || 'OFFLINE',
+          payload.weightage || '-',
+          payload.start_date || null,
+          payload.end_date || null,
+          payload.status || 'Upcoming',
+          payload.clearance_required ?? true,
+          payload.mark_deadline || null,
+          authorization.user.id,
+        ]
+      );
+    }
 
     const session = res.rows[0];
     revalidatePath(`/${tenantSlug}/admin/academics/examinations`);
@@ -304,6 +389,27 @@ export async function updateExamSession(
     if (payload.status !== undefined) { sets.push(`status = $${pIdx++}`); params.push(payload.status); }
     if (payload.clearance_required !== undefined) { sets.push(`clearance_required = $${pIdx++}`); params.push(payload.clearance_required); }
     if (payload.mark_deadline !== undefined) { sets.push(`mark_deadline = $${pIdx++}`); params.push(payload.mark_deadline); }
+
+    if (payload.assessment_rule_id !== undefined) {
+      if (payload.assessment_rule_id === null || payload.assessment_rule_id === '') {
+        sets.push(`assessment_rule_id = $${pIdx++}`);
+        params.push(null);
+      } else {
+        const candidateRuleId = validUuidOrNull(payload.assessment_rule_id);
+        if (!candidateRuleId) {
+          return { success: false, error: 'Invalid assessment scheme identifier.' };
+        }
+        const ruleCheck = await pool.query(
+          `SELECT id FROM public.assessment_rules WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+          [candidateRuleId, tenantId]
+        );
+        if (ruleCheck.rows.length === 0) {
+          return { success: false, error: 'Selected assessment scheme does not belong to this school.' };
+        }
+        sets.push(`assessment_rule_id = $${pIdx++}`);
+        params.push(candidateRuleId);
+      }
+    }
 
     params.push(sessionId, tenantId);
 
@@ -767,6 +873,9 @@ export interface ExamMarkRecord {
   marked_at: string | null;
   created_at: string;
   updated_at: string;
+  assessment_rule_id?: string | null;
+  score_mode?: 'legacy_aggregate' | 'components';
+  components?: ExamMarkComponentRecord[];
 }
 
 export interface ExamMarkPayload {
@@ -775,6 +884,18 @@ export interface ExamMarkPayload {
   total_score?: number | null;
   grade?: string | null;
   status?: string;
+  assessment_rule_id?: string | null;
+  components?: ExamMarkComponentInput[];
+}
+
+export interface ScheduleAssessmentConfig {
+  ruleId: string | null;
+  ruleName: string | null;
+  passMark: number;
+  version?: number;
+  isLocked?: boolean;
+  components: AssessmentComponentRecord[];
+  migrationNotice?: string;
 }
 
 export async function getExamPublications(
@@ -947,6 +1068,299 @@ export async function assignInvigilator(
 // EXAM MARKS ACTIONS
 // ─────────────────────────────────────────────────────────────
 
+export async function getScheduleAssessmentConfig(
+  tenantSlug: string,
+  scheduleId: string
+): Promise<{ success: boolean; data: ScheduleAssessmentConfig | null; error?: string }> {
+  const authorization = await authorizeServerAction({
+    permission: 'exams.results.view',
+    requestedTenantSlug: tenantSlug,
+  });
+
+  if (!authorization.ok) {
+    return { success: false, data: null, error: authorization.error };
+  }
+
+  const tenantId = authorization.target.tenantId;
+  const schedId = validUuidOrNull(scheduleId);
+  if (!tenantId || !schedId) {
+    return { success: false, data: null, error: 'Invalid schedule identifier.' };
+  }
+
+  const pool = getPgPool();
+  if (!pool) {
+    return { success: false, data: null, error: 'Database connection unavailable.' };
+  }
+
+  try {
+    let className = '';
+    let subjectName = '';
+    let sessionRuleId: string | null = null;
+    let sessionTermId: string | null = null;
+    let sessionAcademicYearId: string | null = null;
+
+    try {
+      const schedRes = await pool.query(
+        `SELECT es.class_name, es.subject_name, s.assessment_rule_id, s.term_id, s.academic_year_id
+           FROM public.exam_schedules es
+           LEFT JOIN public.exam_sessions s ON s.id = es.session_id AND s.tenant_id = es.tenant_id
+          WHERE es.id = $1 AND es.tenant_id = $2
+          LIMIT 1`,
+        [schedId, tenantId]
+      );
+      if (schedRes.rows.length > 0) {
+        className = String(schedRes.rows[0].class_name || '').trim();
+        subjectName = String(schedRes.rows[0].subject_name || '').trim();
+        sessionRuleId = validUuidOrNull(schedRes.rows[0].assessment_rule_id);
+        sessionTermId = validUuidOrNull(schedRes.rows[0].term_id);
+        sessionAcademicYearId = validUuidOrNull(schedRes.rows[0].academic_year_id);
+      }
+    } catch (err) {
+      if (!isMissingSchemaError(err)) throw err;
+      try {
+        const schedRes = await pool.query(
+          `SELECT es.class_name, es.subject_name, s.assessment_rule_id
+             FROM public.exam_schedules es
+             LEFT JOIN public.exam_sessions s ON s.id = es.session_id AND s.tenant_id = es.tenant_id
+            WHERE es.id = $1 AND es.tenant_id = $2
+            LIMIT 1`,
+          [schedId, tenantId]
+        );
+        if (schedRes.rows.length > 0) {
+          className = String(schedRes.rows[0].class_name || '').trim();
+          subjectName = String(schedRes.rows[0].subject_name || '').trim();
+          sessionRuleId = validUuidOrNull(schedRes.rows[0].assessment_rule_id);
+        }
+      } catch (err2) {
+        if (!isMissingSchemaError(err2)) throw err2;
+        const schedRes = await pool.query(
+          `SELECT class_name, subject_name FROM public.exam_schedules WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+          [schedId, tenantId]
+        );
+        if (schedRes.rows.length > 0) {
+          className = String(schedRes.rows[0].class_name || '').trim();
+          subjectName = String(schedRes.rows[0].subject_name || '').trim();
+        }
+      }
+    }
+
+    type RuleCandidate = {
+      id: string;
+      name: string;
+      pass_mark: number;
+      assignments_weight: number;
+      project_weight: number;
+      ca_weight: number;
+      final_exam_weight: number;
+      is_default?: boolean;
+      is_active?: boolean;
+      term_id?: string | null;
+      academic_year_id?: string | null;
+      applicable_class_levels?: string[] | null;
+      applicable_subject_names?: string[] | null;
+      version?: number;
+      is_locked?: boolean;
+      updated_at?: string | Date | null;
+    };
+
+    let ruleRow: RuleCandidate | null = null;
+
+    try {
+      // Priority 1: Explicit scheme bound to the exam session (allow locked historical versions)
+      if (sessionRuleId) {
+        try {
+          const res = await pool.query(
+            `SELECT id, name, pass_mark, assignments_weight, project_weight, ca_weight, final_exam_weight,
+                    is_default, is_active, term_id, academic_year_id,
+                    applicable_class_levels, applicable_subject_names, version, is_locked, updated_at
+               FROM public.assessment_rules
+              WHERE id = $1 AND tenant_id = $2
+              LIMIT 1`,
+            [sessionRuleId, tenantId]
+          );
+          if (res.rows.length > 0) ruleRow = res.rows[0];
+        } catch (err) {
+          if (!isMissingSchemaError(err)) throw err;
+          const res = await pool.query(
+            `SELECT id, name, pass_mark, assignments_weight, project_weight, ca_weight, final_exam_weight
+               FROM public.assessment_rules
+              WHERE id = $1 AND tenant_id = $2
+              LIMIT 1`,
+            [sessionRuleId, tenantId]
+          );
+          if (res.rows.length > 0) ruleRow = res.rows[0];
+        }
+      }
+
+      // Priority 2+: Scoped resolution across active rules
+      if (!ruleRow) {
+        let candidates: RuleCandidate[] = [];
+        try {
+          const res = await pool.query(
+            `SELECT id, name, pass_mark, assignments_weight, project_weight, ca_weight, final_exam_weight,
+                    is_default, is_active, term_id, academic_year_id,
+                    applicable_class_levels, applicable_subject_names, version, is_locked, updated_at
+               FROM public.assessment_rules
+              WHERE tenant_id = $1 AND is_active = true
+              ORDER BY is_default DESC, updated_at DESC`,
+            [tenantId]
+          );
+          candidates = res.rows;
+        } catch (err) {
+          if (!isMissingSchemaError(err)) throw err;
+          const res = await pool.query(
+            `SELECT id, name, pass_mark, assignments_weight, project_weight, ca_weight, final_exam_weight,
+                    is_default, is_active, academic_year_id, applicable_class_levels, updated_at
+               FROM public.assessment_rules
+              WHERE tenant_id = $1 AND is_active = true
+              ORDER BY is_default DESC, updated_at DESC`,
+            [tenantId]
+          );
+          candidates = res.rows;
+        }
+
+        const classLower = className.toLowerCase();
+        const subjectLower = subjectName.toLowerCase();
+
+        const hasMatch = (list: string[] | null | undefined, target: string) =>
+          Boolean(target) &&
+          Array.isArray(list) &&
+          list.some((item) => String(item || '').trim().toLowerCase() === target);
+
+        const scoreRule = (r: RuleCandidate): number => {
+          const classes = Array.isArray(r.applicable_class_levels)
+            ? r.applicable_class_levels.filter(Boolean)
+            : [];
+          const subjects = Array.isArray(r.applicable_subject_names)
+            ? r.applicable_subject_names.filter(Boolean)
+            : [];
+
+          // Exclude rules explicitly restricted to a different term/year/class/subject
+          if (r.term_id && r.term_id !== sessionTermId) return -1;
+          if (r.academic_year_id && sessionAcademicYearId && r.academic_year_id !== sessionAcademicYearId) return -1;
+          if (classes.length > 0 && !hasMatch(classes, classLower)) return -1;
+          if (subjects.length > 0 && !hasMatch(subjects, subjectLower)) return -1;
+
+          const termMatch = Boolean(r.term_id && sessionTermId && r.term_id === sessionTermId);
+          const yearMatch = Boolean(
+            r.academic_year_id && sessionAcademicYearId && r.academic_year_id === sessionAcademicYearId
+          );
+          const classMatch = classes.length > 0 && hasMatch(classes, classLower);
+          const subjectMatch = subjects.length > 0 && hasMatch(subjects, subjectLower);
+
+          if (termMatch && classMatch && subjectMatch) return 100;
+          if (termMatch && classMatch) return 90;
+          if (termMatch && subjectMatch) return 85;
+          if (termMatch) return 80;
+          if (yearMatch && classMatch && subjectMatch) return 70;
+          if (yearMatch && classMatch) return 65;
+          if (yearMatch && subjectMatch) return 60;
+          if (yearMatch) return 55;
+          if (classMatch && subjectMatch) return 50;
+          if (classMatch) return 40;
+          if (subjectMatch) return 30;
+          return r.is_default ? 20 : 10;
+        };
+
+        let bestScore = -1;
+        for (const c of candidates) {
+          const s = scoreRule(c);
+          if (s > bestScore) {
+            bestScore = s;
+            ruleRow = c;
+          }
+        }
+      }
+    } catch (err) {
+      if (isMissingSchemaError(err)) {
+        return {
+          success: true,
+          data: {
+            ruleId: null,
+            ruleName: null,
+            passMark: 50,
+            components: [],
+            migrationNotice:
+              'Run migrations 062_academics_config_and_timetable.sql and 065_customizable_assessment_components.sql to enable customizable CA components.',
+          },
+        };
+      }
+      throw err;
+    }
+
+    if (!ruleRow) {
+      return {
+        success: true,
+        data: {
+          ruleId: null,
+          ruleName: null,
+          passMark: 50,
+          components: [],
+        },
+      };
+    }
+
+    let components: AssessmentComponentRecord[] = [];
+    let migrationNotice: string | undefined;
+
+    try {
+      const compRes = await pool.query(
+        `SELECT id, rule_id, code, label, category, max_score, weight, is_exam, is_required, sort_order
+           FROM public.assessment_components
+          WHERE tenant_id = $1 AND rule_id = $2
+          ORDER BY sort_order ASC, code ASC`,
+        [tenantId, ruleRow.id]
+      );
+      components = compRes.rows.map((c) => ({
+        id: c.id,
+        rule_id: c.rule_id,
+        code: String(c.code),
+        label: String(c.label),
+        category: isValidCategory(String(c.category))
+          ? (String(c.category) as AssessmentComponentRecord['category'])
+          : 'ca',
+        max_score: Number(c.max_score) || 0,
+        weight: Number(c.weight) || 0,
+        is_exam: Boolean(c.is_exam),
+        is_required: c.is_required !== false,
+        sort_order: Number(c.sort_order) || 0,
+      }));
+    } catch (err) {
+      if (isMissingSchemaError(err)) {
+        migrationNotice =
+          'Run migration 065_customizable_assessment_components.sql in Supabase to enable customizable per-component score entry.';
+      } else {
+        throw err;
+      }
+    }
+
+    if (components.length === 0) {
+      components = synthesizeComponentsFromLegacyRule({
+        id: ruleRow.id,
+        assignments_weight: Number(ruleRow.assignments_weight) || 0,
+        project_weight: Number(ruleRow.project_weight) || 0,
+        ca_weight: Number(ruleRow.ca_weight) || 0,
+        final_exam_weight: Number(ruleRow.final_exam_weight) || 0,
+      });
+    }
+
+    return {
+      success: true,
+      data: {
+        ruleId: ruleRow.id,
+        ruleName: ruleRow.name,
+        passMark: Number(ruleRow.pass_mark) || 50,
+        version: ruleRow.version !== undefined ? Number(ruleRow.version) : undefined,
+        isLocked: ruleRow.is_locked !== undefined ? Boolean(ruleRow.is_locked) : undefined,
+        components,
+        migrationNotice,
+      },
+    };
+  } catch (err: any) {
+    return { success: false, data: null, error: err.message };
+  }
+}
+
 export async function getExamMarks(
   tenantSlug: string,
   scheduleId: string
@@ -974,7 +1388,60 @@ export async function getExamMarks(
          ORDER BY student_name ASC`,
         [tenantId, scheduleId]
       );
-      return { success: true, data: res.rows };
+
+      const markRows: ExamMarkRecord[] = res.rows.map((r) => ({
+        ...r,
+        ca_score: r.ca_score !== null && r.ca_score !== undefined ? Number(r.ca_score) : null,
+        exam_score: r.exam_score !== null && r.exam_score !== undefined ? Number(r.exam_score) : null,
+        total_score: r.total_score !== null && r.total_score !== undefined ? Number(r.total_score) : null,
+        score_mode: r.score_mode === 'components' ? 'components' : 'legacy_aggregate',
+        components: [],
+      }));
+
+      if (markRows.length > 0) {
+        try {
+          const markIds = markRows.map((m) => m.id);
+          const compRes = await pool.query(
+            `SELECT id, exam_mark_id, component_id, component_code, component_label,
+                    category, is_exam, raw_score, max_score, weight, weighted_score, sort_order
+               FROM public.exam_mark_components
+              WHERE tenant_id = $1 AND exam_mark_id = ANY($2::uuid[])
+              ORDER BY sort_order ASC, component_code ASC`,
+            [tenantId, markIds]
+          );
+          const map = new Map<string, ExamMarkComponentRecord[]>();
+          for (const c of compRes.rows) {
+            const list = map.get(c.exam_mark_id) || [];
+            list.push({
+              id: c.id,
+              exam_mark_id: c.exam_mark_id,
+              component_id: c.component_id || null,
+              component_code: String(c.component_code),
+              component_label: String(c.component_label),
+              category: isValidCategory(String(c.category))
+                ? (String(c.category) as ExamMarkComponentRecord['category'])
+                : 'ca',
+              is_exam: Boolean(c.is_exam),
+              raw_score: c.raw_score !== null && c.raw_score !== undefined ? Number(c.raw_score) : null,
+              max_score: Number(c.max_score) || 0,
+              weight: Number(c.weight) || 0,
+              weighted_score:
+                c.weighted_score !== null && c.weighted_score !== undefined
+                  ? Number(c.weighted_score)
+                  : null,
+              sort_order: Number(c.sort_order) || 0,
+            });
+            map.set(c.exam_mark_id, list);
+          }
+          for (const m of markRows) {
+            m.components = map.get(m.id) || [];
+          }
+        } catch (compErr) {
+          if (!isMissingSchemaError(compErr)) throw compErr;
+        }
+      }
+
+      return { success: true, data: markRows };
     }
 
     const { data, error } = await createAdminClient()
@@ -1007,15 +1474,157 @@ export async function updateExamMark(
     const pool = getPgPool();
     if (!pool) return { success: false, error: 'Database connection unavailable.' };
 
+    // Component-based scoring path (validates every score against max_score & snapshots metadata)
+    if (Array.isArray(payload.components) && payload.components.length > 0) {
+      const computed = computeScoresFromComponents(payload.components);
+      if (!computed.ok || !computed.totals) {
+        return { success: false, error: computed.error || 'Invalid component scores.' };
+      }
+
+      const ruleId = validUuidOrNull(payload.assessment_rule_id);
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+
+        if (ruleId) {
+          const ruleCheck = await client.query(
+            `SELECT id FROM public.assessment_rules WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+            [ruleId, tenantId]
+          );
+          if (ruleCheck.rows.length === 0) {
+            await client.query('ROLLBACK');
+            return { success: false, error: 'Selected assessment rule does not belong to this school.' };
+          }
+        }
+
+        const markCheck = await client.query(
+          `SELECT id FROM public.exam_marks WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+          [markId, tenantId]
+        );
+        if (markCheck.rows.length === 0) {
+          await client.query('ROLLBACK');
+          return { success: false, error: 'Exam mark record not found for this school.' };
+        }
+
+        const validCompIds = new Set<string>();
+        const candidateCompIds = computed.totals.components
+          .map((c) => validUuidOrNull(c.component_id))
+          .filter((id): id is string => Boolean(id));
+        if (candidateCompIds.length > 0) {
+          const compCheck = await client.query(
+            `SELECT id FROM public.assessment_components WHERE tenant_id = $1 AND id = ANY($2::uuid[])`,
+            [tenantId, candidateCompIds]
+          );
+          for (const row of compCheck.rows) validCompIds.add(row.id);
+        }
+
+        // total_score is a GENERATED ALWAYS column in exam_marks and must not be written directly.
+        const sets: string[] = [
+          'updated_at = NOW()',
+          'ca_score = $1',
+          'exam_score = $2',
+          "score_mode = 'components'",
+          'assessment_rule_id = $3',
+          'marked_by = $4',
+          'marked_at = NOW()',
+        ];
+        const params: unknown[] = [
+          computed.totals.ca_score,
+          computed.totals.exam_score,
+          ruleId,
+          authorization.authContext.actorId,
+        ];
+        let pIdx = 5;
+
+        if (payload.grade !== undefined) {
+          sets.push(`grade = $${pIdx++}`);
+          params.push(payload.grade);
+        }
+        if (payload.status !== undefined) {
+          sets.push(`status = $${pIdx++}`);
+          params.push(payload.status);
+        }
+        params.push(markId, tenantId);
+
+        await client.query(
+          `UPDATE exam_marks SET ${sets.join(', ')} WHERE id = $${pIdx} AND tenant_id = $${pIdx + 1}`,
+          params
+        );
+
+        const keepCodes = computed.totals.components.map((c) => c.component_code);
+        await client.query(
+          `DELETE FROM public.exam_mark_components
+            WHERE tenant_id = $1 AND exam_mark_id = $2 AND NOT (component_code = ANY($3::text[]))`,
+          [tenantId, markId, keepCodes]
+        );
+
+        for (const c of computed.totals.components) {
+          const verifiedCompId = c.component_id && validCompIds.has(c.component_id) ? c.component_id : null;
+          await client.query(
+            `INSERT INTO public.exam_mark_components
+               (tenant_id, exam_mark_id, component_id, component_code, component_label,
+                category, is_exam, raw_score, max_score, weight, sort_order)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+             ON CONFLICT (exam_mark_id, component_code) DO UPDATE SET
+               component_id = EXCLUDED.component_id,
+               component_label = EXCLUDED.component_label,
+               category = EXCLUDED.category,
+               is_exam = EXCLUDED.is_exam,
+               raw_score = EXCLUDED.raw_score,
+               max_score = EXCLUDED.max_score,
+               weight = EXCLUDED.weight,
+               sort_order = EXCLUDED.sort_order,
+               updated_at = NOW()`,
+            [
+              tenantId,
+              markId,
+              verifiedCompId,
+              c.component_code,
+              c.component_label,
+              c.category,
+              c.is_exam,
+              c.raw_score,
+              c.max_score,
+              c.weight,
+              c.sort_order,
+            ]
+          );
+        }
+
+        await client.query('COMMIT');
+        revalidatePath(`/${tenantSlug}/admin/academics/examinations/marks`);
+        return { success: true };
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        if (isMissingSchemaError(err)) {
+          return {
+            success: false,
+            error:
+              'Run migration 065_customizable_assessment_components.sql in Supabase to save per-component marks.',
+          };
+        }
+        throw err;
+      } finally {
+        client.release();
+      }
+    }
+
+    // Legacy aggregate path (preserves existing ca_score/exam_score records without fabricating CA1/CA2/CA3)
     const sets: string[] = ['updated_at = NOW()'];
     const params: unknown[] = [];
     let pIdx = 1;
 
     if (payload.ca_score !== undefined) {
+      if (payload.ca_score !== null && (!Number.isFinite(Number(payload.ca_score)) || Number(payload.ca_score) < 0)) {
+        return { success: false, error: 'CA score must be zero or greater.' };
+      }
       sets.push(`ca_score = $${pIdx++}`);
       params.push(payload.ca_score);
     }
     if (payload.exam_score !== undefined) {
+      if (payload.exam_score !== null && (!Number.isFinite(Number(payload.exam_score)) || Number(payload.exam_score) < 0)) {
+        return { success: false, error: 'Exam score must be zero or greater.' };
+      }
       sets.push(`exam_score = $${pIdx++}`);
       params.push(payload.exam_score);
     }
@@ -1061,6 +1670,8 @@ export async function createExamMark(
     exam_score?: number | null;
     total_score?: number | null;
     grade?: string | null;
+    assessment_rule_id?: string | null;
+    components?: ExamMarkComponentInput[];
   }
 ): Promise<{ success: boolean; mark?: ExamMarkRecord; error?: string }> {
   const authorization = await requireServerActionAuthorization({
@@ -1082,6 +1693,20 @@ export async function createExamMark(
       return { success: false, error: 'Exam schedule not found for this school.' };
     }
 
+    let caScore = payload.ca_score ?? 0;
+    let examScore = payload.exam_score ?? 0;
+    let computedComponents: ReturnType<typeof computeScoresFromComponents>['totals'] | null = null;
+
+    if (Array.isArray(payload.components) && payload.components.length > 0) {
+      const check = computeScoresFromComponents(payload.components);
+      if (!check.ok || !check.totals) {
+        return { success: false, error: check.error || 'Invalid component scores.' };
+      }
+      computedComponents = check.totals;
+      caScore = check.totals.ca_score;
+      examScore = check.totals.exam_score;
+    }
+
     // total_score is a GENERATED ALWAYS column in exam_marks and must not be inserted directly.
     const res = await pool.query(
       `INSERT INTO exam_marks (
@@ -1098,16 +1723,66 @@ export async function createExamMark(
         payload.admission_number || null,
         payload.class_name,
         payload.subject_name,
-        payload.ca_score ?? 0,
-        payload.exam_score ?? 0,
+        caScore,
+        examScore,
         payload.grade || null,
         authorization.authContext.actorId,
       ]
     );
 
+    const createdMark = res.rows[0];
+
+    if (computedComponents) {
+      const ruleId = validUuidOrNull(payload.assessment_rule_id);
+      if (ruleId) {
+        const ruleCheck = await pool.query(
+          `SELECT id FROM public.assessment_rules WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+          [ruleId, tenantId]
+        );
+        if (ruleCheck.rows.length > 0) {
+          await pool.query(
+            `UPDATE public.exam_marks SET assessment_rule_id = $1, score_mode = 'components' WHERE id = $2 AND tenant_id = $3`,
+            [ruleId, createdMark.id, tenantId]
+          );
+        }
+      } else {
+        await pool.query(
+          `UPDATE public.exam_marks SET score_mode = 'components' WHERE id = $1 AND tenant_id = $2`,
+          [createdMark.id, tenantId]
+        );
+      }
+
+      for (const c of computedComponents.components) {
+        await pool.query(
+          `INSERT INTO public.exam_mark_components
+             (tenant_id, exam_mark_id, component_id, component_code, component_label,
+              category, is_exam, raw_score, max_score, weight, sort_order)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+           ON CONFLICT (exam_mark_id, component_code) DO UPDATE SET
+             raw_score = EXCLUDED.raw_score,
+             max_score = EXCLUDED.max_score,
+             weight = EXCLUDED.weight,
+             updated_at = NOW()`,
+          [
+            tenantId,
+            createdMark.id,
+            null,
+            c.component_code,
+            c.component_label,
+            c.category,
+            c.is_exam,
+            c.raw_score,
+            c.max_score,
+            c.weight,
+            c.sort_order,
+          ]
+        );
+      }
+    }
+
     revalidatePath(`/${tenantSlug}/admin/academics/examinations/marks`);
 
-    return { success: true, mark: res.rows[0] };
+    return { success: true, mark: createdMark };
   } catch (err: any) {
     return { success: false, error: err.message };
   }
