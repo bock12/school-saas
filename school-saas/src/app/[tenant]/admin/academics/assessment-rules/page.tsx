@@ -115,7 +115,7 @@ export default function AssessmentRulesPage() {
     applicable_subject_names: [],
     is_default: false,
     is_active: true,
-    components: toEditable(ASSESSMENT_PRESETS[0].components),
+    components: [],
   });
 
   const loadData = useCallback(async () => {
@@ -159,7 +159,6 @@ export default function AssessmentRulesPage() {
     : terms;
 
   const openCreate = () => {
-    const preset = ASSESSMENT_PRESETS[0];
     setModalError(null);
     setEditingRuleMeta(null);
     setForm({
@@ -168,12 +167,12 @@ export default function AssessmentRulesPage() {
       description: '',
       academic_year_id: academicYears[0]?.id || '',
       term_id: '',
-      pass_mark: preset.passMark,
+      pass_mark: 50,
       applicable_class_levels: [],
       applicable_subject_names: [],
       is_default: rules.length === 0,
       is_active: true,
-      components: toEditable(preset.components),
+      components: [],
     });
     setIsModalOpen(true);
   };
@@ -286,8 +285,8 @@ export default function AssessmentRulesPage() {
 
   const addComponent = () => {
     const existingCodes = new Set(form.components.map((c) => normalizeComponentCode(c.code)));
-    let nextNum = form.components.filter((c) => !c.is_exam).length + 1;
-    while (existingCodes.has(`CA${nextNum}`)) {
+    let nextNum = form.components.length + 1;
+    while (existingCodes.has(`COMPONENT_${nextNum}`)) {
       nextNum += 1;
     }
     setForm((p) => ({
@@ -296,10 +295,10 @@ export default function AssessmentRulesPage() {
         ...p.components,
         {
           localKey: makeKey(),
-          code: `CA${nextNum}`,
-          label: `CA ${nextNum}`,
-          category: 'ca',
-          max_score: 10,
+          code: `COMPONENT_${nextNum}`,
+          label: `Assessment ${nextNum}`,
+          category: 'test',
+          max_score: 100,
           weight: 0,
           is_exam: false,
           is_required: true,
@@ -602,8 +601,14 @@ export default function AssessmentRulesPage() {
                     <button
                       type="button"
                       onClick={() => setDeleteId(rule.id)}
+                      disabled={Boolean(rule.is_locked || rule.recorded_marks_count > 0)}
+                      title={
+                        rule.is_locked || rule.recorded_marks_count > 0
+                          ? 'Historical assessment schemes cannot be deleted. Deactivate them instead.'
+                          : 'Delete assessment scheme'
+                      }
                       aria-label={`Delete ${rule.name}`}
-                      className="p-2 rounded-lg text-[hsl(var(--text-secondary))] hover:bg-rose-500/10 hover:text-rose-500"
+                      className="p-2 rounded-lg text-[hsl(var(--text-secondary))] hover:bg-rose-500/10 hover:text-rose-500 disabled:opacity-30 disabled:cursor-not-allowed"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -831,6 +836,12 @@ export default function AssessmentRulesPage() {
                   </div>
                 </div>
 
+                {form.components.length === 0 && (
+                  <p className="rounded-lg border border-dashed border-[hsl(var(--border))] p-3 text-xs text-[hsl(var(--text-secondary))]">
+                    Start with an empty scheme: add the assessment components your school uses, or choose an optional preset above. No CA structure is assumed.
+                  </p>
+                )}
+
                 <div className="space-y-2">
                   {form.components.map((comp, idx) => (
                     <div
@@ -957,7 +968,6 @@ export default function AssessmentRulesPage() {
                         <button
                           type="button"
                           onClick={() => removeComponent(comp.localKey)}
-                          disabled={form.components.length <= 1}
                           aria-label={`Remove ${comp.label}`}
                           className="p-2 rounded-lg border border-[hsl(var(--border))] text-rose-500 disabled:opacity-30 hover:bg-rose-500/10"
                         >

@@ -6,6 +6,7 @@ import path from 'node:path';
 import {
   ASSESSMENT_PRESETS,
   computeScoresFromComponents,
+  computeScoresFromConfiguredComponents,
   csvCell,
   deriveSummaryWeights,
   mapComponentScoresToCass,
@@ -280,4 +281,181 @@ test('mapComponentScoresToCass projects exact values and never fabricates missin
   assert.equal(incomplete.ca2, 8);
   assert.equal(incomplete.ca3, 9);
   assert.equal(incomplete.exam, 52.5);
+});
+
+
+test('server-authoritative scoring ignores client-supplied labels, max scores, categories, and weights', () => {
+  const configured = ASSESSMENT_PRESETS[1].components.map((component, index) => ({
+    ...component,
+    id: `component-${index + 1}`,
+    rule_id: 'rule-1',
+    is_exam: component.is_exam ?? component.category === 'exam',
+    is_required: component.is_required !== false,
+    sort_order: index + 1,
+  }));
+  const submitted = configured.map((component, index) => ({
+    component_id: component.id,
+    component_code: component.code,
+    component_label: 'Forged label',
+    category: 'exam' as const,
+    is_exam: true,
+    raw_score: [16, 15, 45][index],
+    max_score: 1000,
+    weight: 100,
+    sort_order: 99,
+  }));
+
+  const result = computeScoresFromConfiguredComponents(configured, submitted);
+  assert.equal(result.ok, true);
+  assert.equal(result.totals?.ca_score, 31);
+  assert.equal(result.totals?.exam_score, 45);
+  assert.equal(result.totals?.total_score, 76);
+  assert.deepEqual(
+    result.totals?.components.map((component) => component.weight),
+    [20, 20, 60],
+  );
+});
+
+test('server-authoritative scoring rejects missing, duplicate, unknown, or mismatched component IDs', () => {
+  const configured = ASSESSMENT_PRESETS[0].components.map((component, index) => ({
+    ...component,
+    id: `component-${index + 1}`,
+    rule_id: 'rule-1',
+    is_exam: component.is_exam ?? component.category === 'exam',
+    is_required: component.is_required !== false,
+    sort_order: index + 1,
+  }));
+  const valid = configured.map((component) => ({
+    component_id: component.id,
+    component_code: component.code,
+    component_label: component.label,
+    category: component.category,
+    is_exam: component.is_exam,
+    raw_score: 5,
+    max_score: component.max_score,
+    weight: component.weight,
+  }));
+
+  assert.equal(
+    computeScoresFromConfiguredComponents(configured, valid.slice(0, -1)).ok,
+    false,
+  );
+  assert.equal(
+    computeScoresFromConfiguredComponents(configured, [
+      ...valid.slice(0, -1),
+      { ...valid[valid.length - 1], component_code: 'UNKNOWN' },
+    ]).ok,
+    false,
+  );
+  assert.equal(
+    computeScoresFromConfiguredComponents(configured, [
+      ...valid.slice(0, -1),
+      { ...valid[valid.length - 1], component_id: 'another-component' },
+    ]).ok,
+    false,
+  );
+  assert.equal(
+    computeScoresFromConfiguredComponents(configured, [
+      ...valid.slice(0, -1),
+      valid[0],
+    ]).ok,
+    false,
+  );
+});
+
+test('server-authoritative scoring rejects a persisted scheme whose weights do not total 100%', () => {
+  const configured = ASSESSMENT_PRESETS[0].components.map((component, index) => ({
+    ...component,
+    id: `component-${index + 1}`,
+    rule_id: 'rule-1',
+    is_exam: component.is_exam ?? component.category === 'exam',
+    is_required: component.is_required !== false,
+    sort_order: index + 1,
+  }));
+  configured[0].weight = 9;
+
+  const submitted = configured.map((component) => ({
+    component_id: component.id,
+    component_code: component.code,
+    component_label: component.label,
+    category: component.category,
+    is_exam: component.is_exam,
+    raw_score: 5,
+    max_score: component.max_score,
+    weight: component.weight,
+  }));
+
+  assert.equal(computeScoresFromConfiguredComponents(configured, submitted).ok, false);
+});
+
+
+test('examination Server Actions resolve and validate component marks against the saved scheme', () => {
+  const actionsPath = path.join(process.cwd(), 'src/lib/actions/examinations.ts');
+  const source = fs.readFileSync(actionsPath, 'utf8');
+  assert.match(source, /computeScoresFromConfiguredComponents\(configuredComponents, payload\.components\)/);
+  assert.match(source, /assessment_rule_id/);
+  assert.match(source, /Assign an assessment scheme to this exam session/);
+  assert.doesNotMatch(source, /computeScoresFromComponents\(payload\.components\)/);
+});
+
+
+test('new assessment schemes start blank instead of assuming a fixed CA1-CA3 structure', () => {
+  const pagePath = path.join(
+    process.cwd(),
+    'src/app/[tenant]/admin/academics/assessment-rules/page.tsx',
+  );
+  const source = fs.readFileSync(pagePath, 'utf8');
+  const openCreateStart = source.indexOf('const openCreate = () => {');
+  const openCreateEnd = source.indexOf('const openEdit =', openCreateStart);
+  assert.ok(openCreateStart >= 0 && openCreateEnd > openCreateStart);
+  const openCreateSource = source.slice(openCreateStart, openCreateEnd);
+  assert.match(openCreateSource, /components: \[\]/);
+  assert.doesNotMatch(openCreateSource, /ASSESSMENT_PRESETS\[0\]/);
+  assert.match(source, /label: `Assessment \$\{nextNum\}`/);
+  assert.match(source, /category: 'test'/);
+});
+
+
+test('server-authoritative scoring requires every configured mandatory component score', () => {
+  const configured = ASSESSMENT_PRESETS[0].components.map((component, index) => ({
+    ...component,
+    id: `component-${index + 1}`,
+    rule_id: 'rule-1',
+    is_exam: component.is_exam ?? component.category === 'exam',
+    is_required: true,
+    sort_order: index + 1,
+  }));
+  const submitted = configured.map((component) => ({
+    component_id: component.id,
+    component_code: component.code,
+    component_label: component.label,
+    category: component.category,
+    is_exam: component.is_exam,
+    raw_score: 5 as number | null,
+    max_score: component.max_score,
+    weight: component.weight,
+  }));
+  submitted[1].raw_score = null;
+
+  const result = computeScoresFromConfiguredComponents(configured, submitted);
+  assert.equal(result.ok, false);
+  assert.match(result.error || '', /score is required/i);
+});
+
+
+test('historical assessment schemes and saved CASS mappings cannot be destructively changed', () => {
+  const actionsPath = path.join(process.cwd(), 'src/lib/actions/academics-hub.ts');
+  const source = fs.readFileSync(actionsPath, 'utf8');
+  assert.match(source, /is locked, has historical marks, or is assigned to exam sessions/);
+  assert.match(source, /FROM public\.exam_sessions\s+WHERE tenant_id/);
+  assert.match(source, /hasRecordedMarks && currentMappings\.length > 0/);
+  assert.match(source, /Create a new assessment scheme revision to change its export mapping/);
+});
+
+
+test('schedule scheme resolution does not guess between multiple unscoped active schemes', () => {
+  const actionsPath = path.join(process.cwd(), 'src/lib/actions/examinations.ts');
+  const source = fs.readFileSync(actionsPath, 'utf8');
+  assert.match(source, /r\.academic_year_id && r\.academic_year_id !== sessionAcademicYearId/);
+  assert.match(source, /candidates\.length === 1 \? 10 : -1/);
 });

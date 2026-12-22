@@ -203,7 +203,7 @@ test('examination Server Actions fail closed on reads and fix SQL/tenant bugs', 
   assert.doesNotMatch(source, /INSERT INTO exam_marks\s*\([^)]*\btotal_score\b/, 'createExamMark must not insert generated total_score');
   assert.match(source, /SELECT id FROM exam_sessions WHERE id = \$1 AND tenant_id = \$2/, 'createExamSchedule must verify session ownership');
   assert.match(source, /SELECT id FROM exam_schedules WHERE id = \$1 AND tenant_id = \$2/, 'assignInvigilator must verify schedule ownership');
-  assert.match(source, /SELECT id, session_id FROM exam_schedules WHERE id = \$1 AND tenant_id = \$2/, 'createExamMark must verify schedule ownership');
+  assert.match(source, /SELECT es\.id, es\.session_id, es\.class_name, es\.subject_name,\s+s\.assessment_rule_id[\s\S]*FROM public\.exam_schedules es[\s\S]*WHERE es\.id = \$1 AND es\.tenant_id = \$2/, 'createExamMark must verify schedule and session ownership');
   assert.match(source, /WHEN principal_approved THEN 'Approved' ELSE status END/, 'hod approval must check principal_approved flag');
   assert.match(source, /WHEN hod_approved THEN 'Approved' ELSE status END/, 'principal approval must check hod_approved flag');
 

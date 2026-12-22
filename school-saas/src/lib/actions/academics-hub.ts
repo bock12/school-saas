@@ -1494,15 +1494,55 @@ export async function deleteAssessmentRule(
   const pool = getPgPool();
   if (!pool) return { success: false, error: 'Database pool unavailable.' };
 
+  const client = await pool.connect();
   try {
-    await pool.query(`DELETE FROM public.assessment_rules WHERE id = $1 AND tenant_id = $2`, [id, tenantId]);
+    await client.query('BEGIN');
+    const ruleRes = await client.query(
+      `SELECT id, is_locked FROM public.assessment_rules
+        WHERE id = $1 AND tenant_id = $2
+        FOR UPDATE`,
+      [id, tenantId]
+    );
+    if (ruleRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return { success: false, error: 'Assessment rule not found.' };
+    }
+
+    const marksRes = await client.query(
+      `SELECT COUNT(*)::int AS cnt FROM public.exam_marks
+        WHERE tenant_id = $1 AND assessment_rule_id = $2`,
+      [tenantId, id]
+    );
+    const sessionsRes = await client.query(
+      `SELECT COUNT(*)::int AS cnt FROM public.exam_sessions
+        WHERE tenant_id = $1 AND assessment_rule_id = $2`,
+      [tenantId, id]
+    );
+    const recordedMarks = Number(marksRes.rows[0]?.cnt) || 0;
+    const assignedSessions = Number(sessionsRes.rows[0]?.cnt) || 0;
+    if (Boolean(ruleRes.rows[0].is_locked) || recordedMarks > 0 || assignedSessions > 0) {
+      await client.query('ROLLBACK');
+      return {
+        success: false,
+        error: 'This assessment scheme is locked, has historical marks, or is assigned to exam sessions. Deactivate it or reassign those sessions instead of deleting it.',
+      };
+    }
+
+    await client.query(
+      `DELETE FROM public.assessment_rules WHERE id = $1 AND tenant_id = $2`,
+      [id, tenantId]
+    );
+    await client.query('COMMIT');
     await logAcademicAudit(pool, tenantId, auth.authContext.actorId, 'assessment_rule.deleted', 'assessment_rule', id, {});
     revalidatePath(`/${tenantSlug}/admin/academics/assessment-rules`);
     return { success: true };
   } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
     if (isMissingSchemaError(err)) return { success: false, error: MIGRATION_HINT };
     console.error('deleteAssessmentRule error:', err);
     return { success: false, error: 'Failed to delete assessment rule.' };
+  } finally {
+    client.release();
   }
 }
 
@@ -1528,7 +1568,9 @@ export async function saveCassMappings(
     await client.query('BEGIN');
 
     const ruleRes = await client.query(
-      `SELECT id FROM public.assessment_rules WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+      `SELECT id, is_locked FROM public.assessment_rules
+        WHERE id = $1 AND tenant_id = $2
+        FOR UPDATE`,
       [validRuleId, tenantId]
     );
     if (ruleRes.rows.length === 0) {
@@ -1542,6 +1584,60 @@ export async function saveCassMappings(
         WHERE tenant_id = $1 AND rule_id = $2`,
       [tenantId, validRuleId]
     );
+
+    const existingMappingsRes = await client.query(
+      `SELECT target_slot, source_component_codes, target_max_score
+         FROM public.cass_component_mappings
+        WHERE tenant_id = $1 AND rule_id = $2
+        ORDER BY target_slot ASC`,
+      [tenantId, validRuleId]
+    );
+    const marksCountRes = await client.query(
+      `SELECT COUNT(*)::int AS cnt
+         FROM public.exam_marks
+        WHERE tenant_id = $1 AND assessment_rule_id = $2`,
+      [tenantId, validRuleId]
+    );
+    const hasRecordedMarks = Number(marksCountRes.rows[0]?.cnt) > 0;
+
+    const mappingSignature = (items: Array<{
+      target_slot: string;
+      source_component_codes: string[];
+      target_max_score: number;
+    }>) => items
+      .map((item) => `${item.target_slot}:${[...item.source_component_codes].map(normalizeComponentCode).sort().join(',')}:${Number(item.target_max_score)}`)
+      .sort()
+      .join('|');
+
+    const currentMappings = existingMappingsRes.rows.map((item) => ({
+      target_slot: String(item.target_slot),
+      source_component_codes: Array.isArray(item.source_component_codes)
+        ? item.source_component_codes.map(String)
+        : [],
+      target_max_score: Number(item.target_max_score),
+    }));
+    const incomingMappings = Array.isArray(mappings)
+      ? mappings.map((item) => ({
+          target_slot: String(item.target_slot),
+          source_component_codes: Array.isArray(item.source_component_codes)
+            ? item.source_component_codes.map(String)
+            : [],
+          target_max_score: item.target_slot === 'EXAM' ? 70 : 10,
+        }))
+      : [];
+
+    // Permit the first mapping after marks have been entered, but freeze it once saved.
+    if (hasRecordedMarks && currentMappings.length > 0) {
+      if (mappingSignature(currentMappings) === mappingSignature(incomingMappings)) {
+        await client.query('COMMIT');
+        return { success: true };
+      }
+      await client.query('ROLLBACK');
+      return {
+        success: false,
+        error: 'This scheme already has recorded marks and a saved CASS mapping. Create a new assessment scheme revision to change its export mapping.',
+      };
+    }
 
     // Allow explicitly clearing mappings when empty array is passed
     if (!Array.isArray(mappings) || mappings.length === 0) {

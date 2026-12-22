@@ -471,6 +471,84 @@ export function computeScoresFromComponents(
 }
 
 /**
+ * Recompute marks using the persisted assessment scheme as the authority.
+ * Client-submitted metadata is never trusted for weighting or score limits.
+ */
+export function computeScoresFromConfiguredComponents(
+  configured: AssessmentComponentRecord[],
+  submitted: ExamMarkComponentInput[],
+): { ok: boolean; error?: string; totals?: ComputedMarkTotals } {
+  if (!Array.isArray(configured) || configured.length === 0) {
+    return { ok: false, error: 'The selected assessment scheme has no configured components.' };
+  }
+  if (!Array.isArray(submitted) || submitted.length !== configured.length) {
+    return { ok: false, error: 'Submitted marks must include every configured assessment component exactly once.' };
+  }
+
+  const configCheck = validateAssessmentComponents(configured.map((component) => ({
+    id: component.id,
+    code: component.code,
+    label: component.label,
+    category: component.category,
+    max_score: component.max_score,
+    weight: component.weight,
+    is_exam: component.is_exam,
+    is_required: component.is_required,
+    sort_order: component.sort_order,
+  })));
+  if (!configCheck.ok) {
+    return { ok: false, error: configCheck.error || 'The saved assessment scheme is invalid.' };
+  }
+
+  const submittedByCode = new Map<string, ExamMarkComponentInput>();
+  for (const item of submitted) {
+    const code = normalizeComponentCode(item.component_code);
+    if (!code || submittedByCode.has(code)) {
+      return { ok: false, error: 'Submitted component codes are invalid or duplicated.' };
+    }
+    submittedByCode.set(code, item);
+  }
+
+  const canonicalInputs: ExamMarkComponentInput[] = [];
+  for (const component of configured) {
+    const code = normalizeComponentCode(component.code);
+    const item = submittedByCode.get(code);
+    if (!item) {
+      return { ok: false, error: `Missing submitted mark for configured component "${component.label}".` };
+    }
+
+    if (
+      component.is_required &&
+      (item.raw_score === null || item.raw_score === undefined || String(item.raw_score).trim() === '')
+    ) {
+      return { ok: false, error: `A score is required for "${component.label}".` };
+    }
+
+    const isLegacySyntheticId = component.id.startsWith('legacy-');
+    if (!isLegacySyntheticId && item.component_id !== component.id) {
+      return { ok: false, error: `Assessment component "${component.label}" does not match the selected scheme.` };
+    }
+    if (item.component_id && item.component_id !== component.id) {
+      return { ok: false, error: `Assessment component "${component.label}" does not match the selected scheme.` };
+    }
+
+    canonicalInputs.push({
+      component_id: isLegacySyntheticId ? null : component.id,
+      component_code: component.code,
+      component_label: component.label,
+      category: component.category,
+      is_exam: component.is_exam,
+      raw_score: item.raw_score,
+      max_score: component.max_score,
+      weight: component.weight,
+      sort_order: component.sort_order,
+    });
+  }
+
+  return computeScoresFromComponents(canonicalInputs);
+}
+
+/**
  * Neutralize spreadsheet formula injection when exporting CSV cells.
  */
 export function csvCell(value: unknown): string {
