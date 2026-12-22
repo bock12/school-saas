@@ -115,7 +115,7 @@ export default function AssessmentRulesPage() {
     applicable_subject_names: [],
     is_default: false,
     is_active: true,
-    components: toEditable(ASSESSMENT_PRESETS[0].components),
+    components: [],
   });
 
   const loadData = useCallback(async () => {
@@ -159,7 +159,6 @@ export default function AssessmentRulesPage() {
     : terms;
 
   const openCreate = () => {
-    const preset = ASSESSMENT_PRESETS[0];
     setModalError(null);
     setEditingRuleMeta(null);
     setForm({
@@ -168,12 +167,12 @@ export default function AssessmentRulesPage() {
       description: '',
       academic_year_id: academicYears[0]?.id || '',
       term_id: '',
-      pass_mark: preset.passMark,
+      pass_mark: 50,
       applicable_class_levels: [],
       applicable_subject_names: [],
       is_default: rules.length === 0,
       is_active: true,
-      components: toEditable(preset.components),
+      components: [],
     });
     setIsModalOpen(true);
   };
@@ -286,8 +285,8 @@ export default function AssessmentRulesPage() {
 
   const addComponent = () => {
     const existingCodes = new Set(form.components.map((c) => normalizeComponentCode(c.code)));
-    let nextNum = form.components.filter((c) => !c.is_exam).length + 1;
-    while (existingCodes.has(`CA${nextNum}`)) {
+    let nextNum = form.components.length + 1;
+    while (existingCodes.has(`COMPONENT_${nextNum}`)) {
       nextNum += 1;
     }
     setForm((p) => ({
@@ -296,10 +295,10 @@ export default function AssessmentRulesPage() {
         ...p.components,
         {
           localKey: makeKey(),
-          code: `CA${nextNum}`,
-          label: `CA ${nextNum}`,
-          category: 'ca',
-          max_score: 10,
+          code: `COMPONENT_${nextNum}`,
+          label: `Assessment ${nextNum}`,
+          category: 'test',
+          max_score: 100,
           weight: 0,
           is_exam: false,
           is_required: true,
@@ -830,6 +829,12 @@ export default function AssessmentRulesPage() {
                     </button>
                   </div>
                 </div>
+
+                {form.components.length === 0 && (
+                  <p className="rounded-lg border border-dashed border-[hsl(var(--border))] p-3 text-xs text-[hsl(var(--text-secondary))]">
+                    Start with an empty scheme: add the assessment components your school uses, or choose an optional preset above. No CA structure is assumed.
+                  </p>
+                )}
 
                 <div className="space-y-2">
                   {form.components.map((comp, idx) => (
