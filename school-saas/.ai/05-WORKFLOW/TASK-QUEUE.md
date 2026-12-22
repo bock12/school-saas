@@ -118,3 +118,19 @@ Objective: establish a verified repository, governance, architecture, dependency
 - Static review of migration `040_academic_calendar_events.sql` confirms tenant-scoped SELECT RLS and an admin-role management policy. This is code/schema evidence, not runtime two-tenant RLS verification.
 - No live database migration or direct live database test was executed during this remediation.
 - **Gate:** Cohort 3D-3 and GRAD-001 remain BLOCKED until Issue #31's complete behavioral and database verification, reports, and supervisory approval are complete.
+
+
+## Supervisory Addendum — TASK-0007 Phase 3D-2 Verification (2026-12-22)
+
+**Current main HEAD reviewed:** `a918d1c05e395a6140b48544287143896cdfc6f7` (canonical permission registry contains 70 permissions).  
+**PR #43 head:** `ab5605f58d649787c676c772f2a76afc32b54f7e`; draft and unmerged; one commit behind main. PR validation uses GitHub's synthetic merge ref against current main.
+
+- Calendar create/update now validate optional academic-year and term references against the authorization-resolved tenant in both PostgreSQL and authenticated Supabase paths. When both IDs are supplied, the term must belong to the selected academic year.
+- Added focused calendar-reference validator tests and wired them into `npm test`; added source-contract assertions for both adapters.
+- CI run #165 / `50940860924`: primary job passed typecheck, security tests, production dependency audit, and production build. CodeQL and Dependency Review passed. Vercel check passed.
+- The separate lint-baseline job failed with the established repository-wide baseline: 911 errors and 1,429 warnings. This matches the previously observed baseline and is not treated as a passing lint result.
+- PR #43 and Issue #31 were updated with this evidence and the remaining work.
+
+**Still open:** action-entry-point behavioral proof for every exported calendar/offering action; disposable PostgreSQL 17 tenant-isolation/RLS integration tests; safe review and possible addition of composite tenant foreign keys for calendar academic-year/term references; full merged-diff review against Phase 3D-2 acceptance criteria. The helper tests and static source contracts are not substitutes for those runtime proofs.
+
+**Gate:** Issue #31 remains OPEN. Cohort 3D-3 and GRAD-001 remain BLOCKED. PR #43 is not authorized to merge yet. No live database access, migration, or test was performed.
