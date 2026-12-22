@@ -2,6 +2,7 @@
 
 import { createClient } from '@/lib/supabase/server';
 import { requireServerActionAuthorization } from '@/lib/auth/server-action-guard';
+import { executeAuthorizedServerAction } from '@/lib/auth/server-action-authorization-core';
 import { getPgPool } from '@/lib/db/pg-fallback';
 import { assertCalendarEventReferences, type CalendarEventReferenceLookup } from '@/lib/actions/calendar-event-references';
 import { revalidatePath } from 'next/cache';
@@ -187,14 +188,17 @@ export async function createCalendarEvent(
   tenantSlug: string,
   payload: CalendarEventPayload
 ): Promise<{ success: boolean; event?: AcademicCalendarEvent; error?: string }> {
-  const authorization = await requireServerActionAuthorization({
-    permission: 'calendar.events.manage',
-    requestedTenantSlug: tenantSlug,
-  });
-  const authorizedSupabase = authorization.supabase;
-  const authorizedTenantId = authorization.target.tenantId;
+  return executeAuthorizedServerAction(
+    {
+      permission: 'calendar.events.manage',
+      requestedTenantSlug: tenantSlug,
+    },
+    requireServerActionAuthorization,
+    async (authorization) => {
+      const authorizedSupabase = authorization.supabase;
+      const authorizedTenantId = authorization.target.tenantId;
 
-  try {
+      try {
     const pool = getPgPool();
     await validateCalendarEventReferences(authorizedTenantId, cleanUuid(payload.academicYearId), cleanUuid(payload.termId), pool, authorizedSupabase);
     if (pool) {
@@ -262,6 +266,8 @@ export async function createCalendarEvent(
     console.error('createCalendarEvent error:', err);
     return { success: false, error: err.message };
   }
+      },
+  );
 }
 
 /**
@@ -272,14 +278,17 @@ export async function updateCalendarEvent(
   eventId: string,
   payload: CalendarEventPayload
 ): Promise<{ success: boolean; error?: string }> {
-  const authorization = await requireServerActionAuthorization({
-    permission: 'calendar.events.manage',
-    requestedTenantSlug: tenantSlug,
-  });
-  const authorizedSupabase = authorization.supabase;
-  const authorizedTenantId = authorization.target.tenantId;
+  return executeAuthorizedServerAction(
+    {
+      permission: 'calendar.events.manage',
+      requestedTenantSlug: tenantSlug,
+    },
+    requireServerActionAuthorization,
+    async (authorization) => {
+      const authorizedSupabase = authorization.supabase;
+      const authorizedTenantId = authorization.target.tenantId;
 
-  try {
+      try {
     const pool = getPgPool();
     await validateCalendarEventReferences(authorizedTenantId, cleanUuid(payload.academicYearId), cleanUuid(payload.termId), pool, authorizedSupabase);
     if (pool) {
@@ -349,6 +358,8 @@ export async function updateCalendarEvent(
     console.error('updateCalendarEvent error:', err);
     return { success: false, error: err.message };
   }
+      },
+  );
 }
 
 /**
@@ -358,14 +369,17 @@ export async function deleteCalendarEvent(
   tenantSlug: string,
   eventId: string
 ): Promise<{ success: boolean; error?: string }> {
-  const authorization = await requireServerActionAuthorization({
-    permission: 'calendar.events.manage',
-    requestedTenantSlug: tenantSlug,
-  });
-  const authorizedSupabase = authorization.supabase;
-  const authorizedTenantId = authorization.target.tenantId;
+  return executeAuthorizedServerAction(
+    {
+      permission: 'calendar.events.manage',
+      requestedTenantSlug: tenantSlug,
+    },
+    requireServerActionAuthorization,
+    async (authorization) => {
+      const authorizedSupabase = authorization.supabase;
+      const authorizedTenantId = authorization.target.tenantId;
 
-  try {
+      try {
     const pool = getPgPool();
     if (pool) {
       await pool.query('DELETE FROM academic_calendar_events WHERE id = $1 AND tenant_id = $2', [eventId, authorizedTenantId]);
@@ -392,4 +406,6 @@ export async function deleteCalendarEvent(
     console.error('deleteCalendarEvent error:', err);
     return { success: false, error: err.message };
   }
+      },
+  );
 }
