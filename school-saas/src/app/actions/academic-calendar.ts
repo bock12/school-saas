@@ -3,6 +3,7 @@
 import { createClient } from '@/lib/supabase/server';
 import { requireServerActionAuthorization } from '@/lib/auth/server-action-guard';
 import { getPgPool } from '@/lib/db/pg-fallback';
+import { assertCalendarEventReferences, type CalendarEventReferenceLookup } from '@/lib/actions/calendar-event-references';
 import { revalidatePath } from 'next/cache';
 
 export interface AcademicCalendarEvent {
@@ -73,6 +74,31 @@ async function resolveTenantId(slugOrId?: string | null): Promise<string | null>
 
   const { data } = await query;
   return data?.id || null;
+}
+
+async function validateCalendarEventReferences(tenantId: string, academicYearId: string | null, termId: string | null, pool: NonNullable<ReturnType<typeof getPgPool>> | null, supabase: Awaited<ReturnType<typeof createClient>>): Promise<void> {
+  const lookup: CalendarEventReferenceLookup = pool ? {
+    findAcademicYear: async (id, authorizedTenantId) => {
+      const result = await pool.query('SELECT id FROM public.academic_years WHERE id = $1 AND tenant_id = $2 LIMIT 1', [id, authorizedTenantId]);
+      return (result.rows[0] as { id: string } | undefined) ?? null;
+    },
+    findTerm: async (id, authorizedTenantId) => {
+      const result = await pool.query('SELECT id, academic_year_id FROM public.terms WHERE id = $1 AND tenant_id = $2 LIMIT 1', [id, authorizedTenantId]);
+      return (result.rows[0] as { id: string; academic_year_id: string | null } | undefined) ?? null;
+    },
+  } : {
+    findAcademicYear: async (id, authorizedTenantId) => {
+      const { data, error } = await supabase.from('academic_years').select('id').eq('id', id).eq('tenant_id', authorizedTenantId).maybeSingle();
+      if (error) throw error;
+      return data ? { id: data.id } : null;
+    },
+    findTerm: async (id, authorizedTenantId) => {
+      const { data, error } = await supabase.from('terms').select('id, academic_year_id').eq('id', id).eq('tenant_id', authorizedTenantId).maybeSingle();
+      if (error) throw error;
+      return data;
+    },
+  };
+  await assertCalendarEventReferences(lookup, tenantId, academicYearId, termId);
 }
 
 function cleanUuid(id?: string | null): string | null {
@@ -170,6 +196,7 @@ export async function createCalendarEvent(
 
   try {
     const pool = getPgPool();
+    await validateCalendarEventReferences(authorizedTenantId, cleanUuid(payload.academicYearId), cleanUuid(payload.termId), pool, authorizedSupabase);
     if (pool) {
       const res = await pool.query(
         `INSERT INTO academic_calendar_events 
@@ -254,6 +281,7 @@ export async function updateCalendarEvent(
 
   try {
     const pool = getPgPool();
+    await validateCalendarEventReferences(authorizedTenantId, cleanUuid(payload.academicYearId), cleanUuid(payload.termId), pool, authorizedSupabase);
     if (pool) {
       await pool.query(
         `UPDATE academic_calendar_events
