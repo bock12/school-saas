@@ -67,6 +67,11 @@ const integrityMigration = fs.readFileSync(
           CREATE TABLE public.tenants (
             id uuid PRIMARY KEY
           );
+          CREATE TABLE public.profiles (
+            id uuid PRIMARY KEY,
+            tenant_id uuid REFERENCES public.tenants(id),
+            role text NOT NULL
+          );
           CREATE TABLE public.roles (
             id uuid PRIMARY KEY,
             name text NOT NULL UNIQUE
@@ -77,29 +82,33 @@ const integrityMigration = fs.readFileSync(
             tenant_id uuid NOT NULL REFERENCES public.tenants(id),
             PRIMARY KEY (user_id, tenant_id, role_id)
           );
+          -- Match the production helper semantics from migration 001.
           CREATE OR REPLACE FUNCTION public.get_user_tenant_id()
           RETURNS uuid
-          LANGUAGE sql
-          STABLE
+          LANGUAGE plpgsql
+          SECURITY DEFINER
+          SET search_path = public
           AS $fn$
-            SELECT ur.tenant_id
-              FROM public.user_roles ur
-             WHERE ur.user_id = auth.uid()
-             ORDER BY ur.tenant_id
-             LIMIT 1
+          BEGIN
+            RETURN (
+              SELECT tenant_id FROM public.profiles
+               WHERE id = auth.uid()
+               LIMIT 1
+            );
+          END;
           $fn$;
           CREATE OR REPLACE FUNCTION public.is_super_admin()
           RETURNS boolean
-          LANGUAGE sql
-          STABLE
+          LANGUAGE plpgsql
+          SECURITY DEFINER
+          SET search_path = public
           AS $fn$
-            SELECT EXISTS (
-              SELECT 1
-                FROM public.user_roles ur
-                JOIN public.roles r ON r.id = ur.role_id
-               WHERE ur.user_id = auth.uid()
-                 AND r.name = 'super_admin'
-            )
+          BEGIN
+            RETURN EXISTS (
+              SELECT 1 FROM public.profiles
+               WHERE id = auth.uid() AND role = 'super_admin'
+            );
+          END;
           $fn$;
 
           CREATE TABLE public.academic_years (
@@ -134,6 +143,10 @@ const integrityMigration = fs.readFileSync(
         };
 
         await client.query('INSERT INTO public.tenants (id) VALUES ($1), ($2)', [ids.tenantA, ids.tenantB]);
+        await client.query(
+          'INSERT INTO public.profiles (id, tenant_id, role) VALUES ($1, $2, $3), ($4, $5, $6), ($7, $8, $9)',
+          [ids.adminA, ids.tenantA, 'school_admin', ids.teacherA, ids.tenantA, 'teacher', ids.adminB, ids.tenantB, 'school_admin'],
+        );
         await client.query(
           'INSERT INTO public.roles (id, name) VALUES ($1, $2), ($3, $4)',
           [ids.schoolAdminRole, 'school_admin', ids.teacherRole, 'teacher'],
