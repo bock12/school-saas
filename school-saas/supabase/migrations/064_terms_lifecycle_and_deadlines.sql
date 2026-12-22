@@ -29,6 +29,42 @@ ALTER TABLE public.terms
     ADD COLUMN IF NOT EXISTS locked_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
     ADD COLUMN IF NOT EXISTS notes TEXT;
 
+-- Deduplicate pre-existing tenants with multiple is_current = true terms
+-- before syncing status and enforcing uniq_terms_one_current_per_tenant.
+-- Keeps the best candidate per tenant (current academic year, date window
+-- covering today, most recently updated, latest start date, sort order, id).
+WITH ranked_current_terms AS (
+    SELECT
+        t.id,
+        ROW_NUMBER() OVER (
+            PARTITION BY t.tenant_id
+            ORDER BY
+                CASE WHEN ay.is_current = true THEN 0 ELSE 1 END ASC,
+                CASE WHEN CURRENT_DATE BETWEEN t.start_date AND t.end_date THEN 0 ELSE 1 END ASC,
+                t.updated_at DESC NULLS LAST,
+                t.start_date DESC,
+                t.sort_order DESC NULLS LAST,
+                t.created_at DESC NULLS LAST,
+                t.id DESC
+        ) AS rn
+    FROM public.terms t
+    LEFT JOIN public.academic_years ay
+        ON ay.id = t.academic_year_id
+       AND ay.tenant_id = t.tenant_id
+    WHERE t.is_current = true
+)
+UPDATE public.terms t
+SET
+    is_current = false,
+    status = CASE
+        WHEN t.is_locked = true THEN 'locked'
+        WHEN t.end_date < CURRENT_DATE THEN 'closed'
+        ELSE 'upcoming'
+    END
+FROM ranked_current_terms r
+WHERE t.id = r.id
+  AND r.rn > 1;
+
 -- Sync existing active terms to status = 'active'
 UPDATE public.terms
 SET status = 'active'
