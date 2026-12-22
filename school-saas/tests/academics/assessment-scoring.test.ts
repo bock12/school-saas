@@ -299,7 +299,7 @@ test('server-authoritative scoring ignores client-supplied labels, max scores, c
     component_label: 'Forged label',
     category: 'exam' as const,
     is_exam: true,
-    raw_score: [40, 15, 75][index],
+    raw_score: [16, 15, 45][index],
     max_score: 1000,
     weight: 100,
     sort_order: 99,
