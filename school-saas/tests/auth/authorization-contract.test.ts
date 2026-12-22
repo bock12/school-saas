@@ -388,11 +388,11 @@ describe('Canonical Authorization Contract — Matrix-Driven Verification', () =
       'calendar.events.manage',
     ];
 
-    test('canonical catalog contains exactly 68 permissions (33 Phase 3A + 6 Phase 3C + 6 ADR-0004 + 1 ADR-0005 + 1 exams.categories.manage + 7 GRAD-001 + 5 ALUMNI + 4 HEALTH + 4 DOCUMENTS + 1 calendar)', () => {
+    test('canonical catalog contains exactly 70 permissions including the two discipline permissions', () => {
       assert.equal(
         CANONICAL_PERMISSIONS.length,
-        68,
-        `Expected exactly 68 canonical permissions, but found ${CANONICAL_PERMISSIONS.length}`
+        70,
+        `Expected exactly 70 canonical permissions, but found ${CANONICAL_PERMISSIONS.length}`
       );
       assert.equal(PHASE_3A_PERMISSIONS.length, 33);
       assert.equal(PHASE_3C_NEW_PERMISSIONS.length, 6);
@@ -404,6 +404,8 @@ describe('Canonical Authorization Contract — Matrix-Driven Verification', () =
       assert.equal(HEALTH_PERMISSIONS.length, 4);
       assert.equal(DOCUMENTS_PERMISSIONS.length, 4);
       assert.equal(CALENDAR_PERMISSIONS.length, 1);
+      assert.ok(CANONICAL_PERMISSIONS.includes('discipline.records.view'));
+      assert.ok(CANONICAL_PERMISSIONS.includes('discipline.records.manage'));
 
       // Verify every Phase 3A permission is present
       for (const calendarPerm of CALENDAR_PERMISSIONS) {

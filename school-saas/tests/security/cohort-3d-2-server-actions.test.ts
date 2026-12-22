@@ -41,11 +41,19 @@ function read(relativePath: string) {
 test('Phase 3D-2 Server Actions contain the canonical authorization boundary', () => {
   for (const relativePath of ACTIONS) {
     const source = read(relativePath);
-    assert.match(
-      source,
-      GUARD_PATTERN,
-      `${relativePath} must use the canonical Server Action authorization boundary`,
-    );
+    if (relativePath === 'src/app/actions/academic-calendar.ts' || relativePath === 'src/lib/actions/offerings.ts') {
+      assert.match(
+        source,
+        /executeAuthorizedServerAction\([\s\S]*?requireServerActionAuthorization/,
+        'calendar actions must execute protected work through the shared canonical authorization boundary',
+      );
+    } else {
+      assert.match(
+        source,
+        GUARD_PATTERN,
+        `${relativePath} must use the canonical Server Action authorization boundary`,
+      );
+    }
   }
   for (const { shim, target } of ACTION_SHIMS) {
     const source = read(shim);
@@ -55,7 +63,7 @@ test('Phase 3D-2 Server Actions contain the canonical authorization boundary', (
 });
 
 test('Phase 3D-2 mutation and student read actions authorize before privileged DB access', () => {
-  const checkedFiles = ACTIONS.filter((file) => !file.endsWith('academic-calendar.ts'));
+  const checkedFiles = ACTIONS;
   for (const relativePath of checkedFiles) {
     const source = read(relativePath);
     const functionMatches = [...source.matchAll(/export async function\s+([A-Za-z0-9_]+)[\s\S]*?(?=\nexport async function|$)/g)];
@@ -64,22 +72,30 @@ test('Phase 3D-2 mutation and student read actions authorize before privileged D
       const fnName = match[1];
       const body = match[0];
 
+      const isCalendarMutation =
+        relativePath === 'src/app/actions/academic-calendar.ts' &&
+        ['createCalendarEvent', 'updateCalendarEvent', 'deleteCalendarEvent'].includes(fnName);
       const requiresEveryFunction =
         relativePath === 'src/lib/actions/students.ts' ||
         relativePath === 'src/lib/actions/examinations.ts' ||
         relativePath === 'src/lib/actions/graduation.ts' ||
-        relativePath === 'src/lib/actions/offerings.ts';
+        relativePath === 'src/lib/actions/offerings.ts' ||
+        isCalendarMutation;
+      const actionBoundaryPattern =
+        relativePath === 'src/lib/actions/offerings.ts' || isCalendarMutation
+          ? /executeAuthorizedServerAction\([\s\S]*?requireServerActionAuthorization/
+          : GUARD_PATTERN;
       if (requiresEveryFunction) {
         assert.match(
           body,
-          GUARD_PATTERN,
+          actionBoundaryPattern,
           `${relativePath}:${fnName} must invoke canonical authorization before any read or mutation`,
         );
-      } else if (!GUARD_PATTERN.test(body)) {
+      } else if (!actionBoundaryPattern.test(body)) {
         continue;
       }
 
-      const authMatch = GUARD_PATTERN.exec(body);
+      const authMatch = actionBoundaryPattern.exec(body);
       const authIndex = authMatch ? authMatch.index : -1;
       const privilegedIndexes = [
         body.indexOf('getPgPool('),
@@ -228,6 +244,7 @@ test('migrations 047, 054 and 060 reconcile the canonical pre-GRAD permission ca
   const sql047 = read('supabase/migrations/047_rbac_database_foundation.sql');
   const sql054 = read('supabase/migrations/054_exam_rls_and_schema_alignment.sql');
   const sql060 = read('supabase/migrations/060_calendar_events_permission.sql');
+  const sql062 = read('supabase/migrations/062_discipline_permissions_catalog.sql');
 
   const extractSeededKeys = (sql: string): string[] => {
     const blockMatch = sql.match(/INSERT INTO public\.permissions_catalog[\s\S]*?VALUES([\s\S]*?)ON CONFLICT/i);
@@ -238,7 +255,8 @@ test('migrations 047, 054 and 060 reconcile the canonical pre-GRAD permission ca
   const keys047 = extractSeededKeys(sql047);
   const keys054 = extractSeededKeys(sql054);
   const keys060 = extractSeededKeys(sql060);
-  const unionKeys = new Set([...keys047, ...keys054, ...keys060]);
+  const keys061 = extractSeededKeys(sql062);
+  const unionKeys = new Set([...keys047, ...keys054, ...keys060, ...keys061]);
   const preGradCanonical = CANONICAL_PERMISSIONS.filter(
     (k) =>
       !k.startsWith('graduation.') &&
@@ -251,10 +269,11 @@ test('migrations 047, 054 and 060 reconcile the canonical pre-GRAD permission ca
   assert.equal(keys047.length, 33, '047 must remain untouched with its original 33 permissions');
   assert.equal(keys054.length, 14, '054 must add the 14 post-047 canonical permissions');
   assert.equal(keys060.length, 1, '060 must add the dedicated calendar management permission');
+  assert.equal(keys061.length, 2, '061 must add the two canonical discipline permissions');
   assert.deepEqual(
     [...unionKeys].sort(),
     [...expectedKeys].sort(),
-    '047 + 054 + 060 permissions_catalog seed must match all 48 pre-GRAD-001 canonical permissions exactly',
+    '047 + 054 + 060 + 061 permissions_catalog seed must match all 50 pre-GRAD-001 canonical permissions exactly',
   );
 
   // Missing tables created with RLS enabled
@@ -305,6 +324,9 @@ test('academic calendar reads use authenticated RLS and never seed through privi
   assert.ok(body.includes(".from('academic_calendar_events')"), 'calendar reads must use the session Supabase client');
   assert.doesNotMatch(body, /getPgPool\(|createAdminClient\(|INSERT INTO/i, 'calendar reads must not access privileged DB paths or seed rows');
   assert.ok(source.includes("permission: 'calendar.events.manage'"), 'calendar mutations must use the dedicated canonical permission');
+  assert.ok(source.includes('validateCalendarEventReferences('), 'calendar create/update must validate references before either database path');
+  assert.ok(source.includes('assertCalendarEventReferences'), 'calendar actions must use the tested reference validator');
+  assert.ok(source.includes(".eq('tenant_id', authorizedTenantId)"), 'Supabase fallback reference lookups must enforce authorized tenant ownership');
   assert.ok(!source.includes("permission: 'curriculum.version.create'"), 'calendar mutations must not reuse curriculum permissions');
 });
 
@@ -312,9 +334,28 @@ test('academic calendar reads use authenticated RLS and never seed through privi
 test('offering Server Actions authorize before privileged access and tenant-scope related records', () => {
   const source = read('src/lib/actions/offerings.ts');
   assert.ok(!source.includes('async function resolveTenantId('), 'offering actions must not resolve caller-selected tenants through privileged access');
-  assert.ok(source.includes('async function assertTenantOwnedRecords('), 'mutations must validate related record ownership');
-  assert.ok(source.includes('WHERE id = $1 AND tenant_id = $2'), 'offering pre-checks must scope resource IDs to the authorized tenant');
+  const ownershipHelper = read('src/lib/actions/tenant-owned-records.ts');
+  assert.ok(source.includes("from './tenant-owned-records'"), 'offering actions must use the shared tenant ownership validator');
+  assert.ok(ownershipHelper.includes('export async function assertTenantOwnedRecords('), 'mutations must validate related record ownership');
+  assert.ok(ownershipHelper.includes('WHERE id = $1 AND tenant_id = $2'), 'related-record checks must scope IDs to the authorized tenant');
   assert.ok(source.includes('sse.tenant_id = so.tenant_id'), 'enrollment checks must be scoped through tenant-owned offerings');
   assert.ok(source.includes('tro.tenant_id = $1'), 'term workload calculations must include the authorized tenant');
   assert.ok(source.includes('so.id = tro.subject_offering_id AND so.tenant_id = tro.tenant_id'), 'term offering joins must enforce tenant equality');
+});
+
+
+test('calendar mutations execute protected database work only through the shared authorization boundary', () => {
+  const source = read('src/app/actions/academic-calendar.ts');
+  for (const actionName of ['createCalendarEvent', 'updateCalendarEvent', 'deleteCalendarEvent']) {
+    const start = source.indexOf(`export async function ${actionName}(`);
+    assert.ok(start >= 0, `Missing ${actionName}`);
+    const nextExport = source.indexOf('\nexport async function ', start + 1);
+    const body = source.slice(start, nextExport >= 0 ? nextExport : source.length);
+    const boundaryIndex = body.indexOf('executeAuthorizedServerAction(');
+    const privilegedIndex = body.indexOf('getPgPool(');
+    assert.ok(boundaryIndex >= 0, `${actionName} must use the tested authorization execution boundary`);
+    assert.ok(body.includes('requireServerActionAuthorization'), `${actionName} must bind the production authorization guard`);
+    assert.ok(body.includes("permission: 'calendar.events.manage'"), `${actionName} must use calendar.events.manage`);
+    assert.ok(privilegedIndex > boundaryIndex, `${actionName} must not reach privileged database work before authorization`);
+  }
 });

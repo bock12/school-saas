@@ -1,7 +1,9 @@
 'use server';
 
 import { requireServerActionAuthorization } from '@/lib/auth/server-action-guard';
+import { executeAuthorizedServerAction } from '@/lib/auth/server-action-authorization-core';
 import { getPgPool } from '@/lib/db/pg-fallback';
+import { assertTenantOwnedRecords } from './tenant-owned-records';
 import { revalidatePath } from 'next/cache';
 
 // ─────────────────────────────────────────────────────────────
@@ -120,31 +122,6 @@ export interface AllocationMatrixRow {
 // Helper: tenant ownership validation
 // ─────────────────────────────────────────────────────────────
 
-type TenantOwnedTable =
-  | 'academic_years'
-  | 'terms'
-  | 'subjects'
-  | 'sections'
-  | 'curriculum_streams'
-  | 'teachers'
-  | 'curriculum_versions';
-
-async function assertTenantOwnedRecords(
-  pool: NonNullable<ReturnType<typeof getPgPool>>,
-  tenantId: string,
-  records: Array<{ table: TenantOwnedTable; id?: string | null; label: string }>,
-): Promise<void> {
-  for (const record of records) {
-    if (!record.id) continue;
-    const result = await pool.query(
-      `SELECT id FROM public.${record.table} WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
-      [record.id, tenantId],
-    );
-    if (result.rows.length === 0) {
-      throw new Error(`${record.label} does not belong to the authorized school.`);
-    }
-  }
-}
 
 async function resolveUserId(): Promise<string | null> {
   try {
@@ -172,10 +149,13 @@ export async function getSubjectOfferings(
     status?: string;
   } = {}
 ): Promise<{ success: boolean; data: SubjectOfferingRecord[]; error?: string }> {
-  const authorization = await requireServerActionAuthorization({
+  return executeAuthorizedServerAction(
+    {
     permission: 'staff.allocations.manage',
     requestedTenantSlug: tenantSlug,
-  });
+  },
+    requireServerActionAuthorization,
+    async (authorization) => {
   const tenantId = authorization.target.tenantId;
 
 
@@ -238,6 +218,8 @@ export async function getSubjectOfferings(
   } catch (err: any) {
     return { success: false, data: [], error: err.message };
   }
+    }
+  );
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -264,10 +246,13 @@ export async function createSubjectOffering(
     override_overload?: boolean;
   }
 ): Promise<OfferingMutationResult> {
-  const authorization = await requireServerActionAuthorization({
+  return executeAuthorizedServerAction(
+    {
     permission: 'staff.allocations.manage',
     requestedTenantSlug: tenantSlug,
-  });
+  },
+    requireServerActionAuthorization,
+    async (authorization) => {
 
   const tenantId = authorization.target.tenantId;
 
@@ -393,6 +378,8 @@ export async function createSubjectOffering(
     }
     return { success: false, error: err.message };
   }
+    }
+  );
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -412,10 +399,13 @@ export async function updateSubjectOffering(
     override_overload?: boolean;
   }
 ): Promise<OfferingMutationResult> {
-  const authorization = await requireServerActionAuthorization({
+  return executeAuthorizedServerAction(
+    {
     permission: 'staff.allocations.manage',
     requestedTenantSlug: tenantSlug,
-  });
+  },
+    requireServerActionAuthorization,
+    async (authorization) => {
 
   const tenantId = authorization.target.tenantId;
 
@@ -519,6 +509,8 @@ export async function updateSubjectOffering(
   } catch (err: any) {
     return { success: false, error: err.message };
   }
+    }
+  );
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -530,10 +522,13 @@ export async function deleteSubjectOffering(
   offeringId: string
 ): Promise<{
   success: boolean; error?: string }> {
-  const authorization = await requireServerActionAuthorization({
+  return executeAuthorizedServerAction(
+    {
     permission: 'staff.allocations.manage',
     requestedTenantSlug: tenantSlug,
-  });
+  },
+    requireServerActionAuthorization,
+    async (authorization) => {
 
   const tenantId = authorization.target.tenantId;
 
@@ -563,6 +558,8 @@ export async function deleteSubjectOffering(
   } catch (err: any) {
     return { success: false, error: err.message };
   }
+    }
+  );
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -574,10 +571,13 @@ export async function getTeacherWorkload(
   teacherId: string,
   academicYearId: string
 ): Promise<{ success: boolean; data?: { total_periods: number; offering_count: number }; error?: string }> {
-  const authorization = await requireServerActionAuthorization({
+  return executeAuthorizedServerAction(
+    {
     permission: 'staff.allocations.manage',
     requestedTenantSlug: tenantSlug,
-  });
+  },
+    requireServerActionAuthorization,
+    async (authorization) => {
   const tenantId = authorization.target.tenantId;
 
   try {
@@ -608,6 +608,8 @@ export async function getTeacherWorkload(
   } catch (err: any) {
     return { success: false, error: err.message };
   }
+    }
+  );
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -619,10 +621,13 @@ export async function getAllocationMatrix(
   academicYearId: string,
   termId?: string
 ): Promise<{ success: boolean; data: AllocationMatrixRow[]; sections: { id: string; name: string; class_name: string }[]; error?: string }> {
-  const authorization = await requireServerActionAuthorization({
+  return executeAuthorizedServerAction(
+    {
     permission: 'staff.allocations.manage',
     requestedTenantSlug: tenantSlug,
-  });
+  },
+    requireServerActionAuthorization,
+    async (authorization) => {
   const tenantId = authorization.target.tenantId;
 
 
@@ -736,6 +741,8 @@ export async function getAllocationMatrix(
   } catch (err: any) {
     return { success: false, data: [], sections: [], error: err.message };
   }
+    }
+  );
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -746,10 +753,13 @@ export async function getTeacherQualifications(
   tenantSlug: string,
   teacherId: string
 ): Promise<{ success: boolean; data: { subject_id: string; subject_name: string; qualification_level?: string; is_primary: boolean }[]; error?: string }> {
-  const authorization = await requireServerActionAuthorization({
+  return executeAuthorizedServerAction(
+    {
     permission: 'staff.allocations.manage',
     requestedTenantSlug: tenantSlug,
-  });
+  },
+    requireServerActionAuthorization,
+    async (authorization) => {
   const tenantId = authorization.target.tenantId;
 
 
@@ -776,6 +786,8 @@ export async function getTeacherQualifications(
   } catch (err: any) {
     return { success: false, data: [], error: err.message };
   }
+    }
+  );
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -789,10 +801,13 @@ export async function upsertTeacherQualification(
   payload: {
   qualification_level?: string; is_primary?: boolean }
 ): Promise<{ success: boolean; error?: string }> {
-  const authorization = await requireServerActionAuthorization({
+  return executeAuthorizedServerAction(
+    {
     permission: 'staff.allocations.manage',
     requestedTenantSlug: tenantSlug,
-  });
+  },
+    requireServerActionAuthorization,
+    async (authorization) => {
 
   const tenantId = authorization.target.tenantId;
 
@@ -819,6 +834,8 @@ export async function upsertTeacherQualification(
   } catch (err: any) {
     return { success: false, error: err.message };
   }
+    }
+  );
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -829,10 +846,13 @@ export async function getUnassignedSubjects(
   tenantSlug: string,
   academicYearId: string
 ): Promise<{ success: boolean; data: { subject_id: string; subject_name: string; subject_code?: string }[]; error?: string }> {
-  const authorization = await requireServerActionAuthorization({
+  return executeAuthorizedServerAction(
+    {
     permission: 'staff.allocations.manage',
     requestedTenantSlug: tenantSlug,
-  });
+  },
+    requireServerActionAuthorization,
+    async (authorization) => {
   const tenantId = authorization.target.tenantId;
 
 
@@ -865,6 +885,8 @@ export async function getUnassignedSubjects(
   } catch (err: any) {
     return { success: false, data: [], error: err.message };
   }
+    }
+  );
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -877,10 +899,13 @@ export async function generateTermOfferingsFromYear(
   termId: string
 ): Promise<{
   success: boolean; count?: number; error?: string }> {
-  const authorization = await requireServerActionAuthorization({
+  return executeAuthorizedServerAction(
+    {
     permission: 'staff.allocations.manage',
     requestedTenantSlug: tenantSlug,
-  });
+  },
+    requireServerActionAuthorization,
+    async (authorization) => {
 
   const tenantId = authorization.target.tenantId;
 
@@ -933,6 +958,8 @@ export async function generateTermOfferingsFromYear(
   } catch (err: any) {
     return { success: false, error: err.message };
   }
+    }
+  );
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -951,10 +978,13 @@ export async function getTermOfferings(
     status?: string;
   } = {}
 ): Promise<{ success: boolean; data: TermOfferingRecord[]; error?: string }> {
-  const authorization = await requireServerActionAuthorization({
+  return executeAuthorizedServerAction(
+    {
     permission: 'staff.allocations.manage',
     requestedTenantSlug: tenantSlug,
-  });
+  },
+    requireServerActionAuthorization,
+    async (authorization) => {
   const tenantId = authorization.target.tenantId;
 
 
@@ -1003,6 +1033,8 @@ export async function getTermOfferings(
   } catch (err: any) {
     return { success: false, data: [], error: err.message };
   }
+    }
+  );
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -1023,10 +1055,13 @@ export async function updateTermOffering(
     override_overload?: boolean;
   }
 ): Promise<OfferingMutationResult> {
-  const authorization = await requireServerActionAuthorization({
+  return executeAuthorizedServerAction(
+    {
     permission: 'staff.allocations.manage',
     requestedTenantSlug: tenantSlug,
-  });
+  },
+    requireServerActionAuthorization,
+    async (authorization) => {
 
   const tenantId = authorization.target.tenantId;
 
@@ -1127,6 +1162,8 @@ export async function updateTermOffering(
   } catch (err: any) {
     return { success: false, error: err.message };
   }
+    }
+  );
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -1138,10 +1175,13 @@ export async function getTeacherTermWorkloadDetailed(
   teacherId: string,
   termId: string
 ): Promise<{ success: boolean; data?: { total_periods: number; offering_count: number; is_overloaded: boolean }; error?: string }> {
-  const authorization = await requireServerActionAuthorization({
+  return executeAuthorizedServerAction(
+    {
     permission: 'staff.allocations.manage',
     requestedTenantSlug: tenantSlug,
-  });
+  },
+    requireServerActionAuthorization,
+    async (authorization) => {
   const tenantId = authorization.target.tenantId;
 
   try {
@@ -1182,4 +1222,6 @@ export async function getTeacherTermWorkloadDetailed(
   } catch (err: any) {
     return { success: false, error: err.message };
   }
+    }
+  );
 }

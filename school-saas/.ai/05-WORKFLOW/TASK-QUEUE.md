@@ -105,3 +105,86 @@ Objective: establish a verified repository, governance, architecture, dependency
 - L1-01 remains OPEN. The current-main baseline report is stale and requires a new addendum; it must not be treated as a current CI or permission-count snapshot.
 - Both `.ai/` and `school-saas/.ai/` exist. Their README files match, but their task queues differ. The nested tree remains the working canonical location per its own README and governance instructions; root-tree deletion or migration is not authorized. Issue [#35](https://github.com/bock12/school-saas/issues/35) tracks inventory and owner disposition.
 - No Cohort 3D-3 or GRAD-001 implementation is authorized until Issue #31 acceptance criteria pass, CI/security gates are satisfied, and the supervisory gate is explicitly cleared.
+
+
+## Supervisory Addendum — TASK-0007 Phase 3D-2 Remediation Status (2026-12-21)
+
+**Verified main HEAD:** `5b62666be0b219d7c0822221da38b394cf5de311` (PR #42 merge commit).
+
+- PR [#42](https://github.com/bock12/school-saas/pull/42) merged to `main` on 2026-12-21. It added the dedicated `calendar.events.manage` permission and migration 060, removed privileged calendar read fallback/implicit seeding, and added authorization/tenant scoping/related-record checks across subject offering actions.
+- The merge was an explicit owner-authorized exception while behavioral authorization verification remained incomplete. This does **not** close Issue [#31](https://github.com/bock12/school-saas/issues/31) or clear the cohort gate.
+- Issue #31 remains OPEN. Draft PR [#43](https://github.com/bock12/school-saas/pull/43) tracks the next verification slice: injectable server-only authorization core, behavioral authorization cases, direct tests of the shared tenant-owned related-record validator, and strengthened calendar mutation contract checks.
+- PR #43 final observed head at this addendum: `ca3331732ecf93a8e374542f42bb5dbe29f029d9`. Dependency Review passed; CI and CodeQL are still running. Do not report typecheck/tests/build/CodeQL as passed for this head until the final workflow results are recorded.
+- Static review of migration `040_academic_calendar_events.sql` confirms tenant-scoped SELECT RLS and an admin-role management policy. This is code/schema evidence, not runtime two-tenant RLS verification.
+- No live database migration or direct live database test was executed during this remediation.
+- **Gate:** Cohort 3D-3 and GRAD-001 remain BLOCKED until Issue #31's complete behavioral and database verification, reports, and supervisory approval are complete.
+
+
+## Supervisory Addendum — TASK-0007 Phase 3D-2 Verification (2026-12-22)
+
+**Current main HEAD reviewed:** `a918d1c05e395a6140b48544287143896cdfc6f7` (canonical permission registry contains 70 permissions).  
+**PR #43 head:** `ab5605f58d649787c676c772f2a76afc32b54f7e`; draft and unmerged; one commit behind main. PR validation uses GitHub's synthetic merge ref against current main.
+
+- Calendar create/update now validate optional academic-year and term references against the authorization-resolved tenant in both PostgreSQL and authenticated Supabase paths. When both IDs are supplied, the term must belong to the selected academic year.
+- Added focused calendar-reference validator tests and wired them into `npm test`; added source-contract assertions for both adapters.
+- CI run #165 / `50940860924`: primary job passed typecheck, security tests, production dependency audit, and production build. CodeQL and Dependency Review passed. Vercel check passed.
+- The separate lint-baseline job failed with the established repository-wide baseline: 911 errors and 1,429 warnings. This matches the previously observed baseline and is not treated as a passing lint result.
+- PR #43 and Issue #31 were updated with this evidence and the remaining work.
+
+**Still open:** action-entry-point behavioral proof for every exported calendar/offering action; disposable PostgreSQL 17 tenant-isolation/RLS integration tests; safe review and possible addition of composite tenant foreign keys for calendar academic-year/term references; full merged-diff review against Phase 3D-2 acceptance criteria. The helper tests and static source contracts are not substitutes for those runtime proofs.
+
+**Gate:** Issue #31 remains OPEN. Cohort 3D-3 and GRAD-001 remain BLOCKED. PR #43 is not authorized to merge yet. No live database access, migration, or test was performed.
+
+
+## Supervisory Addendum — TASK-0007 Issue #31 continuation (2026-12-22)
+
+**Current main HEAD:** `7bd5a239d22e76ca05f641200e108d5dfdbcd58a`.  
+**PR #43 branch head at addendum:** `8e9dbdbe1c76642e73cd7f415e8e6ab21a633fcc` (draft; synchronized with main; compare reports 0 commits behind).  
+**Merge synchronization:** merge commit `54e4caabf3dd6e20b3e44b7f51b78968db676159` preserves current-main changes and the PR work. PR currently reports mergeable; checks are pending.
+
+### Reconciliation completed
+- Current main already contains `061_discipline_module.sql`. The PR's discipline permission-catalog migration was therefore renumbered to `062_discipline_permissions_catalog.sql`; the calendar tenant-integrity migration was renumbered to `063_academic_calendar_tenant_integrity.sql`. The calendar PostgreSQL integration test now applies migration 063. No duplicate migration sequence remains in the PR diff.
+- Reconciled the branch package test command with current-main theme and discipline tests while retaining all TASK-0007 security tests.
+- Restored the PR branch lockfile to PapaParse 5.7.1, matching `package.json` and the dependency remediation already merged in PR #42. Current main's lockfile had regressed to 5.7.0; the PR now carries the 5.7.1 lockfile correction.
+
+### Additional authorization and database verification
+- All 13 exported offering actions now route their protected operation through `executeAuthorizedServerAction`; the calendar create/update/delete actions use the same boundary. Source-contract tests require the wrapper to precede privileged PostgreSQL access for each in-scope action.
+- Existing dependency-injected authorization behavior tests verify unauthenticated, inactive, insufficient-permission, missing-tenant, forged-tenant, foreign-resource, and missing-resource denials do not invoke protected work. This is shared-boundary behavior plus action source-contract coverage; it is not represented as a direct invocation test of every exported action.
+- Added `calendar-rls-tenant-isolation.test.ts`, which applies the actual calendar RLS migration 040 and tenant-integrity migration 063 to a disposable PostgreSQL 17 database. It verifies tenant-scoped reads, same-tenant admin writes, foreign-tenant insert denial, cross-tenant update/delete isolation, teacher write denial, and tenant B isolation. Both calendar PostgreSQL tests require `TASK_0007_TEST_DATABASE_URL` to point to localhost/loopback; they do not fall back to `DATABASE_URL` or `.env.local`.
+- The existing calendar integrity test continues to verify migration rejection of pre-existing cross-tenant/mismatched references and the new composite foreign-key behavior.
+
+### Latest validation status
+- Earlier head `63d919c72f0b950243129f8ee9e3f1ff442c70e7`: CI primary job passed typecheck, security tests, production dependency audit and production build; CodeQL and Dependency Review passed. Separate lint baseline failed on the existing repository-wide lint backlog.
+- Newer changes (migration renumbering, branch sync, offering execution boundary, and PostgreSQL 17 RLS test) require fresh validation. Latest observed CI run: `50947241294` pending/in progress; CodeQL `50947241324` queued; Dependency Review `50947241299` queued.
+- No live database access, migration, or test was performed.
+
+**Decision:** Issue #31 remains OPEN pending fresh CI, final review of the merged diff, and confirmation that action-boundary evidence is sufficient for the acceptance criteria. Cohort 3D-3 and GRAD-001 remain BLOCKED. PR #43 remains draft and must not be merged until the gate is explicitly cleared.
+
+
+## Final verification update — 2026-12-22
+
+**PR #43 head:** `75b8238d27618ce1be6fa0868772110d3a50f835` (draft, mergeable, 0 commits behind current main).  
+**Current main:** `7bd5a239d22e76ca05f641200e108d5dfdbcd58a`.  
+**Merge synchronization commit:** `54e4caabf3dd6e20b3e44b7f51b78968db676159`.
+
+### Latest validation evidence
+- CI run `50948458409`: primary job PASS — TypeScript typecheck, full security test suite, PostgreSQL 17 integration tests, production dependency audit, and production build.
+- CodeQL run `50948458296`: PASS.
+- Dependency Review run `50948458330`: PASS.
+- Separate lint-baseline job: FAIL — 914 errors and 1,418 warnings across 2,332 problems. This is recorded as existing repository-wide lint debt; no lint rules were disabled or suppressed.
+- The PostgreSQL 17 RLS test applies the actual calendar RLS migration 040 and migration 063, with test helper functions matching production `get_user_tenant_id()` and `is_super_admin()` semantics. It proves tenant-scoped reads, same-tenant school-admin writes, foreign-tenant insert denial, cross-tenant update/delete isolation, teacher write denial, and tenant B isolation.
+- The migration-integrity test verifies cross-tenant and mismatched year/term references are rejected, and that the composite foreign keys preserve the intended delete behavior.
+- Database tests use only `TASK_0007_TEST_DATABASE_URL`, require localhost/loopback, and never fall back to `DATABASE_URL` or `.env.local`.
+
+### Final review findings
+- Calendar mutations use dedicated canonical `calendar.events.manage`, seeded by migration 060; calendar reads use the authenticated session client and existing tenant RLS.
+- All 13 exported subject-offering actions and all three calendar mutation actions use the shared `executeAuthorizedServerAction` boundary. Per-action source-contract tests require authorization before privileged PostgreSQL access. Dependency-injected behavior tests prove denied authorization does not invoke protected work, including the dedicated calendar permission. These tests exercise the shared production boundary and per-action structural contract; they do not claim direct invocation of every exported action.
+- Related offering IDs are checked against the trusted tenant through the closed-table, parameterized `assertTenantOwnedRecords` helper. Academic-year/term pairing and curriculum-version subject/year consistency are separately validated. Reads, joins, update/delete prechecks, and writes retain tenant predicates.
+- Migration sequence reconciled with current main: `061_discipline_module.sql`, `062_discipline_permissions_catalog.sql`, `063_academic_calendar_tenant_integrity.sql`.
+- Current canonical TypeScript permission registry has 70 permissions. The task charter's 46-permission count and the older control-state count of 47 are historical baselines; this verification branch adds no new TypeScript permission keys. The discipline permission seed migration aligns database catalog entries already present in current main.
+- PR branch lockfile resolves PapaParse 5.7.1, matching the manifest and the security remediation merged in PR #42.
+
+### Gate decision and remaining process
+- **Cohort 3D-3: NOT APPROVED yet.** Implementation and verification evidence are ready for owner review, but PR #43 has not been merged and Issue #31 remains open. The task gate will be cleared only after owner approval to merge, merge verification, and issue closure.
+- GRAD-001 remains blocked pending TASK-0007 and L1-01 gate completion.
+- No live database was accessed, migrated, or tested.
