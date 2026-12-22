@@ -447,7 +447,7 @@ test('historical assessment schemes and saved CASS mappings cannot be destructiv
   const actionsPath = path.join(process.cwd(), 'src/lib/actions/academics-hub.ts');
   const source = fs.readFileSync(actionsPath, 'utf8');
   assert.match(source, /is locked, has historical marks, or is assigned to exam sessions/);
-  assert.match(source, /FROM public\\.exam_sessions\\s+WHERE tenant_id/);
+  assert.match(source, /FROM public\.exam_sessions\s+WHERE tenant_id/);
   assert.match(source, /hasRecordedMarks && currentMappings\.length > 0/);
   assert.match(source, /Create a new assessment scheme revision to change its export mapping/);
 });
