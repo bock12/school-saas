@@ -962,7 +962,6 @@ export default function AssessmentRulesPage() {
                         <button
                           type="button"
                           onClick={() => removeComponent(comp.localKey)}
-                          disabled={form.components.length <= 1}
                           aria-label={`Remove ${comp.label}`}
                           className="p-2 rounded-lg border border-[hsl(var(--border))] text-rose-500 disabled:opacity-30 hover:bg-rose-500/10"
                         >
