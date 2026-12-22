@@ -41,7 +41,7 @@ function read(relativePath: string) {
 test('Phase 3D-2 Server Actions contain the canonical authorization boundary', () => {
   for (const relativePath of ACTIONS) {
     const source = read(relativePath);
-    if (relativePath === 'src/app/actions/academic-calendar.ts') {
+    if (relativePath === 'src/app/actions/academic-calendar.ts' || relativePath === 'src/lib/actions/offerings.ts') {
       assert.match(
         source,
         /executeAuthorizedServerAction\([\s\S]*?requireServerActionAuthorization/,
@@ -77,17 +77,21 @@ test('Phase 3D-2 mutation and student read actions authorize before privileged D
         relativePath === 'src/lib/actions/examinations.ts' ||
         relativePath === 'src/lib/actions/graduation.ts' ||
         relativePath === 'src/lib/actions/offerings.ts';
+      const actionBoundaryPattern =
+        relativePath === 'src/lib/actions/offerings.ts'
+          ? /executeAuthorizedServerAction\\([\\s\\S]*?requireServerActionAuthorization/
+          : GUARD_PATTERN;
       if (requiresEveryFunction) {
         assert.match(
           body,
-          GUARD_PATTERN,
+          actionBoundaryPattern,
           `${relativePath}:${fnName} must invoke canonical authorization before any read or mutation`,
         );
-      } else if (!GUARD_PATTERN.test(body)) {
+      } else if (!actionBoundaryPattern.test(body)) {
         continue;
       }
 
-      const authMatch = GUARD_PATTERN.exec(body);
+      const authMatch = actionBoundaryPattern.exec(body);
       const authIndex = authMatch ? authMatch.index : -1;
       const privilegedIndexes = [
         body.indexOf('getPgPool('),
