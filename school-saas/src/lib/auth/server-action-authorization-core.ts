@@ -41,6 +41,19 @@ export type ServerActionAuthorizationResult =
   | ServerActionAuthorizationSuccess
   | ServerActionAuthorizationFailure;
 
+/**
+ * Shared execution boundary used by exported Server Actions: authorization
+ * must resolve successfully before the protected operation callback can run.
+ */
+export async function executeAuthorizedServerAction<T>(
+  options: ServerActionAuthorizationOptions,
+  authorize: (options: ServerActionAuthorizationOptions) => Promise<ServerActionAuthorizationSuccess>,
+  protectedOperation: (authorization: ServerActionAuthorizationSuccess) => Promise<T>,
+): Promise<T> {
+  const authorization = await authorize(options);
+  return protectedOperation(authorization);
+}
+
 export interface ServerActionAuthorizationDependencies {
   resolveAuthorizationContext: typeof resolveAuthorizationContext;
   resolveTrustedTenantTarget: typeof resolveTrustedTenantTarget;
