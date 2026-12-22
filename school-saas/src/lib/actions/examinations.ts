@@ -1645,15 +1645,21 @@ export async function updateExamMark(
     let pIdx = 1;
 
     if (payload.ca_score !== undefined) {
-      if (payload.ca_score !== null && (!Number.isFinite(Number(payload.ca_score)) || Number(payload.ca_score) < 0)) {
-        return { success: false, error: 'CA score must be zero or greater.' };
+      if (
+        payload.ca_score !== null &&
+        (!Number.isFinite(Number(payload.ca_score)) || Number(payload.ca_score) < 0 || Number(payload.ca_score) > 30)
+      ) {
+        return { success: false, error: 'Legacy aggregate CA score must be between 0 and 30.' };
       }
       sets.push(`ca_score = $${pIdx++}`);
       params.push(payload.ca_score);
     }
     if (payload.exam_score !== undefined) {
-      if (payload.exam_score !== null && (!Number.isFinite(Number(payload.exam_score)) || Number(payload.exam_score) < 0)) {
-        return { success: false, error: 'Exam score must be zero or greater.' };
+      if (
+        payload.exam_score !== null &&
+        (!Number.isFinite(Number(payload.exam_score)) || Number(payload.exam_score) < 0 || Number(payload.exam_score) > 70)
+      ) {
+        return { success: false, error: 'Legacy aggregate exam score must be between 0 and 70.' };
       }
       sets.push(`exam_score = $${pIdx++}`);
       params.push(payload.exam_score);
