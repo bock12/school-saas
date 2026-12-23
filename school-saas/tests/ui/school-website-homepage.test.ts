@@ -17,14 +17,23 @@ const ABOUT_COMPONENT_PATH = path.join(
   ROOT,
   'src/components/school-site/SchoolAboutPage.tsx'
 );
+const ACADEMICS_COMPONENT_PATH = path.join(
+  ROOT,
+  'src/components/school-site/SchoolAcademicsPage.tsx'
+);
 const HOMEPAGE_PATH = path.join(ROOT, 'src/app/[tenant]/page.tsx');
 const ABOUT_PAGE_PATH = path.join(ROOT, 'src/app/[tenant]/about/page.tsx');
+const ACADEMICS_PAGE_PATH = path.join(
+  ROOT,
+  'src/app/[tenant]/academics/page.tsx'
+);
 
-test('individual school homepage and about page use verified local image assets only', () => {
+test('individual school website pages use verified local image assets only', () => {
   const combinedSource = [
     fs.readFileSync(CHROME_PATH, 'utf8'),
     fs.readFileSync(HOMEPAGE_COMPONENT_PATH, 'utf8'),
     fs.readFileSync(ABOUT_COMPONENT_PATH, 'utf8'),
+    fs.readFileSync(ACADEMICS_COMPONENT_PATH, 'utf8'),
   ].join('\n');
 
   const assetMatches = [
@@ -62,10 +71,11 @@ test('individual school homepage and about page use verified local image assets 
   );
 });
 
-test('individual school homepage and about page include all layout sections, full-width padding, and wiring', () => {
+test('individual school homepage, about, and academics pages include all layout sections, full-width padding, and wiring', () => {
   const chromeSource = fs.readFileSync(CHROME_PATH, 'utf8');
   const homepageSource = fs.readFileSync(HOMEPAGE_COMPONENT_PATH, 'utf8');
   const aboutSource = fs.readFileSync(ABOUT_COMPONENT_PATH, 'utf8');
+  const academicsSource = fs.readFileSync(ACADEMICS_COMPONENT_PATH, 'utf8');
   const combined = `${chromeSource}\n${homepageSource}`;
 
   const requiredHomepageLabels = [
@@ -117,7 +127,32 @@ test('individual school homepage and about page include all layout sections, ful
     );
   }
 
-  for (const fileText of [chromeSource, homepageSource, aboutSource]) {
+  const requiredAcademicsLabels = [
+    'Curriculum, Departments &amp; Academic Excellence',
+    'Academic Pathways',
+    'Junior Secondary',
+    'Senior Sciences',
+    'Arts & Commercial',
+    'Academic Departments',
+    'How We Support Every Learner',
+    'Key Academic Dates',
+    'View Full Calendar',
+    'Contact Academic Office',
+  ];
+
+  for (const label of requiredAcademicsLabels) {
+    assert.ok(
+      academicsSource.includes(label),
+      `Expected school Academics page section/label: ${label}`
+    );
+  }
+
+  for (const fileText of [
+    chromeSource,
+    homepageSource,
+    aboutSource,
+    academicsSource,
+  ]) {
     assert.ok(
       fileText.includes('xl:px-16 2xl:px-20'),
       'Expected full-width responsive padding matching main landing page'
@@ -142,6 +177,16 @@ test('individual school homepage and about page include all layout sections, ful
   assert.ok(
     aboutPageSource.includes('getPublicSchoolCalendarHighlights'),
     'Tenant about page should load public published calendar highlights safely'
+  );
+
+  const academicsPageSource = fs.readFileSync(ACADEMICS_PAGE_PATH, 'utf8');
+  assert.ok(
+    academicsPageSource.includes('SchoolAcademicsPage'),
+    'Tenant academics page should render SchoolAcademicsPage for individual schools'
+  );
+  assert.ok(
+    academicsPageSource.includes('getPublicAcademicOverview'),
+    'Tenant academics page should load public departments and subjects safely'
   );
 });
 

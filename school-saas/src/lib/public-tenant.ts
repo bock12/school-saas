@@ -131,3 +131,117 @@ export async function getPublicSchoolCalendarHighlights(
   }
 }
 
+export type PublicAcademicDepartment = {
+  id: string;
+  name: string;
+  code: string | null;
+  description: string | null;
+  subjects: Array<{
+    id: string;
+    name: string;
+    code: string | null;
+    is_elective: boolean;
+  }>;
+};
+
+export async function getPublicAcademicOverview(
+  tenantId: string
+): Promise<PublicAcademicDepartment[]> {
+  const pool = getPgPool();
+  if (pool) {
+    try {
+      const deptResult = await pool.query(
+        `SELECT id, name, code, description
+         FROM public.departments
+         WHERE tenant_id = $1
+           AND COALESCE(is_active, true) = true
+         ORDER BY name ASC
+         LIMIT 24`,
+        [tenantId]
+      );
+      if (deptResult.rows.length === 0) return [];
+
+      const subjectResult = await pool.query(
+        `SELECT id, department_id, name, code, COALESCE(is_elective, false) AS is_elective
+         FROM public.subjects
+         WHERE tenant_id = $1
+           AND department_id IS NOT NULL
+         ORDER BY name ASC
+         LIMIT 200`,
+        [tenantId]
+      );
+
+      const subjectsByDept = new Map<
+        string,
+        PublicAcademicDepartment['subjects']
+      >();
+      for (const row of subjectResult.rows) {
+        const list = subjectsByDept.get(row.department_id) ?? [];
+        list.push({
+          id: row.id,
+          name: row.name,
+          code: row.code ?? null,
+          is_elective: Boolean(row.is_elective),
+        });
+        subjectsByDept.set(row.department_id, list);
+      }
+
+      return deptResult.rows.map((dept) => ({
+        id: dept.id,
+        name: dept.name,
+        code: dept.code ?? null,
+        description: dept.description ?? null,
+        subjects: subjectsByDept.get(dept.id) ?? [],
+      }));
+    } catch {
+      // Fallback safely if optional academic columns or tables are not initialized yet
+    }
+  }
+
+  try {
+    const supabase = await createClient();
+    const { data: depts, error: deptError } = await supabase
+      .from('departments')
+      .select('id,name,description')
+      .eq('tenant_id', tenantId)
+      .order('name', { ascending: true })
+      .limit(24);
+    if (deptError || !depts || depts.length === 0) return [];
+
+    const { data: subjects } = await supabase
+      .from('subjects')
+      .select('id,department_id,name,code,is_elective')
+      .eq('tenant_id', tenantId)
+      .not('department_id', 'is', null)
+      .order('name', { ascending: true })
+      .limit(200);
+
+    const subjectsByDept = new Map<
+      string,
+      PublicAcademicDepartment['subjects']
+    >();
+    for (const row of subjects || []) {
+      const deptId = row.department_id as string;
+      const list = subjectsByDept.get(deptId) ?? [];
+      list.push({
+        id: row.id as string,
+        name: row.name as string,
+        code: (row.code as string | null) ?? null,
+        is_elective: Boolean(row.is_elective),
+      });
+      subjectsByDept.set(deptId, list);
+    }
+
+    return depts.map((dept) => ({
+      id: dept.id as string,
+      name: dept.name as string,
+      code: null,
+      description: (dept.description as string | null) ?? null,
+      subjects: subjectsByDept.get(dept.id as string) ?? [],
+    }));
+  } catch {
+    return [];
+  }
+}
+
+
