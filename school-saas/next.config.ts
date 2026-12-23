@@ -46,6 +46,7 @@ const nextConfig: NextConfig = {
     root: turbopackRoot,
   },
   experimental: {
+    reactDebugChannel: false,
     serverActions: {
       bodySizeLimit: '10mb',
     },

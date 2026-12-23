@@ -71,3 +71,63 @@ export async function getPublicTenantChildren(parentId: string): Promise<PublicT
     .order('name');
   return (data || []) as PublicTenant[];
 }
+
+export type PublicCalendarEvent = {
+  id: string;
+  title: string;
+  description: string | null;
+  category: string;
+  start_date: string;
+  end_date: string;
+  start_time: string | null;
+  end_time: string | null;
+  is_all_day: boolean;
+  location: string | null;
+};
+
+export async function getPublicSchoolCalendarHighlights(
+  tenantId: string,
+  limit = 12
+): Promise<PublicCalendarEvent[]> {
+  const pool = getPgPool();
+  if (pool) {
+    try {
+      const result = await pool.query(
+        `SELECT id, title, description, category,
+                start_date::text AS start_date,
+                end_date::text AS end_date,
+                start_time::text AS start_time,
+                end_time::text AS end_time,
+                COALESCE(is_all_day, true) AS is_all_day,
+                location
+         FROM public.academic_calendar_events
+         WHERE tenant_id = $1
+           AND COALESCE(is_published, true) = true
+           AND COALESCE(audience, 'all') = 'all'
+         ORDER BY start_date DESC
+         LIMIT $2`,
+        [tenantId, limit]
+      );
+      return result.rows as PublicCalendarEvent[];
+    } catch {
+      // Fallback safely when table hasn't been initialized yet or pool is unavailable
+    }
+  }
+
+  try {
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from('academic_calendar_events')
+      .select('id,title,description,category,start_date,end_date,start_time,end_time,is_all_day,location')
+      .eq('tenant_id', tenantId)
+      .eq('is_published', true)
+      .eq('audience', 'all')
+      .order('start_date', { ascending: false })
+      .limit(limit);
+    if (error || !data) return [];
+    return data as PublicCalendarEvent[];
+  } catch {
+    return [];
+  }
+}
+

@@ -1,44 +1,200 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { ArrowRight, Building2, CalendarDays, CheckCircle2, ChevronRight, GraduationCap, LogIn, MapPin, School, Sparkles, Users } from 'lucide-react';
-import { getPublicTenant, getPublicTenantChildren } from '@/lib/public-tenant';
+import { ArrowRight, ChevronRight, LogIn, MapPin, Sparkles } from 'lucide-react';
+import {
+  getPublicSchoolCalendarHighlights,
+  getPublicTenant,
+  getPublicTenantChildren,
+} from '@/lib/public-tenant';
 import { PublicSiteShell } from '@/components/public-site/public-site-shell';
+import { SchoolWebsiteHomepage } from '@/components/school-site/SchoolWebsiteHomepage';
 import { tenantPath } from '@/lib/tenant-url';
 
 export const dynamic = 'force-dynamic';
 
-export default async function PublicTenantLanding({ params }: { params: Promise<{ tenant: string }> }) {
+export default async function PublicTenantLanding({
+  params,
+}: {
+  params: Promise<{ tenant: string }>;
+}) {
   const tenant = await getPublicTenant((await params).tenant);
   if (!tenant) return notFound();
 
-  const accent = tenant.primary_color || '#6366f1';
   const isOrganization = tenant.type === 'organization';
-  const children = isOrganization ? await getPublicTenantChildren(tenant.id) : [];
+  if (!isOrganization) {
+    const calendarEvents = await getPublicSchoolCalendarHighlights(tenant.id);
+    return (
+      <SchoolWebsiteHomepage tenant={tenant} calendarEvents={calendarEvents} />
+    );
+  }
+
+  const accent = tenant.primary_color || '#6366f1';
+  const children = await getPublicTenantChildren(tenant.id);
   const location = [tenant.city, tenant.country].filter(Boolean).join(', ');
 
   return (
     <PublicSiteShell tenant={tenant}>
       <main>
         <section className="relative overflow-hidden border-b border-[hsl(var(--border))]">
-          <div className="absolute inset-0" style={{ background: `radial-gradient(ellipse 75% 70% at 60% -10%, ${accent}28, transparent 70%)` }} />
+          <div
+            className="absolute inset-0"
+            style={{
+              background: `radial-gradient(ellipse 75% 70% at 60% -10%, ${accent}28, transparent 70%)`,
+            }}
+          />
           <div className="relative mx-auto grid max-w-7xl items-center gap-12 px-4 py-20 sm:px-6 sm:py-28 lg:grid-cols-[1.15fr_0.85fr]">
             <div>
-              <div className="mb-6 inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-[11px] font-black uppercase tracking-wider" style={{ color: accent, background: `${accent}12`, borderColor: `${accent}35` }}><Sparkles className="h-3.5 w-3.5" /> {isOrganization ? 'Educational organization' : 'Official school website'}</div>
-              <h1 className="max-w-3xl text-4xl font-black tracking-tight sm:text-6xl">Welcome to {tenant.name}</h1>
-              <p className="mt-6 max-w-2xl text-base leading-relaxed text-[hsl(var(--text-secondary))] sm:text-lg">{isOrganization ? `Explore ${tenant.name}'s family of schools and campuses, united by a shared commitment to excellent learning and thriving communities.` : `${tenant.name} is a welcoming learning community where every learner is supported to grow in knowledge, confidence, and character.`}</p>
-              <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-                {!isOrganization && <Link href={tenantPath(tenant.slug, '/apply')} className="flex items-center justify-center gap-2 rounded-2xl px-6 py-3.5 text-sm font-black text-white shadow-xl" style={{ background: accent }}><GraduationCap className="h-4 w-4" /> Apply for admission <ArrowRight className="h-4 w-4" /></Link>}
-                <Link href={tenantPath(tenant.slug, isOrganization ? '/about' : '/academics')} className="flex items-center justify-center gap-2 rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] px-6 py-3.5 text-sm font-bold hover:bg-[hsl(var(--bg-tertiary))]">Explore {isOrganization ? 'our organization' : 'our learning'} <ArrowRight className="h-4 w-4" /></Link>
+              <div
+                className="mb-6 inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-[11px] font-black uppercase tracking-wider"
+                style={{
+                  color: accent,
+                  background: `${accent}12`,
+                  borderColor: `${accent}35`,
+                }}
+              >
+                <Sparkles className="h-3.5 w-3.5" /> Educational organization
               </div>
-              {location && <p className="mt-6 flex items-center gap-2 text-xs text-[hsl(var(--text-tertiary))]"><MapPin className="h-3.5 w-3.5" style={{ color: accent }} /> {location}</p>}
+              <h1 className="max-w-3xl text-4xl font-black tracking-tight sm:text-6xl">
+                Welcome to {tenant.name}
+              </h1>
+              <p className="mt-6 max-w-2xl text-base leading-relaxed text-[hsl(var(--text-secondary))] sm:text-lg">
+                Explore {tenant.name}&apos;s family of schools and campuses, united
+                by a shared commitment to excellent learning and thriving communities.
+              </p>
+              <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+                <Link
+                  href={tenantPath(tenant.slug, '/about')}
+                  className="flex items-center justify-center gap-2 rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] px-6 py-3.5 text-sm font-bold hover:bg-[hsl(var(--bg-tertiary))]"
+                >
+                  Explore our organization <ArrowRight className="h-4 w-4" />
+                </Link>
+              </div>
+              {location && (
+                <p className="mt-6 flex items-center gap-2 text-xs text-[hsl(var(--text-tertiary))]">
+                  <MapPin className="h-3.5 w-3.5" style={{ color: accent }} />{' '}
+                  {location}
+                </p>
+              )}
             </div>
-            <div className="relative hidden lg:block"><div className="absolute -inset-5 rounded-[2rem] opacity-20 blur-2xl" style={{ background: accent }} /><div className="relative rounded-[2rem] border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary)/0.9)] p-7 shadow-2xl"><div className="flex items-center gap-4 border-b border-[hsl(var(--border))] pb-6">{tenant.logo_url ? <img src={tenant.logo_url} alt="" className="h-16 w-16 rounded-2xl object-cover" /> : <div className="flex h-16 w-16 items-center justify-center rounded-2xl text-xl font-black text-white" style={{ background: accent }}>{tenant.name.slice(0, 2).toUpperCase()}</div>}<div><p className="text-xs font-bold uppercase tracking-wider" style={{ color: accent }}>{isOrganization ? 'Organization hub' : 'School community'}</p><p className="mt-1 text-lg font-black">Your next chapter starts here.</p></div></div><div className="grid gap-4 pt-6">{[['Learning', 'Purposeful teaching and real opportunity'], ['Community', 'A safe place to belong and contribute'], ['Support', 'People who know and encourage you']].map(([title, text]) => <div key={title} className="flex gap-3"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" style={{ color: accent }} /><div><p className="text-sm font-black">{title}</p><p className="mt-0.5 text-xs text-[hsl(var(--text-secondary))]">{text}</p></div></div>)}</div></div></div>
           </div>
         </section>
 
-        {isOrganization ? <section className="bg-[hsl(var(--bg-secondary))] py-16 sm:py-20"><div className="mx-auto max-w-7xl px-4 sm:px-6"><div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><div><p className="text-xs font-black uppercase tracking-wider" style={{ color: accent }}>One organization, many opportunities</p><h2 className="mt-2 text-3xl font-black">Our schools & campuses</h2><p className="mt-2 text-sm text-[hsl(var(--text-secondary))]">Choose a campus to view its dedicated website, admissions information, and portal.</p></div><span className="self-start rounded-full border border-[hsl(var(--border))] px-3 py-1.5 text-xs font-bold text-[hsl(var(--text-secondary))]">{children.length} {children.length === 1 ? 'campus' : 'campuses'}</span></div>{children.length ? <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">{children.map(child => <div key={child.id} className="glass-card flex flex-col rounded-2xl border border-[hsl(var(--border))] p-5"><div className="flex items-center gap-3">{child.logo_url ? <img src={child.logo_url} alt="" className="h-12 w-12 rounded-xl object-cover" /> : <div className="flex h-12 w-12 items-center justify-center rounded-xl text-sm font-black text-white" style={{ background: child.primary_color || accent }}>{child.name.slice(0, 2).toUpperCase()}</div>}<div className="min-w-0"><h3 className="truncate text-sm font-black">{child.name}</h3><p className="text-[10px] uppercase tracking-wider text-[hsl(var(--text-tertiary))]">{child.type === 'campus' ? 'Campus' : 'Member school'}</p></div></div><p className="mt-5 flex-1 text-xs text-[hsl(var(--text-secondary))]">{[child.city, child.country].filter(Boolean).join(', ') || 'Explore this member institution and its opportunities.'}</p><Link href={tenantPath(tenant.slug, `/campuses/${child.slug}`)} className="mt-5 flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-black text-white" style={{ background: child.primary_color || accent }}>Visit campus website <ChevronRight className="h-3.5 w-3.5" /></Link></div>)}</div> : <div className="mt-10 rounded-2xl border border-dashed border-[hsl(var(--border))] p-10 text-center text-sm text-[hsl(var(--text-secondary))]">Campuses will appear here once they are added by the organization administrator.</div>}</div></section> : <section className="border-b border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] py-14 sm:py-16"><div className="mx-auto max-w-7xl px-4 sm:px-6"><div className="grid gap-5 sm:grid-cols-3">{[[School, 'A complete school experience', 'Rigorous learning, enrichment, wellbeing, and opportunities for every stage.'], [Users, 'A connected community', 'Families and educators working together so learners can thrive.'], [CalendarDays, 'Stay involved', 'Keep up with admissions, events, news, and everything happening at school.']].map(([Icon, title, text]) => <div key={String(title)} className="glass-card rounded-2xl border border-[hsl(var(--border))] p-6"><Icon className="mb-5 h-6 w-6" style={{ color: accent }} /><h2 className="text-base font-black">{title as string}</h2><p className="mt-2 text-sm leading-relaxed text-[hsl(var(--text-secondary))]">{text as string}</p></div>)}</div></div></section>}
+        <section className="bg-[hsl(var(--bg-secondary))] py-16 sm:py-20">
+          <div className="mx-auto max-w-7xl px-4 sm:px-6">
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+              <div>
+                <p
+                  className="text-xs font-black uppercase tracking-wider"
+                  style={{ color: accent }}
+                >
+                  One organization, many opportunities
+                </p>
+                <h2 className="mt-2 text-3xl font-black">
+                  Our schools &amp; campuses
+                </h2>
+                <p className="mt-2 text-sm text-[hsl(var(--text-secondary))]">
+                  Choose a campus to view its dedicated website, admissions
+                  information, and portal.
+                </p>
+              </div>
+              <span className="self-start rounded-full border border-[hsl(var(--border))] px-3 py-1.5 text-xs font-bold text-[hsl(var(--text-secondary))]">
+                {children.length} {children.length === 1 ? 'campus' : 'campuses'}
+              </span>
+            </div>
+            {children.length ? (
+              <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                {children.map((child) => (
+                  <div
+                    key={child.id}
+                    className="glass-card flex flex-col rounded-2xl border border-[hsl(var(--border))] p-5"
+                  >
+                    <div className="flex items-center gap-3">
+                      {child.logo_url ? (
+                        <img
+                          src={child.logo_url}
+                          alt=""
+                          className="h-12 w-12 rounded-xl object-cover"
+                        />
+                      ) : (
+                        <div
+                          className="flex h-12 w-12 items-center justify-center rounded-xl text-sm font-black text-white"
+                          style={{ background: child.primary_color || accent }}
+                        >
+                          {child.name.slice(0, 2).toUpperCase()}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <h3 className="truncate text-sm font-black">
+                          {child.name}
+                        </h3>
+                        <p className="text-[10px] uppercase tracking-wider text-[hsl(var(--text-tertiary))]">
+                          {child.type === 'campus' ? 'Campus' : 'Member school'}
+                        </p>
+                      </div>
+                    </div>
+                    <p className="mt-5 flex-1 text-xs text-[hsl(var(--text-secondary))]">
+                      {[child.city, child.country].filter(Boolean).join(', ') ||
+                        'Explore this member institution and its opportunities.'}
+                    </p>
+                    <Link
+                      href={tenantPath(tenant.slug, `/campuses/${child.slug}`)}
+                      className="mt-5 flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-black text-white"
+                      style={{ background: child.primary_color || accent }}
+                    >
+                      Visit campus website{' '}
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </Link>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="mt-10 rounded-2xl border border-dashed border-[hsl(var(--border))] p-10 text-center text-sm text-[hsl(var(--text-secondary))]">
+                Campuses will appear here once they are added by the organization
+                administrator.
+              </div>
+            )}
+          </div>
+        </section>
 
-        <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-20"><div className="flex flex-col justify-between gap-6 rounded-3xl border border-[hsl(var(--border))] p-8 sm:flex-row sm:items-center sm:p-10" style={{ background: `linear-gradient(135deg, ${accent}12, transparent)` }}><div><p className="text-xs font-black uppercase tracking-wider" style={{ color: accent }}>Ready to connect?</p><h2 className="mt-2 text-2xl font-black">Find the information you need</h2><p className="mt-2 text-sm text-[hsl(var(--text-secondary))]">Explore the website or access the secure portal for your school community.</p></div><div className="flex flex-col gap-3 sm:flex-row"><Link href={tenantPath(tenant.slug, '/news')} className="flex items-center justify-center gap-2 rounded-xl border border-[hsl(var(--border))] px-4 py-2.5 text-xs font-bold hover:bg-[hsl(var(--bg-tertiary))]">News & events <ArrowRight className="h-3.5 w-3.5" /></Link><Link href={tenantPath(tenant.slug, '/login')} className="flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-black text-white" style={{ background: accent }}><LogIn className="h-3.5 w-3.5" /> Portal login</Link></div></div></section>
+        <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-20">
+          <div
+            className="flex flex-col justify-between gap-6 rounded-3xl border border-[hsl(var(--border))] p-8 sm:flex-row sm:items-center sm:p-10"
+            style={{
+              background: `linear-gradient(135deg, ${accent}12, transparent)`,
+            }}
+          >
+            <div>
+              <p
+                className="text-xs font-black uppercase tracking-wider"
+                style={{ color: accent }}
+              >
+                Ready to connect?
+              </p>
+              <h2 className="mt-2 text-2xl font-black">
+                Find the information you need
+              </h2>
+              <p className="mt-2 text-sm text-[hsl(var(--text-secondary))]">
+                Explore the website or access the secure portal for your school
+                community.
+              </p>
+            </div>
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <Link
+                href={tenantPath(tenant.slug, '/news')}
+                className="flex items-center justify-center gap-2 rounded-xl border border-[hsl(var(--border))] px-4 py-2.5 text-xs font-bold hover:bg-[hsl(var(--bg-tertiary))]"
+              >
+                News &amp; events <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+              <Link
+                href={tenantPath(tenant.slug, '/login')}
+                className="flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-black text-white"
+                style={{ background: accent }}
+              >
+                <LogIn className="h-3.5 w-3.5" /> Portal login
+              </Link>
+            </div>
+          </div>
+        </section>
       </main>
     </PublicSiteShell>
   );
