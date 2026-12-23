@@ -33,6 +33,10 @@ const NEWS_COMPONENT_PATH = path.join(
   ROOT,
   'src/components/school-site/SchoolNewsPage.tsx'
 );
+const CONTACT_COMPONENT_PATH = path.join(
+  ROOT,
+  'src/components/school-site/SchoolContactPage.tsx'
+);
 const HOMEPAGE_PATH = path.join(ROOT, 'src/app/[tenant]/page.tsx');
 const ABOUT_PAGE_PATH = path.join(ROOT, 'src/app/[tenant]/about/page.tsx');
 const ACADEMICS_PAGE_PATH = path.join(
@@ -48,6 +52,10 @@ const STUDENT_LIFE_PAGE_PATH = path.join(
   'src/app/[tenant]/student-life/page.tsx'
 );
 const NEWS_PAGE_PATH = path.join(ROOT, 'src/app/[tenant]/news/page.tsx');
+const CONTACT_PAGE_PATH = path.join(
+  ROOT,
+  'src/app/[tenant]/contact/page.tsx'
+);
 
 test('individual school website pages use verified local image assets only', () => {
   const combinedSource = [
@@ -58,6 +66,7 @@ test('individual school website pages use verified local image assets only', () 
     fs.readFileSync(ADMISSIONS_COMPONENT_PATH, 'utf8'),
     fs.readFileSync(STUDENT_LIFE_COMPONENT_PATH, 'utf8'),
     fs.readFileSync(NEWS_COMPONENT_PATH, 'utf8'),
+    fs.readFileSync(CONTACT_COMPONENT_PATH, 'utf8'),
   ].join('\n');
 
   const assetMatches = [
@@ -95,7 +104,7 @@ test('individual school website pages use verified local image assets only', () 
   );
 });
 
-test('individual school homepage, about, academics, admissions, student life, and news pages include all layout sections, full-width padding, and wiring', () => {
+test('individual school homepage, about, academics, admissions, student life, news, and contact pages include all layout sections, full-width padding, and wiring', () => {
   const chromeSource = fs.readFileSync(CHROME_PATH, 'utf8');
   const homepageSource = fs.readFileSync(HOMEPAGE_COMPONENT_PATH, 'utf8');
   const aboutSource = fs.readFileSync(ABOUT_COMPONENT_PATH, 'utf8');
@@ -103,6 +112,7 @@ test('individual school homepage, about, academics, admissions, student life, an
   const admissionsSource = fs.readFileSync(ADMISSIONS_COMPONENT_PATH, 'utf8');
   const studentLifeSource = fs.readFileSync(STUDENT_LIFE_COMPONENT_PATH, 'utf8');
   const newsSource = fs.readFileSync(NEWS_COMPONENT_PATH, 'utf8');
+  const contactSource = fs.readFileSync(CONTACT_COMPONENT_PATH, 'utf8');
   const combined = `${chromeSource}\n${homepageSource}`;
 
   const requiredHomepageLabels = [
@@ -249,6 +259,33 @@ test('individual school homepage, about, academics, admissions, student life, an
     );
   }
 
+  const requiredContactLabels = [
+    'Get in Touch with Us',
+    'Contact Information',
+    'Our Campus Address',
+    'Phone Numbers',
+    'Email Addresses',
+    'School Working Hours',
+    'Specific Office Contacts',
+    'Admissions Office',
+    'Principal&apos;s Office',
+    'Accounts &amp; Bursary',
+    'Send Us an Inquiry',
+    'Inquiry Type',
+    'Submit Message',
+    'Find Our Campus on the Map',
+    'Have Quick Questions?',
+    'Visit FAQ Page',
+    'Download School Prospectus',
+  ];
+
+  for (const label of requiredContactLabels) {
+    assert.ok(
+      contactSource.includes(label),
+      `Expected school Contact Us page section/label: ${label}`
+    );
+  }
+
   for (const fileText of [
     chromeSource,
     homepageSource,
@@ -257,6 +294,7 @@ test('individual school homepage, about, academics, admissions, student life, an
     admissionsSource,
     studentLifeSource,
     newsSource,
+    contactSource,
   ]) {
     assert.ok(
       fileText.includes('xl:px-16 2xl:px-20'),
@@ -292,6 +330,12 @@ test('individual school homepage, about, academics, admissions, student life, an
       newsSource.includes('text-base sm:text-sm') &&
       newsSource.includes('overflow-x-auto pb-1 lg:pb-0 lg:flex-wrap'),
     'Expected responsive News & Events filter strip, non-cramped cards, and zoom-safe inputs'
+  );
+  assert.ok(
+    contactSource.includes('grid-cols-1 sm:grid-cols-2') &&
+      contactSource.includes('text-base sm:text-sm') &&
+      contactSource.includes('submitSchoolInquiry'),
+    'Expected responsive Contact Us grid, zoom-safe inputs, and inquiry submission wiring'
   );
 
   const homePageSource = fs.readFileSync(HOMEPAGE_PATH, 'utf8');
@@ -355,6 +399,16 @@ test('individual school homepage, about, academics, admissions, student life, an
   assert.ok(
     newsPageSource.includes('getPublicSchoolCalendarHighlights'),
     'Tenant news page should load public published calendar highlights safely'
+  );
+
+  const contactPageSource = fs.readFileSync(CONTACT_PAGE_PATH, 'utf8');
+  assert.ok(
+    contactPageSource.includes('SchoolContactPage'),
+    'Tenant contact page should render SchoolContactPage for individual schools'
+  );
+  assert.ok(
+    contactPageSource.includes('getPublicSchoolCalendarHighlights'),
+    'Tenant contact page should load public published calendar highlights safely'
   );
 });
 

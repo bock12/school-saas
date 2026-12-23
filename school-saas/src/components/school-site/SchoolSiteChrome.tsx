@@ -240,6 +240,7 @@ export function SchoolSiteChrome({
   const applyHref = tenantPath(tenant.slug, '/apply');
   const statusHref = tenantPath(tenant.slug, '/apply/status');
   const newsHref = tenantPath(tenant.slug, '/news');
+  const contactHref = tenantPath(tenant.slug, '/contact');
 
   const navMenus: Array<{
     key: 'about' | 'academics' | 'admissions' | 'student-life' | 'news';
@@ -542,13 +543,16 @@ export function SchoolSiteChrome({
               );
             })}
 
-            <button
-              type="button"
-              onClick={() => openContactModal()}
-              className="py-1.5 text-[#1E293B] hover:text-[#0A224E] whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            <Link
+              href={contactHref}
+              className={`py-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                activeNav === 'contact'
+                  ? 'font-semibold text-[#B47D12] border-b-[2.5px] border-[#F5B82E]'
+                  : 'text-[#1E293B] hover:text-[#0A224E]'
+              }`}
             >
               Contact
-            </button>
+            </Link>
           </nav>
 
           <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
@@ -659,14 +663,18 @@ export function SchoolSiteChrome({
                 <span>News &amp; Events</span>
                 <ChevronRight className="h-4 w-4 text-slate-400" />
               </Link>
-              <button
-                type="button"
-                onClick={() => openContactModal()}
-                className="flex min-h-[44px] w-full items-center justify-between rounded-lg px-3.5 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              <Link
+                href={contactHref}
+                onClick={() => setMobileMenuOpen(false)}
+                className={`flex min-h-[44px] items-center justify-between rounded-lg px-3.5 py-2.5 text-sm font-medium ${
+                  activeNav === 'contact'
+                    ? 'font-semibold text-[#0A224E] bg-[#F5B82E]/15'
+                    : 'text-slate-700 hover:bg-slate-50'
+                }`}
               >
                 <span>Contact the School</span>
                 <Mail className="h-4 w-4 text-slate-400" />
-              </button>
+              </Link>
             </div>
 
             <div className="mt-3 pt-3 border-t border-slate-100 sm:hidden space-y-1.5 text-xs text-slate-600">
@@ -786,13 +794,12 @@ export function SchoolSiteChrome({
                 >
                   Academics
                 </Link>
-                <button
-                  type="button"
-                  onClick={() => openContactModal()}
-                  className="py-0.5 text-left hover:text-[#F5B82E] transition-colors cursor-pointer"
+                <Link
+                  href={contactHref}
+                  className="py-0.5 hover:text-[#F5B82E] transition-colors"
                 >
                   Contact
-                </button>
+                </Link>
                 <Link
                   href={admissionsHref}
                   className="py-0.5 hover:text-[#F5B82E] transition-colors"
