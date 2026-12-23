@@ -345,15 +345,23 @@ export function SchoolSiteChrome({
       label: 'News & Events',
       isActive: activeNav === 'news',
       items: [
+        { label: 'News & Events Overview', href: newsHref },
         {
           label: 'Latest School News',
-          onClick: () => scrollToSection('news', `${homeHref}#news`),
+          href:
+            activeNav === 'news' ? '#latest-news' : `${newsHref}#latest-news`,
+        },
+        {
+          label: 'Upcoming Events Calendar',
+          href:
+            activeNav === 'news'
+              ? '#upcoming-events'
+              : `${newsHref}#upcoming-events`,
         },
         {
           label: 'Academic Calendar',
           onClick: openCalendarModal,
         },
-        { label: 'News Archive', href: newsHref },
       ],
     },
   ];
@@ -642,7 +650,11 @@ export function SchoolSiteChrome({
               <Link
                 href={newsHref}
                 onClick={() => setMobileMenuOpen(false)}
-                className="flex min-h-[44px] items-center justify-between rounded-lg px-3.5 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                className={`flex min-h-[44px] items-center justify-between rounded-lg px-3.5 py-2.5 text-sm font-medium ${
+                  activeNav === 'news'
+                    ? 'font-semibold text-[#0A224E] bg-[#F5B82E]/15'
+                    : 'text-slate-700 hover:bg-slate-50'
+                }`}
               >
                 <span>News &amp; Events</span>
                 <ChevronRight className="h-4 w-4 text-slate-400" />
@@ -763,7 +775,7 @@ export function SchoolSiteChrome({
                   About Us
                 </Link>
                 <Link
-                  href={`${homeHref}#news`}
+                  href={newsHref}
                   className="py-0.5 hover:text-[#F5B82E] transition-colors"
                 >
                   News &amp; Events
