@@ -33,7 +33,14 @@ export interface SchoolSiteChromeControls {
 interface SchoolSiteChromeProps {
   tenant: PublicTenant;
   calendarEvents: PublicCalendarEvent[];
-  activeNav: 'home' | 'about' | 'academics' | 'admissions' | 'news' | 'contact';
+  activeNav:
+    | 'home'
+    | 'about'
+    | 'academics'
+    | 'admissions'
+    | 'student-life'
+    | 'news'
+    | 'contact';
   onPrincipalWelcome?: () => void;
   onDiscoverSelect?: (key: 'academics' | 'student_life' | 'campus') => void;
   children: (controls: SchoolSiteChromeControls) => React.ReactNode;
@@ -229,6 +236,7 @@ export function SchoolSiteChrome({
   const aboutHref = tenantPath(tenant.slug, '/about');
   const academicsHref = tenantPath(tenant.slug, '/academics');
   const admissionsHref = tenantPath(tenant.slug, '/admissions');
+  const studentLifeHref = tenantPath(tenant.slug, '/student-life');
   const applyHref = tenantPath(tenant.slug, '/apply');
   const statusHref = tenantPath(tenant.slug, '/apply/status');
   const newsHref = tenantPath(tenant.slug, '/news');
@@ -308,27 +316,27 @@ export function SchoolSiteChrome({
     {
       key: 'student-life',
       label: 'Student Life',
-      isActive: false,
+      isActive: activeNav === 'student-life',
       items: [
+        { label: 'Student Life Overview', href: studentLifeHref },
         {
-          label: 'Athletics & Clubs',
-          href: onDiscoverSelect ? undefined : `${homeHref}#discover`,
-          onClick: onDiscoverSelect
-            ? () => {
-                setOpenDropdown(null);
-                onDiscoverSelect('student_life');
-              }
-            : undefined,
+          label: 'Sports & Athletics',
+          href:
+            activeNav === 'student-life'
+              ? '#sports'
+              : `${studentLifeHref}#sports`,
         },
         {
-          label: 'Our Campus',
-          href: onDiscoverSelect ? undefined : `${homeHref}#discover`,
-          onClick: onDiscoverSelect
-            ? () => {
-                setOpenDropdown(null);
-                onDiscoverSelect('campus');
-              }
-            : undefined,
+          label: 'Clubs & Societies',
+          href:
+            activeNav === 'student-life' ? '#clubs' : `${studentLifeHref}#clubs`,
+        },
+        {
+          label: 'Inter-House System',
+          href:
+            activeNav === 'student-life'
+              ? '#houses'
+              : `${studentLifeHref}#houses`,
         },
       ],
     },
@@ -357,11 +365,11 @@ export function SchoolSiteChrome({
     >
       {/* ── Top Utility Bar (#0A224E) ───────────────────────────────────────── */}
       <div className="bg-[#0A224E] text-white border-b border-[#16366B]">
-        <div className="flex h-10 w-full items-center justify-between px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 text-[12.5px]">
+        <div className="flex min-h-10 py-1.5 w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 sm:px-8 lg:px-10 xl:px-16 2xl:px-20 text-[11.5px] sm:text-[12.5px]">
           <div className="flex items-center gap-3 sm:gap-4 min-w-0">
             <a
               href={`tel:${schoolPhone.replace(/\s+/g, '')}`}
-              className="inline-flex items-center gap-1.5 text-slate-100 hover:text-[#F5B82E] transition-colors whitespace-nowrap tabular-nums"
+              className="inline-flex items-center gap-1.5 py-1 text-slate-100 hover:text-[#F5B82E] transition-colors whitespace-nowrap tabular-nums"
             >
               <Phone className="h-3.5 w-3.5 shrink-0 text-[#F5B82E]" />
               <span>{schoolPhone}</span>
@@ -371,17 +379,17 @@ export function SchoolSiteChrome({
             </span>
             <a
               href={`mailto:${schoolEmail}`}
-              className="hidden sm:inline-flex items-center gap-1.5 text-slate-100 hover:text-[#F5B82E] transition-colors truncate"
+              className="hidden sm:inline-flex items-center gap-1.5 py-1 text-slate-100 hover:text-[#F5B82E] transition-colors truncate"
             >
               <Mail className="h-3.5 w-3.5 shrink-0 text-[#F5B82E]" />
               <span className="truncate">{schoolEmail}</span>
             </a>
           </div>
 
-          <div className="flex items-center gap-4 sm:gap-6 shrink-0">
+          <div className="flex items-center gap-3 sm:gap-5 shrink-0">
             <Link
               href={tenantPath(tenant.slug, '/login?portal=parent')}
-              className="inline-flex items-center gap-1.5 text-slate-100 hover:text-[#F5B82E] transition-colors whitespace-nowrap font-medium"
+              className="inline-flex items-center gap-1.5 py-1 text-slate-100 hover:text-[#F5B82E] transition-colors whitespace-nowrap font-medium"
             >
               <User className="h-3.5 w-3.5 text-slate-200" />
               <span className="hidden md:inline">Parent Portal</span>
@@ -389,7 +397,7 @@ export function SchoolSiteChrome({
             </Link>
             <Link
               href={tenantPath(tenant.slug, '/login?portal=student')}
-              className="inline-flex items-center gap-1.5 text-slate-100 hover:text-[#F5B82E] transition-colors whitespace-nowrap font-medium"
+              className="inline-flex items-center gap-1.5 py-1 text-slate-100 hover:text-[#F5B82E] transition-colors whitespace-nowrap font-medium"
             >
               <GraduationCap className="h-3.5 w-3.5 text-slate-200" />
               <span className="hidden md:inline">Student Portal</span>
@@ -397,7 +405,7 @@ export function SchoolSiteChrome({
             </Link>
             <Link
               href={tenantPath(tenant.slug, '/login?portal=staff')}
-              className="inline-flex items-center gap-1.5 text-slate-100 hover:text-[#F5B82E] transition-colors whitespace-nowrap font-medium"
+              className="inline-flex items-center gap-1.5 py-1 text-slate-100 hover:text-[#F5B82E] transition-colors whitespace-nowrap font-medium"
             >
               <Users className="h-3.5 w-3.5 text-slate-200" />
               <span className="hidden sm:inline">Staff Login</span>
@@ -412,10 +420,10 @@ export function SchoolSiteChrome({
         ref={headerRef}
         className="sticky top-0 z-40 bg-white/98 backdrop-blur-md border-b border-slate-200 shadow-[0_1px_3px_rgba(10,34,78,0.06)]"
       >
-        <div className="flex h-[84px] w-full items-center justify-between gap-4 px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20">
+        <div className="flex h-[72px] sm:h-[78px] lg:h-[84px] w-full items-center justify-between gap-3 xl:gap-4 px-4 sm:px-8 lg:px-10 xl:px-16 2xl:px-20">
           <Link
             href={homeHref}
-            className="flex items-center gap-3 min-w-0 shrink-0 group"
+            className="flex items-center gap-2.5 sm:gap-3 min-w-0 shrink-0 group"
           >
             {tenant.logo_url && !logoLoadError ? (
               <img
@@ -423,23 +431,23 @@ export function SchoolSiteChrome({
                 alt={`${schoolName} crest`}
                 referrerPolicy="no-referrer"
                 onError={() => setLogoLoadError(true)}
-                className="h-14 w-14 rounded-lg object-contain shrink-0"
+                className="h-11 w-11 sm:h-12 sm:w-12 lg:h-14 lg:w-14 rounded-lg object-contain shrink-0"
               />
             ) : (
-              <SchoolCrestLogo className="h-14 w-14 shrink-0 transition-transform duration-200 group-hover:scale-[1.03]" />
+              <SchoolCrestLogo className="h-11 w-11 sm:h-12 sm:w-12 lg:h-14 lg:w-14 shrink-0 transition-transform duration-200 group-hover:scale-[1.03]" />
             )}
             <div className="min-w-0">
-              <div className="font-school-serif text-[16px] sm:text-[18px] font-extrabold uppercase tracking-tight text-[#0A224E] leading-[1.08] max-w-[220px] xl:max-w-[280px] truncate">
+              <div className="font-school-serif text-[14.5px] sm:text-[16px] xl:text-[18px] font-extrabold uppercase tracking-tight text-[#0A224E] leading-[1.08] max-w-[175px] sm:max-w-[240px] lg:max-w-[185px] xl:max-w-[280px] truncate">
                 {schoolName}
               </div>
-              <div className="font-school-serif italic text-[12px] sm:text-[13px] text-[#1E3A5F] mt-0.5 truncate">
+              <div className="font-school-serif italic text-[11px] sm:text-[12.5px] text-[#1E3A5F] mt-0.5 truncate max-w-[175px] sm:max-w-[240px] lg:max-w-[185px] xl:max-w-[280px]">
                 {schoolLocation}
               </div>
             </div>
           </Link>
 
           <nav
-            className="hidden lg:flex items-center gap-5 xl:gap-6 text-[14px] font-medium text-[#1E293B]"
+            className="hidden lg:flex items-center gap-3.5 xl:gap-5 2xl:gap-6 text-[13px] xl:text-[14px] font-medium text-[#1E293B]"
             aria-label="Primary school navigation"
           >
             {activeNav === 'home' ? (
@@ -535,10 +543,10 @@ export function SchoolSiteChrome({
             </button>
           </nav>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
             <Link
               href={applyHref}
-              className="hidden sm:inline-flex items-center justify-center rounded-full bg-[#F5B82E] hover:bg-[#E5A71E] px-6 py-2.5 text-[14px] font-bold text-[#0A224E] shadow-xs transition-colors whitespace-nowrap shrink-0"
+              className="hidden sm:inline-flex items-center justify-center rounded-full bg-[#F5B82E] hover:bg-[#E5A71E] px-4 lg:px-5 xl:px-6 min-h-[40px] py-2 text-[13px] xl:text-[14px] font-bold text-[#0A224E] shadow-xs transition-colors whitespace-nowrap shrink-0"
             >
               Apply Now
             </Link>
@@ -549,7 +557,7 @@ export function SchoolSiteChrome({
               }
               aria-expanded={mobileMenuOpen}
               onClick={() => setMobileMenuOpen((prev) => !prev)}
-              className="inline-flex lg:hidden h-10 w-10 items-center justify-center rounded-lg border border-slate-200 text-[#0A224E] hover:bg-slate-100 cursor-pointer"
+              className="inline-flex lg:hidden h-11 w-11 items-center justify-center rounded-lg border border-slate-200 text-[#0A224E] hover:bg-slate-100 cursor-pointer"
             >
               {mobileMenuOpen ? (
                 <X className="h-5 w-5" />
@@ -561,84 +569,123 @@ export function SchoolSiteChrome({
         </div>
 
         {mobileMenuOpen && (
-          <div className="lg:hidden border-t border-slate-200 bg-white px-4 py-4 shadow-lg">
+          <div className="lg:hidden max-h-[calc(100dvh-72px)] overflow-y-auto overscroll-contain border-t border-slate-200 bg-white px-4 sm:px-8 py-4 shadow-xl">
             <div className="space-y-1">
               <Link
                 href={homeHref}
                 onClick={() => setMobileMenuOpen(false)}
-                className={`block rounded-lg px-3 py-2.5 text-sm font-medium ${
+                className={`flex min-h-[44px] items-center justify-between rounded-lg px-3.5 py-2.5 text-sm font-medium ${
                   activeNav === 'home'
                     ? 'font-semibold text-[#0A224E] bg-[#F5B82E]/15'
                     : 'text-slate-700 hover:bg-slate-50'
                 }`}
               >
-                Home
+                <span>Home</span>
+                <ChevronRight className="h-4 w-4 text-slate-400" />
               </Link>
               <Link
                 href={aboutHref}
                 onClick={() => setMobileMenuOpen(false)}
-                className={`block rounded-lg px-3 py-2.5 text-sm font-medium ${
+                className={`flex min-h-[44px] items-center justify-between rounded-lg px-3.5 py-2.5 text-sm font-medium ${
                   activeNav === 'about'
                     ? 'font-semibold text-[#0A224E] bg-[#F5B82E]/15'
                     : 'text-slate-700 hover:bg-slate-50'
                 }`}
               >
-                About Us
+                <span>About Us</span>
+                <ChevronRight className="h-4 w-4 text-slate-400" />
               </Link>
-              <button
-                type="button"
-                onClick={openCalendarModal}
-                className="block w-full text-left rounded-lg px-3 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
-              >
-                Academic Calendar
-              </button>
               <Link
                 href={academicsHref}
                 onClick={() => setMobileMenuOpen(false)}
-                className={`block rounded-lg px-3 py-2.5 text-sm font-medium ${
+                className={`flex min-h-[44px] items-center justify-between rounded-lg px-3.5 py-2.5 text-sm font-medium ${
                   activeNav === 'academics'
                     ? 'font-semibold text-[#0A224E] bg-[#F5B82E]/15'
                     : 'text-slate-700 hover:bg-slate-50'
                 }`}
               >
-                Academics
+                <span>Academics</span>
+                <ChevronRight className="h-4 w-4 text-slate-400" />
               </Link>
               <Link
                 href={admissionsHref}
                 onClick={() => setMobileMenuOpen(false)}
-                className={`block rounded-lg px-3 py-2.5 text-sm font-medium ${
+                className={`flex min-h-[44px] items-center justify-between rounded-lg px-3.5 py-2.5 text-sm font-medium ${
                   activeNav === 'admissions'
                     ? 'font-semibold text-[#0A224E] bg-[#F5B82E]/15'
                     : 'text-slate-700 hover:bg-slate-50'
                 }`}
               >
-                Admissions
+                <span>Admissions</span>
+                <ChevronRight className="h-4 w-4 text-slate-400" />
               </Link>
+              <Link
+                href={studentLifeHref}
+                onClick={() => setMobileMenuOpen(false)}
+                className={`flex min-h-[44px] items-center justify-between rounded-lg px-3.5 py-2.5 text-sm font-medium ${
+                  activeNav === 'student-life'
+                    ? 'font-semibold text-[#0A224E] bg-[#F5B82E]/15'
+                    : 'text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <span>Student Life</span>
+                <ChevronRight className="h-4 w-4 text-slate-400" />
+              </Link>
+              <button
+                type="button"
+                onClick={openCalendarModal}
+                className="flex min-h-[44px] w-full items-center justify-between rounded-lg px-3.5 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                <span>Academic Calendar</span>
+                <CalendarDays className="h-4 w-4 text-slate-400" />
+              </button>
               <Link
                 href={newsHref}
                 onClick={() => setMobileMenuOpen(false)}
-                className="block rounded-lg px-3 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                className="flex min-h-[44px] items-center justify-between rounded-lg px-3.5 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
               >
-                News &amp; Events
+                <span>News &amp; Events</span>
+                <ChevronRight className="h-4 w-4 text-slate-400" />
               </Link>
               <button
                 type="button"
                 onClick={() => openContactModal()}
-                className="block w-full text-left rounded-lg px-3 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                className="flex min-h-[44px] w-full items-center justify-between rounded-lg px-3.5 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
-                Contact the School
+                <span>Contact the School</span>
+                <Mail className="h-4 w-4 text-slate-400" />
               </button>
             </div>
-            <div className="mt-4 pt-3 border-t border-slate-200 flex flex-col gap-2">
+
+            <div className="mt-3 pt-3 border-t border-slate-100 sm:hidden space-y-1.5 text-xs text-slate-600">
+              <a
+                href={`mailto:${schoolEmail}`}
+                className="flex items-center gap-2 py-1 text-[#0A224E] font-medium break-all"
+              >
+                <Mail className="h-3.5 w-3.5 text-[#D99B1C] shrink-0" />
+                <span>{schoolEmail}</span>
+              </a>
+              <a
+                href={`tel:${schoolPhone.replace(/\s+/g, '')}`}
+                className="flex items-center gap-2 py-1 text-[#0A224E] font-medium tabular-nums"
+              >
+                <Phone className="h-3.5 w-3.5 text-[#D99B1C] shrink-0" />
+                <span>{schoolPhone}</span>
+              </a>
+            </div>
+
+            <div className="mt-4 pt-3 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <Link
                 href={applyHref}
-                className="inline-flex items-center justify-center rounded-full bg-[#F5B82E] px-5 py-2.5 text-sm font-bold text-[#0A224E]"
+                onClick={() => setMobileMenuOpen(false)}
+                className="inline-flex min-h-[44px] items-center justify-center rounded-full bg-[#F5B82E] hover:bg-[#E5A71E] px-5 py-2.5 text-sm font-bold text-[#0A224E]"
               >
                 Apply Now
               </Link>
               <Link
                 href={statusHref}
-                className="inline-flex items-center justify-center rounded-full border border-slate-300 px-5 py-2 text-xs font-semibold text-[#0A224E]"
+                onClick={() => setMobileMenuOpen(false)}
+                className="inline-flex min-h-[44px] items-center justify-center rounded-full border border-slate-300 px-5 py-2.5 text-xs font-semibold text-[#0A224E] hover:bg-slate-50"
               >
                 Check Application Status
               </Link>
@@ -651,8 +698,8 @@ export function SchoolSiteChrome({
 
       {/* ── School Website Footer ───────────────────────────────────────────── */}
       <footer className="bg-[#071A3C] text-white border-t border-white/10">
-        <div className="w-full px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 py-11">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[1.25fr_1.15fr_1fr_1.2fr] gap-8 items-start">
+        <div className="w-full px-4 sm:px-8 lg:px-10 xl:px-16 2xl:px-20 py-10 sm:py-11">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-[1.25fr_1.15fr_1fr_1.2fr] gap-8 sm:gap-10 xl:gap-8 items-start">
             <div className="flex items-center gap-3.5">
               {tenant.logo_url && !logoLoadError ? (
                 <img
@@ -686,7 +733,7 @@ export function SchoolSiteChrome({
                 <li>
                   <a
                     href={`tel:${schoolPhone.replace(/\s+/g, '')}`}
-                    className="inline-flex items-center gap-2.5 hover:text-[#F5B82E] transition-colors tabular-nums"
+                    className="inline-flex items-center gap-2.5 py-0.5 hover:text-[#F5B82E] transition-colors tabular-nums"
                   >
                     <Phone className="h-4 w-4 text-[#F5B82E] shrink-0" />
                     <span>{schoolPhone}</span>
@@ -695,7 +742,7 @@ export function SchoolSiteChrome({
                 <li>
                   <a
                     href={`mailto:${schoolEmail}`}
-                    className="inline-flex items-center gap-2.5 hover:text-[#F5B82E] transition-colors break-all"
+                    className="inline-flex items-center gap-2.5 py-0.5 hover:text-[#F5B82E] transition-colors break-all"
                   >
                     <Mail className="h-4 w-4 text-[#F5B82E] shrink-0" />
                     <span>{schoolEmail}</span>
@@ -708,48 +755,48 @@ export function SchoolSiteChrome({
               <h3 className="text-[14px] font-bold text-white mb-3">
                 Quick Links
               </h3>
-              <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-[13px] text-slate-200">
+              <div className="grid grid-cols-2 gap-x-6 gap-y-2.5 text-[13px] text-slate-200">
                 <Link
                   href={aboutHref}
-                  className="hover:text-[#F5B82E] transition-colors"
+                  className="py-0.5 hover:text-[#F5B82E] transition-colors"
                 >
                   About Us
                 </Link>
                 <Link
                   href={`${homeHref}#news`}
-                  className="hover:text-[#F5B82E] transition-colors"
+                  className="py-0.5 hover:text-[#F5B82E] transition-colors"
                 >
                   News &amp; Events
                 </Link>
                 <Link
                   href={academicsHref}
-                  className="hover:text-[#F5B82E] transition-colors"
+                  className="py-0.5 hover:text-[#F5B82E] transition-colors"
                 >
                   Academics
                 </Link>
                 <button
                   type="button"
                   onClick={() => openContactModal()}
-                  className="text-left hover:text-[#F5B82E] transition-colors cursor-pointer"
+                  className="py-0.5 text-left hover:text-[#F5B82E] transition-colors cursor-pointer"
                 >
                   Contact
                 </button>
                 <Link
                   href={admissionsHref}
-                  className="hover:text-[#F5B82E] transition-colors"
+                  className="py-0.5 hover:text-[#F5B82E] transition-colors"
                 >
                   Admissions
                 </Link>
                 <Link
                   href={tenantPath(tenant.slug, '/login?portal=parent')}
-                  className="hover:text-[#F5B82E] transition-colors"
+                  className="py-0.5 hover:text-[#F5B82E] transition-colors"
                 >
                   Parent Portal
                 </Link>
               </div>
             </div>
 
-            <div className="flex flex-col sm:flex-row lg:items-center gap-5">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-5">
               <div>
                 <h3 className="text-[14px] font-bold text-white mb-3">
                   Follow Us
@@ -759,7 +806,7 @@ export function SchoolSiteChrome({
                     type="button"
                     aria-label="Contact school via social or inquiry"
                     onClick={() => openContactModal()}
-                    className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-[#0A224E] hover:bg-[#F5B82E] transition-colors cursor-pointer"
+                    className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#0A224E] hover:bg-[#F5B82E] transition-colors cursor-pointer"
                   >
                     <svg viewBox="0 0 24 24" className="h-4 w-4 fill-current">
                       <path d="M13.5 22v-8h2.7l.4-3h-3.1V9.1c0-.9.3-1.5 1.6-1.5h1.7V4.9c-.3 0-1.3-.1-2.4-.1-2.4 0-4 1.5-4 4.1V11H8v3h2.4v8h3.1z" />
@@ -769,7 +816,7 @@ export function SchoolSiteChrome({
                     type="button"
                     aria-label="View school media & highlights"
                     onClick={() => scrollToSection('news', `${homeHref}#news`)}
-                    className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-[#0A224E] hover:bg-[#F5B82E] transition-colors cursor-pointer"
+                    className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#0A224E] hover:bg-[#F5B82E] transition-colors cursor-pointer"
                   >
                     <svg viewBox="0 0 24 24" className="h-4 w-4 fill-current">
                       <path d="M21.6 7.2a2.7 2.7 0 0 0-1.9-1.9C18 4.8 12 4.8 12 4.8s-6 0-7.7.5a2.7 2.7 0 0 0-1.9 1.9C2 8.9 2 12 2 12s0 3.1.4 4.8a2.7 2.7 0 0 0 1.9 1.9c1.7.5 7.7.5 7.7.5s6 0 7.7-.5a2.7 2.7 0 0 0 1.9-1.9c.4-1.7.4-4.8.4-4.8s0-3.1-.4-4.8zM10 15.2V8.8L15.5 12 10 15.2z" />
@@ -778,7 +825,7 @@ export function SchoolSiteChrome({
                   <Link
                     href={academicsHref}
                     aria-label="View academics"
-                    className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-[#0A224E] hover:bg-[#F5B82E] transition-colors"
+                    className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#0A224E] hover:bg-[#F5B82E] transition-colors"
                   >
                     <svg viewBox="0 0 24 24" className="h-4 w-4 fill-current">
                       <path d="M6.9 8.3a1.9 1.9 0 1 1 0-3.8 1.9 1.9 0 0 1 0 3.8zM5.3 9.8h3.2V20H5.3V9.8zm5.3 0h3.1v1.4h.1c.4-.8 1.5-1.7 3.1-1.7 3.3 0 3.9 2.2 3.9 5V20h-3.2v-4.8c0-1.1 0-2.6-1.6-2.6s-1.9 1.2-1.9 2.5V20h-3.2V9.8z" />
@@ -787,7 +834,7 @@ export function SchoolSiteChrome({
                   <a
                     href={`tel:${schoolPhone.replace(/\s+/g, '')}`}
                     aria-label="Call school admissions office"
-                    className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-[#0A224E] hover:bg-[#F5B82E] transition-colors"
+                    className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#0A224E] hover:bg-[#F5B82E] transition-colors"
                   >
                     <Phone className="h-4 w-4" />
                   </a>
@@ -801,7 +848,7 @@ export function SchoolSiteChrome({
 
               <Link
                 href={tenantPath(tenant.slug, '/login?portal=student')}
-                className="inline-flex items-center justify-center gap-2 rounded-full border border-[#F5B82E] px-4 py-2 text-[12.5px] font-semibold text-[#F5B82E] hover:bg-[#F5B82E] hover:text-[#0A224E] transition-colors whitespace-nowrap self-start sm:self-center"
+                className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-full border border-[#F5B82E] px-5 py-2 text-[12.5px] font-semibold text-[#F5B82E] hover:bg-[#F5B82E] hover:text-[#0A224E] transition-colors whitespace-nowrap self-start sm:self-center"
               >
                 <span>Student Portal</span>
                 <ArrowRight className="h-3.5 w-3.5" />
@@ -811,7 +858,7 @@ export function SchoolSiteChrome({
         </div>
 
         <div className="border-t border-[#F5B82E]/85">
-          <div className="flex w-full flex-col sm:flex-row items-center justify-between gap-2 px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 py-4 text-[12.5px]">
+          <div className="flex w-full flex-col sm:flex-row items-center justify-between gap-2 px-4 sm:px-8 lg:px-10 xl:px-16 2xl:px-20 py-4 text-[12.5px] text-center sm:text-left">
             <p className="text-slate-200">
               &copy; {new Date().getFullYear()} {schoolName}. All rights
               reserved.
@@ -829,24 +876,24 @@ export function SchoolSiteChrome({
           role="dialog"
           aria-modal="true"
           aria-labelledby="calendar-modal-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 sm:p-4 backdrop-blur-xs"
           onClick={() => setCalendarModalOpen(false)}
         >
           <div
-            className="w-full max-w-2xl overflow-hidden rounded-2xl bg-white text-[#1E293B] shadow-2xl"
+            className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white text-[#1E293B] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between bg-[#0A224E] px-6 py-4 text-white">
-              <div className="flex items-center gap-3">
-                <CalendarDays className="h-6 w-6 text-[#F5B82E]" />
-                <div>
+            <div className="flex shrink-0 items-center justify-between bg-[#0A224E] px-5 sm:px-6 py-4 text-white">
+              <div className="flex items-center gap-3 min-w-0">
+                <CalendarDays className="h-6 w-6 shrink-0 text-[#F5B82E]" />
+                <div className="min-w-0">
                   <h3
                     id="calendar-modal-title"
-                    className="font-school-serif text-xl font-bold"
+                    className="font-school-serif text-lg sm:text-xl font-bold truncate"
                   >
                     Academic Calendar
                   </h3>
-                  <p className="text-xs text-slate-300">
+                  <p className="text-xs text-slate-300 truncate">
                     Key term dates, public events, and holidays at {schoolName}
                   </p>
                 </div>
@@ -855,20 +902,20 @@ export function SchoolSiteChrome({
                 type="button"
                 aria-label="Close calendar"
                 onClick={() => setCalendarModalOpen(false)}
-                className="rounded-lg p-1.5 text-slate-200 hover:bg-white/10 hover:text-white cursor-pointer"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-slate-200 hover:bg-white/10 hover:text-white cursor-pointer"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <div className="p-6">
+            <div className="flex-1 overflow-y-auto p-5 sm:p-6">
               <div className="flex flex-wrap gap-2 mb-5">
                 {calendarCategories.map((cat) => (
                   <button
                     key={cat}
                     type="button"
                     onClick={() => setCalendarCategoryFilter(cat)}
-                    className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    className={`min-h-[36px] rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                       calendarCategoryFilter === cat
                         ? 'bg-[#0A224E] text-white'
                         : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
@@ -879,7 +926,7 @@ export function SchoolSiteChrome({
                 ))}
               </div>
 
-              <div className="space-y-3 max-h-[55vh] overflow-y-auto pr-1">
+              <div className="space-y-3 pr-1">
                 {filteredCalendarEvents.map((ev) => (
                   <div
                     key={ev.id}
@@ -907,7 +954,7 @@ export function SchoolSiteChrome({
                       )}
                     </div>
 
-                    <div className="flex flex-row sm:flex-col items-start sm:items-end gap-2 sm:gap-1 shrink-0 text-xs text-slate-500">
+                    <div className="flex flex-row flex-wrap sm:flex-col items-start sm:items-end gap-2 sm:gap-1 shrink-0 text-xs text-slate-500">
                       <span className="inline-flex items-center gap-1 tabular-nums">
                         <Clock className="h-3.5 w-3.5 text-[#0A224E]" />
                         {formatEventTime(
@@ -937,22 +984,22 @@ export function SchoolSiteChrome({
           role="dialog"
           aria-modal="true"
           aria-labelledby="contact-modal-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 sm:p-4 backdrop-blur-xs"
           onClick={() => setContactModalOpen(false)}
         >
           <div
-            className="w-full max-w-xl overflow-hidden rounded-2xl bg-white text-[#1E293B] shadow-2xl"
+            className="flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl bg-white text-[#1E293B] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between bg-[#0A224E] px-6 py-4 text-white">
-              <div>
+            <div className="flex shrink-0 items-center justify-between bg-[#0A224E] px-5 sm:px-6 py-4 text-white">
+              <div className="min-w-0 pr-3">
                 <h3
                   id="contact-modal-title"
-                  className="font-school-serif text-xl font-bold"
+                  className="font-school-serif text-lg sm:text-xl font-bold truncate"
                 >
                   Contact {schoolName}
                 </h3>
-                <p className="text-xs text-slate-300">
+                <p className="text-xs text-slate-300 truncate">
                   {schoolPhone} &bull; {schoolEmail}
                 </p>
               </div>
@@ -960,13 +1007,13 @@ export function SchoolSiteChrome({
                 type="button"
                 aria-label="Close contact dialog"
                 onClick={() => setContactModalOpen(false)}
-                className="rounded-lg p-1.5 text-slate-200 hover:bg-white/10 hover:text-white cursor-pointer"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-slate-200 hover:bg-white/10 hover:text-white cursor-pointer"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <div className="p-6 max-h-[80vh] overflow-y-auto">
+            <div className="flex-1 overflow-y-auto p-5 sm:p-6">
               {inquirySuccessCode ? (
                 <div className="py-6 text-center space-y-3">
                   <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
@@ -1022,7 +1069,7 @@ export function SchoolSiteChrome({
                         value={inquiryName}
                         onChange={(e) => setInquiryName(e.target.value)}
                         placeholder="e.g. Aminata Kamara"
-                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400"
+                        className="w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm text-slate-900 placeholder:text-slate-400"
                       />
                     </div>
                     <div>
@@ -1035,7 +1082,7 @@ export function SchoolSiteChrome({
                         value={inquiryEmail}
                         onChange={(e) => setInquiryEmail(e.target.value)}
                         placeholder="parent@example.com"
-                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400"
+                        className="w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm text-slate-900 placeholder:text-slate-400"
                       />
                     </div>
                   </div>
@@ -1050,7 +1097,7 @@ export function SchoolSiteChrome({
                         value={inquiryPhone}
                         onChange={(e) => setInquiryPhone(e.target.value)}
                         placeholder="+232 76 000 000"
-                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400"
+                        className="w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm text-slate-900 placeholder:text-slate-400"
                       />
                     </div>
                     <div>
@@ -1060,7 +1107,7 @@ export function SchoolSiteChrome({
                       <select
                         value={inquiryTopic}
                         onChange={(e) => setInquiryTopic(e.target.value)}
-                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                        className="w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm text-slate-900"
                       >
                         <option value="Admissions 2027 Inquiry">
                           Admissions 2027 Inquiry
@@ -1088,18 +1135,18 @@ export function SchoolSiteChrome({
                       value={inquiryMessage}
                       onChange={(e) => setInquiryMessage(e.target.value)}
                       placeholder="How can our admissions or school office assist you?"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-base sm:text-sm text-slate-900 placeholder:text-slate-400"
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-4 pt-2">
-                    <span className="text-[11px] text-slate-500">
+                  <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3 pt-2">
+                    <span className="text-[11.5px] text-slate-500">
                       Address: {schoolAddress}
                     </span>
                     <button
                       type="submit"
                       disabled={inquirySubmitting}
-                      className="inline-flex items-center gap-2 rounded-full bg-[#F5B82E] hover:bg-[#E5A71E] px-6 py-2.5 text-xs font-bold text-[#0A224E] disabled:opacity-50 cursor-pointer shrink-0"
+                      className="inline-flex min-h-[44px] w-full sm:w-auto items-center justify-center gap-2 rounded-full bg-[#F5B82E] hover:bg-[#E5A71E] px-6 py-2.5 text-xs font-bold text-[#0A224E] disabled:opacity-50 cursor-pointer shrink-0"
                     >
                       <Send className="h-3.5 w-3.5" />
                       <span>

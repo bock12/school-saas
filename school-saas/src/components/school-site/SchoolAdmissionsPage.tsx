@@ -216,12 +216,16 @@ export function SchoolAdmissionsPage({
         <>
           <main className="bg-white">
             {/* ── 1. Admissions Hero Banner ────────────────────────────────── */}
-            <section className="relative overflow-hidden bg-[#0A224E] min-h-[290px] sm:min-h-[340px] flex items-center">
+            <section className="relative overflow-hidden bg-[#0A224E] min-h-[270px] sm:min-h-[330px] flex items-center">
               <img
                 src="/school-site/hero-students.jpg"
                 alt={`Students welcoming prospective applicants at ${schoolName}`}
                 referrerPolicy="no-referrer"
                 className="absolute right-0 top-0 h-full w-full lg:w-[74%] object-cover object-[65%_24%]"
+              />
+              <div
+                className="absolute inset-0 bg-[#071633]/55 md:bg-transparent"
+                aria-hidden="true"
               />
               <div
                 className="absolute inset-0 bg-gradient-to-r from-[#071633] via-[#0A224E]/90 to-[#0A224E]/20"
@@ -235,16 +239,16 @@ export function SchoolAdmissionsPage({
                 aria-hidden="true"
               />
 
-              <div className="relative z-10 w-full px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 py-11 sm:py-14">
+              <div className="relative z-10 w-full px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 py-10 sm:py-14">
                 <div className="max-w-xl">
-                  <p className="font-school-serif text-[14px] sm:text-[15px] font-bold tracking-wide text-[#F5B82E]">
+                  <p className="font-school-serif text-[13.5px] sm:text-[15px] font-bold tracking-wide text-[#F5B82E]">
                     Admissions
                   </p>
-                  <h1 className="font-school-serif mt-2 text-[34px] sm:text-[44px] lg:text-[48px] font-bold leading-[1.1] tracking-tight text-white [text-wrap:balance]">
+                  <h1 className="font-school-serif mt-2 text-[30px] sm:text-[42px] lg:text-[48px] font-bold leading-[1.1] tracking-tight text-white [text-wrap:balance]">
                     Admissions 2027
                     <span className="block">Now Open</span>
                   </h1>
-                  <p className="mt-3 max-w-lg text-[15px] sm:text-[16.5px] leading-relaxed text-slate-100/95">
+                  <p className="mt-3 max-w-lg text-[14.5px] sm:text-[16.5px] leading-relaxed text-slate-100/95">
                     Join a vibrant learning community dedicated to academic
                     excellence and character.
                   </p>
@@ -263,10 +267,10 @@ export function SchoolAdmissionsPage({
                     <span className="text-slate-200">Admissions</span>
                   </nav>
 
-                  <div className="mt-6 flex flex-wrap items-center gap-3.5">
+                  <div className="mt-6 flex flex-wrap items-center gap-3 sm:gap-3.5">
                     <Link
                       href={applyHref}
-                      className="inline-flex items-center gap-2 rounded-full bg-[#F5B82E] hover:bg-[#E5A71E] px-6 py-3 text-[13.5px] font-bold text-[#0A224E] shadow-md transition-colors whitespace-nowrap"
+                      className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#F5B82E] hover:bg-[#E5A71E] px-5 sm:px-6 py-3 text-[13.5px] font-bold text-[#0A224E] shadow-md transition-colors whitespace-nowrap"
                     >
                       <span>Apply Online Now</span>
                       <ArrowRight className="h-4 w-4" />
@@ -274,7 +278,7 @@ export function SchoolAdmissionsPage({
                     <button
                       type="button"
                       onClick={() => setProspectusModalOpen(true)}
-                      className="inline-flex items-center gap-2 rounded-full border border-white/80 bg-[#0A224E]/65 hover:bg-[#0A224E]/90 px-6 py-3 text-[13.5px] font-semibold text-white backdrop-blur-xs transition-colors whitespace-nowrap cursor-pointer"
+                      className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-white/80 bg-[#0A224E]/65 hover:bg-[#0A224E]/90 px-5 sm:px-6 py-3 text-[13.5px] font-semibold text-white backdrop-blur-xs transition-colors whitespace-nowrap cursor-pointer"
                     >
                       <span>Download Prospectus</span>
                       <Download className="h-4 w-4" />
@@ -315,7 +319,7 @@ export function SchoolAdmissionsPage({
                   <button
                     type="button"
                     onClick={() => openContactModal('Campus Visit Request')}
-                    className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-slate-300 hover:border-[#0A224E] hover:bg-slate-50 px-3.5 py-1.5 text-[12px] font-semibold text-[#0A224E] transition-colors self-start whitespace-nowrap cursor-pointer"
+                    className="mt-4 inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-slate-300 hover:border-[#0A224E] hover:bg-slate-50 px-4 py-2 text-[12px] font-semibold text-[#0A224E] transition-colors self-start whitespace-nowrap cursor-pointer"
                   >
                     <span>Book a Tour</span>
                     <ArrowRight className="h-3.5 w-3.5" />
@@ -339,7 +343,7 @@ export function SchoolAdmissionsPage({
                   </div>
                   <Link
                     href={applyHref}
-                    className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-slate-300 hover:border-[#0A224E] hover:bg-slate-50 px-3.5 py-1.5 text-[12px] font-semibold text-[#0A224E] transition-colors self-start whitespace-nowrap"
+                    className="mt-4 inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-slate-300 hover:border-[#0A224E] hover:bg-slate-50 px-4 py-2 text-[12px] font-semibold text-[#0A224E] transition-colors self-start whitespace-nowrap"
                   >
                     <span>Apply Online</span>
                     <ArrowRight className="h-3.5 w-3.5" />
@@ -364,7 +368,7 @@ export function SchoolAdmissionsPage({
                   <button
                     type="button"
                     onClick={() => setExamDetailsModalOpen(true)}
-                    className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-slate-300 hover:border-[#0A224E] hover:bg-slate-50 px-3.5 py-1.5 text-[12px] font-semibold text-[#0A224E] transition-colors self-start whitespace-nowrap cursor-pointer"
+                    className="mt-4 inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-slate-300 hover:border-[#0A224E] hover:bg-slate-50 px-4 py-2 text-[12px] font-semibold text-[#0A224E] transition-colors self-start whitespace-nowrap cursor-pointer"
                   >
                     <span>Exam Details</span>
                     <ArrowRight className="h-3.5 w-3.5" />
@@ -389,7 +393,7 @@ export function SchoolAdmissionsPage({
                   <button
                     type="button"
                     onClick={scrollToRequirements}
-                    className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-slate-300 hover:border-[#0A224E] hover:bg-slate-50 px-3.5 py-1.5 text-[12px] font-semibold text-[#0A224E] transition-colors self-start whitespace-nowrap cursor-pointer"
+                    className="mt-4 inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-slate-300 hover:border-[#0A224E] hover:bg-slate-50 px-4 py-2 text-[12px] font-semibold text-[#0A224E] transition-colors self-start whitespace-nowrap cursor-pointer"
                   >
                     <span>View Requirements</span>
                     <ArrowRight className="h-3.5 w-3.5" />
@@ -496,11 +500,11 @@ export function SchoolAdmissionsPage({
                       Tuition, Fees &amp; Scholarships
                     </h2>
 
-                    <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 [&>*:nth-child(3)]:sm:col-span-2 [&>*:nth-child(3)]:xl:col-span-1">
                       {tuitionCards.map((card) => (
                         <div
                           key={card.title}
-                          className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-4"
+                          className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-4 sm:p-5"
                         >
                           <h3 className="font-school-serif text-[15px] font-bold text-[#0A224E] leading-snug">
                             {card.title}
@@ -517,7 +521,7 @@ export function SchoolAdmissionsPage({
                 {/* Right Column: Online Application Inquiry Form */}
                 <div
                   id="inquiry-form"
-                  className="lg:col-span-6 rounded-xl border border-slate-200 bg-[#F8FAFC] p-6 sm:p-7 shadow-xs"
+                  className="lg:col-span-6 rounded-xl border border-slate-200 bg-[#F8FAFC] p-5 sm:p-7 shadow-xs"
                 >
                   <h2 className="font-school-serif text-[24px] sm:text-[26px] font-bold text-[#0A224E] leading-tight">
                     Online Application Inquiry
@@ -588,7 +592,7 @@ export function SchoolAdmissionsPage({
                             value={studentName}
                             onChange={(e) => setStudentName(e.target.value)}
                             placeholder="e.g. Mariama Kamara"
-                            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0A224E] focus:outline-none"
+                            className="w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0A224E] focus:outline-none"
                           />
                         </div>
 
@@ -604,7 +608,7 @@ export function SchoolAdmissionsPage({
                             type="date"
                             value={dateOfBirth}
                             onChange={(e) => setDateOfBirth(e.target.value)}
-                            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-[#0A224E] focus:outline-none"
+                            className="w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm text-slate-900 focus:border-[#0A224E] focus:outline-none"
                           />
                         </div>
                       </div>
@@ -621,7 +625,7 @@ export function SchoolAdmissionsPage({
                             id="adm-target-grade"
                             value={targetGrade}
                             onChange={(e) => setTargetGrade(e.target.value)}
-                            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-[#0A224E] focus:outline-none"
+                            className="w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm text-slate-900 focus:border-[#0A224E] focus:outline-none"
                           >
                             <option value="JSS 1">JSS 1</option>
                             <option value="JSS 2">JSS 2</option>
@@ -646,7 +650,7 @@ export function SchoolAdmissionsPage({
                             value={parentName}
                             onChange={(e) => setParentName(e.target.value)}
                             placeholder="e.g. Mr. Ibrahim Kamara"
-                            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0A224E] focus:outline-none"
+                            className="w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0A224E] focus:outline-none"
                           />
                         </div>
                       </div>
@@ -666,7 +670,7 @@ export function SchoolAdmissionsPage({
                             value={contactEmail}
                             onChange={(e) => setContactEmail(e.target.value)}
                             placeholder="parent@example.com"
-                            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0A224E] focus:outline-none"
+                            className="w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0A224E] focus:outline-none"
                           />
                         </div>
 
@@ -683,7 +687,7 @@ export function SchoolAdmissionsPage({
                             value={phoneNumber}
                             onChange={(e) => setPhoneNumber(e.target.value)}
                             placeholder="+232 76 000 000"
-                            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0A224E] focus:outline-none"
+                            className="w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0A224E] focus:outline-none"
                           />
                         </div>
                       </div>
@@ -702,7 +706,7 @@ export function SchoolAdmissionsPage({
                             value={previousSchool}
                             onChange={(e) => setPreviousSchool(e.target.value)}
                             placeholder="Name of current or last school"
-                            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0A224E] focus:outline-none"
+                            className="w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0A224E] focus:outline-none"
                           />
                         </div>
 
@@ -720,7 +724,7 @@ export function SchoolAdmissionsPage({
                             value={inquiryMessage}
                             onChange={(e) => setInquiryMessage(e.target.value)}
                             placeholder="Questions about stream selection, scholarships, or campus tours..."
-                            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0A224E] focus:outline-none"
+                            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0A224E] focus:outline-none"
                           />
                         </div>
                       </div>
@@ -729,7 +733,7 @@ export function SchoolAdmissionsPage({
                         <button
                           type="submit"
                           disabled={submitting}
-                          className="inline-flex items-center gap-2 rounded-full bg-[#F5B82E] hover:bg-[#E5A71E] px-6 py-2.5 text-[13.5px] font-bold text-[#0A224E] shadow-xs transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                          className="inline-flex min-h-[44px] w-full sm:w-auto items-center justify-center gap-2 rounded-full bg-[#F5B82E] hover:bg-[#E5A71E] px-6 py-2.5 text-[13.5px] font-bold text-[#0A224E] shadow-xs transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer"
                         >
                           {submitting ? (
                             <span>Submitting...</span>
@@ -755,37 +759,37 @@ export function SchoolAdmissionsPage({
               role="dialog"
               aria-modal="true"
               aria-labelledby="prospectus-modal-title"
-              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 sm:p-4 backdrop-blur-xs"
               onClick={() => setProspectusModalOpen(false)}
             >
               <div
-                className="w-full max-w-xl overflow-hidden rounded-2xl bg-white text-[#1E293B] shadow-2xl"
+                className="flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl bg-white text-[#1E293B] shadow-2xl"
                 onClick={(e) => e.stopPropagation()}
               >
-                <div className="flex items-center justify-between bg-[#0A224E] px-6 py-4 text-white">
-                  <div className="flex items-center gap-3">
-                    <FileText className="h-5 w-5 text-[#F5B82E]" />
-                    <div>
+                <div className="flex shrink-0 items-center justify-between bg-[#0A224E] px-5 sm:px-6 py-4 text-white">
+                  <div className="flex items-center gap-3 min-w-0 pr-3">
+                    <FileText className="h-5 w-5 shrink-0 text-[#F5B82E]" />
+                    <div className="min-w-0">
                       <h3
                         id="prospectus-modal-title"
-                        className="font-school-serif text-xl font-bold"
+                        className="font-school-serif text-lg sm:text-xl font-bold truncate"
                       >
                         Admissions 2027 Prospectus
                       </h3>
-                      <p className="text-xs text-slate-300">{schoolName}</p>
+                      <p className="text-xs text-slate-300 truncate">{schoolName}</p>
                     </div>
                   </div>
                   <button
                     type="button"
                     aria-label="Close prospectus dialog"
                     onClick={() => setProspectusModalOpen(false)}
-                    className="rounded-lg p-1.5 text-slate-200 hover:bg-white/10 hover:text-white cursor-pointer"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-slate-200 hover:bg-white/10 hover:text-white cursor-pointer"
                   >
                     <X className="h-5 w-5" />
                   </button>
                 </div>
 
-                <div className="p-6 space-y-4">
+                <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4">
                   <p className="text-sm leading-relaxed text-slate-600">
                     Review or download our Admissions 2027 summary guide
                     covering JSS and SSS entry requirements, assessment dates,
@@ -817,14 +821,14 @@ export function SchoolAdmissionsPage({
                     <button
                       type="button"
                       onClick={handleDownloadProspectus}
-                      className="inline-flex items-center gap-2 rounded-full bg-[#F5B82E] hover:bg-[#E5A71E] px-5 py-2 text-xs font-bold text-[#0A224E] cursor-pointer"
+                      className="inline-flex min-h-[40px] items-center gap-2 rounded-full bg-[#F5B82E] hover:bg-[#E5A71E] px-5 py-2 text-xs font-bold text-[#0A224E] cursor-pointer"
                     >
                       <Download className="h-3.5 w-3.5" />
                       <span>Download Summary Guide</span>
                     </button>
                     <Link
                       href={applyHref}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-[#0A224E] px-5 py-2 text-xs font-bold text-white hover:bg-[#143778]"
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-[#0A224E] px-5 py-2 text-xs font-bold text-white hover:bg-[#143778]"
                     >
                       <span>Proceed to Apply Online</span>
                       <ArrowRight className="h-3.5 w-3.5" />
@@ -841,21 +845,21 @@ export function SchoolAdmissionsPage({
               role="dialog"
               aria-modal="true"
               aria-labelledby="exam-modal-title"
-              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 sm:p-4 backdrop-blur-xs"
               onClick={() => setExamDetailsModalOpen(false)}
             >
               <div
-                className="w-full max-w-xl overflow-hidden rounded-2xl bg-white text-[#1E293B] shadow-2xl"
+                className="flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl bg-white text-[#1E293B] shadow-2xl"
                 onClick={(e) => e.stopPropagation()}
               >
-                <div className="flex items-center justify-between bg-[#0A224E] px-6 py-4 text-white">
-                  <div>
+                <div className="flex shrink-0 items-center justify-between bg-[#0A224E] px-5 sm:px-6 py-4 text-white">
+                  <div className="min-w-0 pr-3">
                     <p className="text-[11px] font-bold uppercase tracking-wider text-[#F5B82E]">
                       Step 03 &bull; Admissions 2027
                     </p>
                     <h3
                       id="exam-modal-title"
-                      className="font-school-serif text-xl font-bold"
+                      className="font-school-serif text-lg sm:text-xl font-bold truncate"
                     >
                       Entrance Assessment Overview
                     </h3>
@@ -864,13 +868,13 @@ export function SchoolAdmissionsPage({
                     type="button"
                     aria-label="Close entrance assessment dialog"
                     onClick={() => setExamDetailsModalOpen(false)}
-                    className="rounded-lg p-1.5 text-slate-200 hover:bg-white/10 hover:text-white cursor-pointer"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-slate-200 hover:bg-white/10 hover:text-white cursor-pointer"
                   >
                     <X className="h-5 w-5" />
                   </button>
                 </div>
 
-                <div className="p-6 space-y-4">
+                <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4">
                   <div className="divide-y divide-slate-200 border-y border-slate-200 text-sm">
                     <div className="py-3">
                       <p className="font-bold text-[#0A224E]">

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowRight,
@@ -110,6 +110,7 @@ export function SchoolWebsiteHomepage({
   );
   const [activeSlide, setActiveSlide] = useState(0);
   const [carouselPaused, setCarouselPaused] = useState(false);
+  const touchStartX = useRef<number | null>(null);
 
   // Page-specific modal states
   const [principalModalOpen, setPrincipalModalOpen] = useState(false);
@@ -308,7 +309,27 @@ export function SchoolWebsiteHomepage({
               aria-label="School highlights carousel"
               onMouseEnter={() => setCarouselPaused(true)}
               onMouseLeave={() => setCarouselPaused(false)}
-              className="relative overflow-hidden bg-[#0A224E] min-h-[470px] sm:min-h-[530px] lg:min-h-[560px] flex items-center"
+              onTouchStart={(e) => {
+                touchStartX.current = e.touches[0]?.clientX ?? null;
+                setCarouselPaused(true);
+              }}
+              onTouchEnd={(e) => {
+                const startX = touchStartX.current;
+                const endX = e.changedTouches[0]?.clientX ?? null;
+                if (startX !== null && endX !== null) {
+                  const delta = endX - startX;
+                  if (delta > 45) {
+                    setActiveSlide(
+                      (prev) => (prev - 1 + heroSlides.length) % heroSlides.length
+                    );
+                  } else if (delta < -45) {
+                    setActiveSlide((prev) => (prev + 1) % heroSlides.length);
+                  }
+                }
+                touchStartX.current = null;
+                setCarouselPaused(false);
+              }}
+              className="relative overflow-hidden bg-[#0A224E] min-h-[420px] sm:min-h-[490px] lg:min-h-[560px] flex items-center"
             >
               {heroSlides.map((slide, idx) => (
                 <img
@@ -325,7 +346,11 @@ export function SchoolWebsiteHomepage({
               ))}
 
               <div
-                className="absolute inset-0 bg-gradient-to-r from-[#071633]/88 via-[#071633]/52 to-[#071633]/12"
+                className="absolute inset-0 bg-[#071633]/45 sm:bg-transparent"
+                aria-hidden="true"
+              />
+              <div
+                className="absolute inset-0 bg-gradient-to-r from-[#071633]/92 via-[#071633]/65 sm:via-[#071633]/52 to-[#071633]/20 sm:to-[#071633]/12"
                 aria-hidden="true"
               />
 
@@ -352,9 +377,9 @@ export function SchoolWebsiteHomepage({
                 <ChevronRight className="h-5 w-5" />
               </button>
 
-              <div className="relative z-10 w-full px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 py-16">
+              <div className="relative z-10 w-full px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 py-12 pb-16 sm:py-16">
                 <div className="max-w-xl">
-                  <h1 className="font-school-serif text-[36px] sm:text-[48px] lg:text-[54px] font-bold leading-[1.12] tracking-tight text-white drop-shadow-sm">
+                  <h1 className="font-school-serif text-[31px] sm:text-[46px] lg:text-[54px] font-bold leading-[1.12] tracking-tight text-white drop-shadow-sm">
                     <span className="block">{currentHero.headlineLine1}</span>
                     <span className="block">
                       {currentHero.headlineAccentStart}
@@ -363,22 +388,22 @@ export function SchoolWebsiteHomepage({
                       </span>
                     </span>
                   </h1>
-                  <p className="mt-4 max-w-lg text-[16px] sm:text-[18px] leading-relaxed text-slate-100/95">
+                  <p className="mt-3.5 sm:mt-4 max-w-lg text-[15px] sm:text-[18px] leading-relaxed text-slate-100/95">
                     {currentHero.subtitle}
                   </p>
 
-                  <div className="mt-7 flex flex-wrap items-center gap-3.5">
+                  <div className="mt-6 sm:mt-7 flex flex-wrap items-center gap-3 sm:gap-3.5">
                     <button
                       type="button"
                       onClick={() => scrollToSection('welcome')}
-                      className="inline-flex items-center gap-2 rounded-full bg-[#F5B82E] hover:bg-[#E5A71E] px-6 py-3 text-[14px] font-bold text-[#0A224E] shadow-md transition-colors whitespace-nowrap cursor-pointer"
+                      className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#F5B82E] hover:bg-[#E5A71E] px-5 sm:px-6 py-3 text-[13.5px] sm:text-[14px] font-bold text-[#0A224E] shadow-md transition-colors whitespace-nowrap cursor-pointer"
                     >
                       <span>Explore Our School</span>
                       <ArrowRight className="h-4 w-4" />
                     </button>
                     <Link
                       href={path('/apply')}
-                      className="inline-flex items-center gap-2 rounded-full border border-white/80 bg-[#0A224E]/65 hover:bg-[#0A224E]/90 px-6 py-3 text-[14px] font-semibold text-white backdrop-blur-xs transition-colors whitespace-nowrap"
+                      className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-white/80 bg-[#0A224E]/65 hover:bg-[#0A224E]/90 px-5 sm:px-6 py-3 text-[13.5px] sm:text-[14px] font-semibold text-white backdrop-blur-xs transition-colors whitespace-nowrap"
                     >
                       <span>Admissions 2027</span>
                       <ArrowRight className="h-4 w-4" />
@@ -387,7 +412,7 @@ export function SchoolWebsiteHomepage({
                 </div>
               </div>
 
-              <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2.5">
+              <div className="absolute bottom-4 sm:bottom-5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2.5">
                 {heroSlides.map((slide, idx) => (
                   <button
                     key={slide.headlineLine1}
@@ -395,7 +420,7 @@ export function SchoolWebsiteHomepage({
                     aria-label={`View slide ${idx + 1}`}
                     aria-current={idx === activeSlide ? 'true' : undefined}
                     onClick={() => setActiveSlide(idx)}
-                    className={`h-2.5 w-2.5 rounded-full transition-all cursor-pointer ${
+                    className={`h-3 w-3 sm:h-2.5 sm:w-2.5 rounded-full transition-all cursor-pointer ${
                       idx === activeSlide
                         ? 'bg-[#F5B82E] scale-110'
                         : 'bg-white/85 hover:bg-white'
@@ -410,13 +435,13 @@ export function SchoolWebsiteHomepage({
               aria-label="Quick school links"
               className="bg-[#F8FAFC] border-b border-slate-200"
             >
-              <div className="w-full px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-300/80">
+              <div className="w-full px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 grid grid-cols-2 lg:grid-cols-4 divide-x-0 lg:divide-x divide-slate-300/80 [&>*:nth-child(odd)]:border-r [&>*:nth-child(odd)]:border-slate-200 lg:[&>*:nth-child(odd)]:border-r-0 [&>*:nth-child(n+3)]:border-t [&>*:nth-child(n+3)]:border-slate-200 lg:[&>*:nth-child(n+3)]:border-t-0">
                 <Link
                   href={path('/apply')}
-                  className="flex items-center justify-center gap-3 px-4 py-5 text-[#0A224E] hover:bg-slate-100/80 transition-colors group"
+                  className="flex min-h-[58px] items-center justify-center gap-2 sm:gap-3 px-3 sm:px-4 py-4 sm:py-5 text-[#0A224E] hover:bg-slate-100/80 transition-colors group text-center"
                 >
-                  <GraduationCap className="h-6 w-6 text-[#0A224E] group-hover:text-[#D99B1C] transition-colors shrink-0" />
-                  <span className="font-school-serif text-[16px] sm:text-[17px] font-bold">
+                  <GraduationCap className="h-5 w-5 sm:h-6 sm:w-6 text-[#0A224E] group-hover:text-[#D99B1C] transition-colors shrink-0" />
+                  <span className="font-school-serif text-[13.5px] sm:text-[16px] lg:text-[17px] font-bold leading-snug">
                     Admissions
                   </span>
                 </Link>
@@ -424,10 +449,10 @@ export function SchoolWebsiteHomepage({
                 <button
                   type="button"
                   onClick={openCalendarModal}
-                  className="flex items-center justify-center gap-3 px-4 py-5 text-[#0A224E] hover:bg-slate-100/80 transition-colors group cursor-pointer"
+                  className="flex min-h-[58px] items-center justify-center gap-2 sm:gap-3 px-3 sm:px-4 py-4 sm:py-5 text-[#0A224E] hover:bg-slate-100/80 transition-colors group text-center cursor-pointer"
                 >
-                  <CalendarDays className="h-6 w-6 text-[#0A224E] group-hover:text-[#D99B1C] transition-colors shrink-0" />
-                  <span className="font-school-serif text-[16px] sm:text-[17px] font-bold">
+                  <CalendarDays className="h-5 w-5 sm:h-6 sm:w-6 text-[#0A224E] group-hover:text-[#D99B1C] transition-colors shrink-0" />
+                  <span className="font-school-serif text-[13.5px] sm:text-[16px] lg:text-[17px] font-bold leading-snug">
                     Academic Calendar
                   </span>
                 </button>
@@ -435,10 +460,10 @@ export function SchoolWebsiteHomepage({
                 <button
                   type="button"
                   onClick={() => scrollToSection('news')}
-                  className="flex items-center justify-center gap-3 px-4 py-5 text-[#0A224E] hover:bg-slate-100/80 transition-colors group cursor-pointer"
+                  className="flex min-h-[58px] items-center justify-center gap-2 sm:gap-3 px-3 sm:px-4 py-4 sm:py-5 text-[#0A224E] hover:bg-slate-100/80 transition-colors group text-center cursor-pointer"
                 >
-                  <Newspaper className="h-6 w-6 text-[#0A224E] group-hover:text-[#D99B1C] transition-colors shrink-0" />
-                  <span className="font-school-serif text-[16px] sm:text-[17px] font-bold">
+                  <Newspaper className="h-5 w-5 sm:h-6 sm:w-6 text-[#0A224E] group-hover:text-[#D99B1C] transition-colors shrink-0" />
+                  <span className="font-school-serif text-[13.5px] sm:text-[16px] lg:text-[17px] font-bold leading-snug">
                     School News
                   </span>
                 </button>
@@ -446,10 +471,10 @@ export function SchoolWebsiteHomepage({
                 <button
                   type="button"
                   onClick={() => openContactModal()}
-                  className="flex items-center justify-center gap-3 px-4 py-5 text-[#0A224E] hover:bg-slate-100/80 transition-colors group cursor-pointer"
+                  className="flex min-h-[58px] items-center justify-center gap-2 sm:gap-3 px-3 sm:px-4 py-4 sm:py-5 text-[#0A224E] hover:bg-slate-100/80 transition-colors group text-center cursor-pointer"
                 >
-                  <Mail className="h-6 w-6 text-[#0A224E] group-hover:text-[#D99B1C] transition-colors shrink-0" />
-                  <span className="font-school-serif text-[16px] sm:text-[17px] font-bold">
+                  <Mail className="h-5 w-5 sm:h-6 sm:w-6 text-[#0A224E] group-hover:text-[#D99B1C] transition-colors shrink-0" />
+                  <span className="font-school-serif text-[13.5px] sm:text-[16px] lg:text-[17px] font-bold leading-snug">
                     Contact the School
                   </span>
                 </button>
@@ -457,17 +482,17 @@ export function SchoolWebsiteHomepage({
             </section>
 
             {/* ── 5. Welcome to School + Discover Our School ──────────────── */}
-            <section id="welcome" className="bg-white py-12 sm:py-16">
+            <section id="welcome" className="bg-white py-11 sm:py-16">
               <div className="w-full px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20">
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-0 items-start">
-                  <div className="lg:col-span-5 lg:pr-9 lg:border-r lg:border-slate-200">
-                    <h2 className="font-school-serif text-[25px] sm:text-[28px] font-bold text-[#0A224E] leading-tight">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-0 items-start">
+                  <div className="lg:col-span-5 pb-8 border-b border-slate-200 lg:pb-0 lg:border-b-0 lg:pr-9 lg:border-r lg:border-slate-200">
+                    <h2 className="font-school-serif text-[24px] sm:text-[28px] font-bold text-[#0A224E] leading-tight">
                       Welcome to {shortName}
                     </h2>
                     <div className="mt-2 h-[3px] w-14 bg-[#F5B82E]" />
 
                     <div className="mt-6 grid grid-cols-1 sm:grid-cols-[170px_1fr] xl:grid-cols-[195px_1fr] gap-5 items-start">
-                      <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100 shadow-xs aspect-[3/4] w-full max-w-[220px] sm:max-w-none">
+                      <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100 shadow-xs aspect-[3/4] w-full max-w-[200px] sm:max-w-none">
                         <img
                           src="/school-site/principal.jpg"
                           alt={`Principal of ${schoolName}`}
@@ -597,14 +622,14 @@ export function SchoolWebsiteHomepage({
             {/* ── 7. News & Events (3-Column Showcase) ────────────────────── */}
             <section
               id="news"
-              className="w-full px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 pb-16"
+              className="w-full px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 pb-14 sm:pb-16"
             >
-              <h2 className="font-school-serif text-[25px] sm:text-[28px] font-bold text-[#0A224E] leading-tight">
+              <h2 className="font-school-serif text-[24px] sm:text-[28px] font-bold text-[#0A224E] leading-tight">
                 News &amp; Events
               </h2>
               <div className="mt-2 h-[3px] w-14 bg-[#F5B82E]" />
 
-              <div className="mt-7 grid grid-cols-1 md:grid-cols-3 gap-6">
+              <div className="mt-7 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6 [&>*:nth-child(3)]:sm:col-span-2 [&>*:nth-child(3)]:lg:col-span-1">
                 {newsStories.map((story) => (
                   <article
                     key={story.id}
@@ -636,7 +661,7 @@ export function SchoolWebsiteHomepage({
                       <button
                         type="button"
                         onClick={() => setSelectedStory(story)}
-                        className="mt-4 inline-flex items-center gap-1.5 text-[13px] font-bold text-[#0A224E] hover:text-[#D99B1C] transition-colors self-start cursor-pointer"
+                        className="mt-4 inline-flex min-h-[36px] items-center gap-1.5 py-1 text-[13px] font-bold text-[#0A224E] hover:text-[#D99B1C] transition-colors self-start cursor-pointer"
                       >
                         <span>Read More</span>
                         <ArrowRight className="h-3.5 w-3.5" />
@@ -660,33 +685,33 @@ export function SchoolWebsiteHomepage({
               </div>
 
               <div className="relative z-10 w-full px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20">
-                <div className="grid grid-cols-1 lg:grid-cols-[1.45fr_1fr] gap-8 items-center">
-                  <div className="flex items-start gap-4">
+                <div className="grid grid-cols-1 lg:grid-cols-[1.45fr_1fr] gap-7 sm:gap-8 items-center">
+                  <div className="flex items-start gap-3 sm:gap-4">
                     <span
-                      className="font-school-serif text-[52px] leading-none text-[#F5B82E] select-none shrink-0 -mt-1"
+                      className="font-school-serif text-[40px] sm:text-[52px] leading-none text-[#F5B82E] select-none shrink-0 -mt-1"
                       aria-hidden="true"
                     >
                       &ldquo;
                     </span>
-                    <div className="flex-1">
-                      <p className="font-school-serif italic text-[16px] sm:text-[18px] leading-relaxed text-slate-100">
+                    <div className="flex-1 min-w-0">
+                      <p className="font-school-serif italic text-[15.5px] sm:text-[18px] leading-relaxed text-slate-100">
                         &ldquo;{testimonials[activeTestimonial].quote}&rdquo;
                       </p>
                       <div className="mt-3 flex flex-wrap items-center justify-between gap-4">
-                        <p className="text-[13.5px] font-medium text-slate-200">
+                        <p className="text-[13px] sm:text-[13.5px] font-medium text-slate-200">
                           &mdash; {testimonials[activeTestimonial].author}
                         </p>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-2">
                           {testimonials.map((item, idx) => (
                             <button
                               key={item.author}
                               type="button"
                               aria-label={`View testimonial ${idx + 1}`}
                               onClick={() => setActiveTestimonial(idx)}
-                              className={`h-2 rounded-full transition-all cursor-pointer ${
+                              className={`h-2.5 rounded-full transition-all cursor-pointer ${
                                 idx === activeTestimonial
-                                  ? 'w-5 bg-[#F5B82E]'
-                                  : 'w-2 bg-white/40 hover:bg-white/75'
+                                  ? 'w-6 bg-[#F5B82E]'
+                                  : 'w-2.5 bg-white/40 hover:bg-white/75'
                               }`}
                             />
                           ))}
@@ -695,7 +720,7 @@ export function SchoolWebsiteHomepage({
                     </div>
                   </div>
 
-                  <div className="lg:border-l-2 lg:border-[#F5B82E] lg:pl-8">
+                  <div className="pt-6 border-t border-white/15 lg:pt-0 lg:border-t-0 lg:border-l-2 lg:border-[#F5B82E] lg:pl-8">
                     <h2 className="font-school-serif text-[21px] sm:text-[23px] font-bold text-[#F5B82E]">
                       Our Core Values
                     </h2>
@@ -726,21 +751,21 @@ export function SchoolWebsiteHomepage({
               role="dialog"
               aria-modal="true"
               aria-labelledby="principal-modal-title"
-              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 sm:p-4 backdrop-blur-xs"
               onClick={() => setPrincipalModalOpen(false)}
             >
               <div
-                className="w-full max-w-2xl overflow-hidden rounded-2xl bg-white text-[#1E293B] shadow-2xl"
+                className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white text-[#1E293B] shadow-2xl"
                 onClick={(e) => e.stopPropagation()}
               >
-                <div className="flex items-center justify-between bg-[#0A224E] px-6 py-4 text-white">
-                  <div>
+                <div className="flex shrink-0 items-center justify-between bg-[#0A224E] px-5 sm:px-6 py-4 text-white">
+                  <div className="min-w-0 pr-3">
                     <p className="text-[11px] font-bold uppercase tracking-wider text-[#F5B82E]">
                       Office of the Principal
                     </p>
                     <h3
                       id="principal-modal-title"
-                      className="font-school-serif text-xl font-bold"
+                      className="font-school-serif text-lg sm:text-xl font-bold truncate"
                     >
                       Welcome to {schoolName}
                     </h3>
@@ -749,13 +774,13 @@ export function SchoolWebsiteHomepage({
                     type="button"
                     aria-label="Close welcome letter"
                     onClick={() => setPrincipalModalOpen(false)}
-                    className="rounded-lg p-1.5 text-slate-200 hover:bg-white/10 hover:text-white cursor-pointer"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-slate-200 hover:bg-white/10 hover:text-white cursor-pointer"
                   >
                     <X className="h-5 w-5" />
                   </button>
                 </div>
 
-                <div className="p-6 space-y-4 max-h-[75vh] overflow-y-auto">
+                <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4">
                   <div className="flex flex-col sm:flex-row gap-5 items-start">
                     <img
                       src="/school-site/principal.jpg"
@@ -824,42 +849,42 @@ export function SchoolWebsiteHomepage({
               role="dialog"
               aria-modal="true"
               aria-labelledby="discover-modal-title"
-              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 sm:p-4 backdrop-blur-xs"
               onClick={() => setSelectedDiscover(null)}
             >
               <div
-                className="w-full max-w-2xl overflow-hidden rounded-2xl bg-white text-[#1E293B] shadow-2xl"
+                className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white text-[#1E293B] shadow-2xl"
                 onClick={(e) => e.stopPropagation()}
               >
-                <div className="relative h-52 w-full bg-[#0A224E]">
+                <div className="relative h-44 sm:h-52 w-full shrink-0 bg-[#0A224E]">
                   <img
                     src={selectedDiscover.image}
                     alt={selectedDiscover.label}
                     className="h-full w-full object-cover"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#0A224E] via-[#0A224E]/35 to-transparent" />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#0A224E] via-[#0A224E]/45 to-transparent" />
                   <button
                     type="button"
                     aria-label="Close detail dialog"
                     onClick={() => setSelectedDiscover(null)}
-                    className="absolute right-4 top-4 rounded-full bg-black/45 p-2 text-white hover:bg-black/70 cursor-pointer"
+                    className="absolute right-3 top-3 flex h-10 w-10 items-center justify-center rounded-full bg-black/50 text-white hover:bg-black/75 cursor-pointer"
                   >
                     <X className="h-4 w-4" />
                   </button>
-                  <div className="absolute bottom-4 left-6 right-6 text-white">
+                  <div className="absolute bottom-4 left-5 right-5 sm:left-6 sm:right-6 text-white">
                     <span className="inline-block rounded-full bg-[#F5B82E] px-3 py-0.5 text-[11px] font-bold text-[#0A224E]">
                       {selectedDiscover.label}
                     </span>
                     <h3
                       id="discover-modal-title"
-                      className="font-school-serif mt-2 text-2xl font-bold"
+                      className="font-school-serif mt-2 text-xl sm:text-2xl font-bold"
                     >
                       {selectedDiscover.headline}
                     </h3>
                   </div>
                 </div>
 
-                <div className="p-6 space-y-5">
+                <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5">
                   <p className="text-sm leading-relaxed text-slate-700">
                     {selectedDiscover.summary}
                   </p>
@@ -880,7 +905,7 @@ export function SchoolWebsiteHomepage({
                     {selectedDiscover.ctaHref ? (
                       <Link
                         href={selectedDiscover.ctaHref}
-                        className="inline-flex items-center gap-2 rounded-full bg-[#F5B82E] hover:bg-[#E5A71E] px-5 py-2.5 text-xs font-bold text-[#0A224E]"
+                        className="inline-flex min-h-[42px] items-center gap-2 rounded-full bg-[#F5B82E] hover:bg-[#E5A71E] px-5 py-2.5 text-xs font-bold text-[#0A224E]"
                       >
                         <span>{selectedDiscover.ctaLabel}</span>
                         <ArrowRight className="h-3.5 w-3.5" />
@@ -892,7 +917,7 @@ export function SchoolWebsiteHomepage({
                           setSelectedDiscover(null);
                           openContactModal('Campus Visit Request');
                         }}
-                        className="inline-flex items-center gap-2 rounded-full bg-[#F5B82E] hover:bg-[#E5A71E] px-5 py-2.5 text-xs font-bold text-[#0A224E] cursor-pointer"
+                        className="inline-flex min-h-[42px] items-center gap-2 rounded-full bg-[#F5B82E] hover:bg-[#E5A71E] px-5 py-2.5 text-xs font-bold text-[#0A224E] cursor-pointer"
                       >
                         <span>{selectedDiscover.ctaLabel}</span>
                         <ArrowRight className="h-3.5 w-3.5" />
@@ -904,7 +929,7 @@ export function SchoolWebsiteHomepage({
                           setSelectedDiscover(null);
                           openCalendarModal();
                         }}
-                        className="inline-flex items-center gap-2 rounded-full bg-[#F5B82E] hover:bg-[#E5A71E] px-5 py-2.5 text-xs font-bold text-[#0A224E] cursor-pointer"
+                        className="inline-flex min-h-[42px] items-center gap-2 rounded-full bg-[#F5B82E] hover:bg-[#E5A71E] px-5 py-2.5 text-xs font-bold text-[#0A224E] cursor-pointer"
                       >
                         <span>{selectedDiscover.ctaLabel}</span>
                         <ArrowRight className="h-3.5 w-3.5" />
@@ -922,14 +947,14 @@ export function SchoolWebsiteHomepage({
               role="dialog"
               aria-modal="true"
               aria-labelledby="news-modal-title"
-              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 sm:p-4 backdrop-blur-xs"
               onClick={() => setSelectedStory(null)}
             >
               <div
-                className="w-full max-w-xl overflow-hidden rounded-2xl bg-white text-[#1E293B] shadow-2xl"
+                className="flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl bg-white text-[#1E293B] shadow-2xl"
                 onClick={(e) => e.stopPropagation()}
               >
-                <div className="relative h-56 w-full bg-[#0A224E]">
+                <div className="relative h-48 sm:h-56 w-full shrink-0 bg-[#0A224E]">
                   <img
                     src={selectedStory.image}
                     alt={selectedStory.title}
@@ -939,12 +964,12 @@ export function SchoolWebsiteHomepage({
                     type="button"
                     aria-label="Close news story"
                     onClick={() => setSelectedStory(null)}
-                    className="absolute right-4 top-4 rounded-full bg-black/50 p-2 text-white hover:bg-black/75 cursor-pointer"
+                    className="absolute right-3 top-3 flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-white hover:bg-black/80 cursor-pointer"
                   >
                     <X className="h-4 w-4" />
                   </button>
                 </div>
-                <div className="p-6 space-y-3">
+                <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-3">
                   <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
                     <span className="rounded-full bg-[#F5B82E]/25 px-2.5 py-0.5 font-bold text-[#0A224E]">
                       {selectedStory.category}
@@ -962,24 +987,24 @@ export function SchoolWebsiteHomepage({
                   </div>
                   <h3
                     id="news-modal-title"
-                    className="font-school-serif text-2xl font-bold text-[#0A224E]"
+                    className="font-school-serif text-xl sm:text-2xl font-bold text-[#0A224E]"
                   >
                     {selectedStory.title}
                   </h3>
                   <p className="text-sm leading-relaxed text-slate-700">
                     {selectedStory.fullText}
                   </p>
-                  <div className="pt-3 border-t border-slate-200 flex items-center justify-between">
+                  <div className="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
                     <button
                       type="button"
                       onClick={() => setSelectedStory(null)}
-                      className="text-xs font-semibold text-slate-600 hover:text-[#0A224E] cursor-pointer"
+                      className="min-h-[40px] py-1 text-xs font-semibold text-slate-600 hover:text-[#0A224E] cursor-pointer"
                     >
                       &larr; Back to News &amp; Events
                     </button>
                     <Link
                       href={path('/apply')}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-[#0A224E] px-4 py-2 text-xs font-bold text-white hover:bg-[#143778]"
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-[#0A224E] px-4 py-2 text-xs font-bold text-white hover:bg-[#143778]"
                     >
                       <span>Admissions 2027</span>
                       <ArrowRight className="h-3.5 w-3.5" />

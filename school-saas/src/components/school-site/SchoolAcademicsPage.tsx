@@ -440,12 +440,16 @@ export function SchoolAcademicsPage({
         <>
           <main className="bg-white">
             {/* ── 1. Academics Hero Banner ─────────────────────────────────── */}
-            <section className="relative overflow-hidden bg-[#0A224E] min-h-[260px] sm:min-h-[310px] flex items-center">
+            <section className="relative overflow-hidden bg-[#0A224E] min-h-[240px] sm:min-h-[300px] flex items-center">
               <img
                 src="/hero/classroom.jpg"
                 alt={`Classroom instruction at ${schoolName}`}
                 referrerPolicy="no-referrer"
                 className="absolute right-0 top-0 h-full w-full lg:w-[72%] object-cover object-center"
+              />
+              <div
+                className="absolute inset-0 bg-[#071633]/55 md:bg-transparent"
+                aria-hidden="true"
               />
               <div
                 className="absolute inset-0 bg-gradient-to-r from-[#071633] via-[#0A224E]/90 to-[#0A224E]/25"
@@ -459,15 +463,15 @@ export function SchoolAcademicsPage({
                 aria-hidden="true"
               />
 
-              <div className="relative z-10 w-full px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 py-11 sm:py-14">
+              <div className="relative z-10 w-full px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 py-10 sm:py-14">
                 <div className="max-w-2xl">
-                  <p className="font-school-serif text-[14px] sm:text-[15px] font-bold tracking-wide text-[#F5B82E]">
+                  <p className="font-school-serif text-[13.5px] sm:text-[15px] font-bold tracking-wide text-[#F5B82E]">
                     Academics
                   </p>
-                  <h1 className="font-school-serif mt-2 text-[32px] sm:text-[42px] lg:text-[46px] font-bold leading-[1.12] tracking-tight text-white [text-wrap:balance]">
+                  <h1 className="font-school-serif mt-2 text-[28px] sm:text-[40px] lg:text-[46px] font-bold leading-[1.12] tracking-tight text-white [text-wrap:balance]">
                     Curriculum, Departments &amp; Academic Excellence
                   </h1>
-                  <p className="mt-3 max-w-xl text-[15px] sm:text-[17px] leading-relaxed text-slate-100/95">
+                  <p className="mt-3 max-w-xl text-[14.5px] sm:text-[17px] leading-relaxed text-slate-100/95">
                     Rigorous teaching, practical laboratories, and structured
                     mentorship preparing learners in {schoolLocation} for
                     national examinations and lifelong achievement.
@@ -493,11 +497,11 @@ export function SchoolAcademicsPage({
             {/* ── 2. Academic Pathways & Streams ───────────────────────────── */}
             <section
               id="pathways"
-              className="w-full px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 py-12 sm:py-16 border-b border-slate-200"
+              className="w-full px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 py-11 sm:py-16 border-b border-slate-200"
             >
-              <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+              <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5 sm:gap-6">
                 <div>
-                  <h2 className="font-school-serif text-[25px] sm:text-[28px] font-bold text-[#0A224E] leading-tight">
+                  <h2 className="font-school-serif text-[24px] sm:text-[28px] font-bold text-[#0A224E] leading-tight">
                     Academic Pathways
                   </h2>
                   <div className="mt-2 h-[3px] w-14 bg-[#F5B82E]" />
@@ -506,7 +510,7 @@ export function SchoolAcademicsPage({
                 <div
                   role="tablist"
                   aria-label="Academic pathways"
-                  className="inline-flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1 self-start"
+                  className="flex w-full sm:w-auto flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1 self-start"
                 >
                   {pathways.map((pathway) => {
                     const isActive = pathway.key === activePathway.key;
@@ -517,7 +521,7 @@ export function SchoolAcademicsPage({
                         role="tab"
                         aria-selected={isActive}
                         onClick={() => setActivePathwayKey(pathway.key)}
-                        className={`rounded-lg px-4 py-2 text-[13px] font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                        className={`min-h-[40px] flex-1 sm:flex-initial rounded-lg px-3.5 sm:px-4 py-2 text-[12.5px] sm:text-[13px] font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                           isActive
                             ? 'bg-[#0A224E] text-white shadow-xs'
                             : 'text-slate-700 hover:text-[#0A224E] hover:bg-white/70'
@@ -580,7 +584,7 @@ export function SchoolAcademicsPage({
                 </div>
 
                 <div className="lg:col-span-6">
-                  <div className="h-full min-h-[260px] overflow-hidden rounded-xl border border-slate-200 bg-slate-100 shadow-xs">
+                  <div className="aspect-[16/10] lg:aspect-auto lg:h-full min-h-[220px] overflow-hidden rounded-xl border border-slate-200 bg-slate-100 shadow-xs">
                     <img
                       src={activePathway.image}
                       alt={activePathway.imageAlt}
@@ -595,11 +599,11 @@ export function SchoolAcademicsPage({
             {/* ── 3. Academic Departments & Subjects ───────────────────────── */}
             <section
               id="departments"
-              className="w-full px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 py-12 sm:py-16 bg-[#F8FAFC] border-b border-slate-200"
+              className="w-full px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 py-11 sm:py-16 bg-[#F8FAFC] border-b border-slate-200"
             >
-              <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+              <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5 sm:gap-6">
                 <div>
-                  <h2 className="font-school-serif text-[25px] sm:text-[28px] font-bold text-[#0A224E] leading-tight">
+                  <h2 className="font-school-serif text-[24px] sm:text-[28px] font-bold text-[#0A224E] leading-tight">
                     Academic Departments
                   </h2>
                   <div className="mt-2 h-[3px] w-14 bg-[#F5B82E]" />
@@ -618,7 +622,7 @@ export function SchoolAcademicsPage({
                           key={cat}
                           type="button"
                           onClick={() => setDepartmentFilter(cat)}
-                          className={`rounded-lg px-3.5 py-1.5 text-[12.5px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          className={`min-h-[38px] rounded-lg px-3 sm:px-3.5 py-1.5 text-[12px] sm:text-[12.5px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                             active
                               ? 'bg-[#0A224E] text-white'
                               : 'text-slate-600 hover:text-[#0A224E] hover:bg-slate-50'
@@ -632,7 +636,7 @@ export function SchoolAcademicsPage({
                 )}
               </div>
 
-              <div className="mt-8 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+              <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
                 {filteredDepartments.map((dept) => (
                   <button
                     key={dept.id}
@@ -683,7 +687,7 @@ export function SchoolAcademicsPage({
             >
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
                 <div className="lg:col-span-5">
-                  <div className="h-full min-h-[260px] overflow-hidden rounded-xl border border-slate-200 bg-slate-100 shadow-xs">
+                  <div className="aspect-[16/10] lg:aspect-auto lg:h-full min-h-[220px] overflow-hidden rounded-xl border border-slate-200 bg-slate-100 shadow-xs">
                     <img
                       src="/school-site/campus-grounds.jpg"
                       alt={`Campus study life at ${schoolName}`}
@@ -770,7 +774,7 @@ export function SchoolAcademicsPage({
                 <button
                   type="button"
                   onClick={openCalendarModal}
-                  className="inline-flex items-center gap-2 rounded-full border border-[#0A224E] px-5 py-2 text-[13px] font-semibold text-[#0A224E] hover:bg-[#0A224E] hover:text-white transition-colors self-start sm:self-auto whitespace-nowrap cursor-pointer"
+                  className="inline-flex min-h-[42px] items-center gap-2 rounded-full border border-[#0A224E] px-5 py-2 text-[13px] font-semibold text-[#0A224E] hover:bg-[#0A224E] hover:text-white transition-colors self-start sm:self-auto whitespace-nowrap cursor-pointer"
                 >
                   <CalendarDays className="h-4 w-4" />
                   <span>View Full Calendar</span>
@@ -781,7 +785,7 @@ export function SchoolAcademicsPage({
                 {academicDates.map((ev) => (
                   <div
                     key={ev.id}
-                    className="py-5 grid grid-cols-1 md:grid-cols-[200px_1fr_auto] gap-3 md:gap-6 items-start md:items-center"
+                    className="py-5 grid grid-cols-1 md:grid-cols-[170px_1fr_auto] lg:grid-cols-[200px_1fr_auto] gap-2.5 md:gap-6 items-start md:items-center"
                   >
                     <div className="text-[13.5px] font-semibold text-[#0A224E] tabular-nums">
                       {formatReadableDate(ev.start_date)}
@@ -835,6 +839,10 @@ export function SchoolAcademicsPage({
                   className="absolute right-0 top-0 h-full w-full sm:w-[74%] object-cover object-center"
                 />
                 <div
+                  className="absolute inset-0 bg-[#0A224E]/60 sm:bg-transparent"
+                  aria-hidden="true"
+                />
+                <div
                   className="absolute inset-0 bg-gradient-to-r from-[#0A224E] via-[#0A224E]/90 sm:via-[#0A224E]/80 to-transparent"
                   aria-hidden="true"
                 />
@@ -846,18 +854,18 @@ export function SchoolAcademicsPage({
                   aria-hidden="true"
                 />
 
-                <div className="relative z-10 px-6 py-8 sm:px-10 sm:py-10 max-w-xl">
-                  <h2 className="font-school-serif text-[28px] sm:text-[34px] font-bold text-white leading-tight">
+                <div className="relative z-10 px-5 py-8 sm:px-10 sm:py-10 max-w-xl">
+                  <h2 className="font-school-serif text-[26px] sm:text-[34px] font-bold text-white leading-tight">
                     Ready to Begin?
                   </h2>
                   <p className="mt-1.5 text-[14.5px] sm:text-[16px] text-slate-100">
                     Speak with our academic office about streams, subjects, and
                     placement for Admissions 2027.
                   </p>
-                  <div className="mt-5 flex flex-wrap items-center gap-3.5">
+                  <div className="mt-5 flex flex-wrap items-center gap-3 sm:gap-3.5">
                     <Link
                       href={applyHref}
-                      className="inline-flex items-center gap-2 rounded-full bg-[#F5B82E] hover:bg-[#E5A71E] px-6 py-2.5 text-[13.5px] font-bold text-[#0A224E] shadow-sm transition-colors whitespace-nowrap"
+                      className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#F5B82E] hover:bg-[#E5A71E] px-5 sm:px-6 py-2.5 text-[13.5px] font-bold text-[#0A224E] shadow-sm transition-colors whitespace-nowrap"
                     >
                       <span>Admissions 2027</span>
                       <ArrowRight className="h-4 w-4" />
@@ -865,7 +873,7 @@ export function SchoolAcademicsPage({
                     <button
                       type="button"
                       onClick={() => openContactModal('Academic Programs')}
-                      className="inline-flex items-center gap-2 rounded-full border border-white/80 bg-[#0A224E]/70 hover:bg-[#0A224E]/95 px-6 py-2.5 text-[13.5px] font-semibold text-white transition-colors whitespace-nowrap cursor-pointer"
+                      className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-white/80 bg-[#0A224E]/70 hover:bg-[#0A224E]/95 px-5 sm:px-6 py-2.5 text-[13.5px] font-semibold text-white transition-colors whitespace-nowrap cursor-pointer"
                     >
                       <span>Contact Academic Office</span>
                       <ArrowRight className="h-4 w-4" />
@@ -882,21 +890,21 @@ export function SchoolAcademicsPage({
               role="dialog"
               aria-modal="true"
               aria-labelledby="department-modal-title"
-              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 sm:p-4 backdrop-blur-xs"
               onClick={() => setSelectedDepartment(null)}
             >
               <div
-                className="w-full max-w-xl overflow-hidden rounded-2xl bg-white text-[#1E293B] shadow-2xl"
+                className="flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl bg-white text-[#1E293B] shadow-2xl"
                 onClick={(e) => e.stopPropagation()}
               >
-                <div className="flex items-center justify-between bg-[#0A224E] px-6 py-4 text-white">
-                  <div>
-                    <p className="text-[12px] text-[#F5B82E] font-medium">
+                <div className="flex shrink-0 items-center justify-between bg-[#0A224E] px-5 sm:px-6 py-4 text-white">
+                  <div className="min-w-0 pr-3">
+                    <p className="text-[12px] text-[#F5B82E] font-medium truncate">
                       {selectedDepartment.category} · {selectedDepartment.code}
                     </p>
                     <h3
                       id="department-modal-title"
-                      className="font-school-serif text-xl font-bold"
+                      className="font-school-serif text-lg sm:text-xl font-bold truncate"
                     >
                       {selectedDepartment.name}
                     </h3>
@@ -905,13 +913,13 @@ export function SchoolAcademicsPage({
                     type="button"
                     aria-label="Close department dialog"
                     onClick={() => setSelectedDepartment(null)}
-                    className="rounded-lg p-1.5 text-slate-200 hover:bg-white/10 hover:text-white cursor-pointer"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-slate-200 hover:bg-white/10 hover:text-white cursor-pointer"
                   >
                     <X className="h-5 w-5" />
                   </button>
                 </div>
 
-                <div className="p-6 space-y-5">
+                <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5">
                   <p className="text-sm leading-relaxed text-slate-600">
                     {selectedDepartment.description}
                   </p>

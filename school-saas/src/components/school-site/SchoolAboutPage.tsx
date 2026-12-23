@@ -124,12 +124,16 @@ export function SchoolAboutPage({
         <>
           <main className="bg-white">
             {/* ── 1. About Us Hero Banner ──────────────────────────────────── */}
-            <section className="relative overflow-hidden bg-[#0A224E] min-h-[260px] sm:min-h-[310px] flex items-center">
+            <section className="relative overflow-hidden bg-[#0A224E] min-h-[240px] sm:min-h-[300px] flex items-center">
               <img
                 src="/hero/campus.jpg"
                 alt={`${schoolName} campus`}
                 referrerPolicy="no-referrer"
                 className="absolute right-0 top-0 h-full w-full lg:w-[72%] object-cover object-center"
+              />
+              <div
+                className="absolute inset-0 bg-[#071633]/55 md:bg-transparent"
+                aria-hidden="true"
               />
               <div
                 className="absolute inset-0 bg-gradient-to-r from-[#071633] via-[#0A224E]/90 to-[#0A224E]/25"
@@ -143,15 +147,15 @@ export function SchoolAboutPage({
                 aria-hidden="true"
               />
 
-              <div className="relative z-10 w-full px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 py-11 sm:py-14">
+              <div className="relative z-10 w-full px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 py-10 sm:py-14">
                 <div className="max-w-2xl">
-                  <p className="font-school-serif text-[14px] sm:text-[15px] font-bold tracking-wide text-[#F5B82E]">
+                  <p className="font-school-serif text-[13.5px] sm:text-[15px] font-bold tracking-wide text-[#F5B82E]">
                     About Us
                   </p>
-                  <h1 className="font-school-serif mt-2 text-[32px] sm:text-[42px] lg:text-[46px] font-bold leading-[1.12] tracking-tight text-white">
+                  <h1 className="font-school-serif mt-2 text-[28px] sm:text-[40px] lg:text-[46px] font-bold leading-[1.12] tracking-tight text-white">
                     Our History, Mission &amp; Values
                   </h1>
-                  <p className="mt-3 max-w-xl text-[15px] sm:text-[17px] leading-relaxed text-slate-100/95">
+                  <p className="mt-3 max-w-xl text-[14.5px] sm:text-[17px] leading-relaxed text-slate-100/95">
                     Inspiring excellence, nurturing character, and educating
                     leaders in {heroRegion} since 1994.
                   </p>
@@ -176,12 +180,12 @@ export function SchoolAboutPage({
             {/* ── 2. Welcome from the Principal ────────────────────────────── */}
             <section
               id="principal"
-              className="w-full px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 py-12 sm:py-14 border-b border-slate-200"
+              className="w-full px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 py-11 sm:py-14 border-b border-slate-200"
             >
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-0 items-start">
-                <div className="lg:col-span-5 lg:pr-10 lg:border-r lg:border-slate-200">
-                  <div className="grid grid-cols-1 sm:grid-cols-[190px_1fr] xl:grid-cols-[210px_1fr] gap-6 items-start">
-                    <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100 shadow-xs aspect-[4/4.4] w-full max-w-[220px] sm:max-w-none">
+                <div className="lg:col-span-5 pb-8 border-b border-slate-200 lg:pb-0 lg:border-b-0 lg:pr-10 lg:border-r lg:border-slate-200">
+                  <div className="grid grid-cols-1 sm:grid-cols-[190px_1fr] xl:grid-cols-[210px_1fr] gap-5 sm:gap-6 items-start">
+                    <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100 shadow-xs aspect-[4/4.4] w-full max-w-[200px] sm:max-w-none">
                       <img
                         src="/school-site/principal.jpg"
                         alt={`Principal of ${schoolName}`}
@@ -191,12 +195,12 @@ export function SchoolAboutPage({
                     </div>
 
                     <div className="pt-1">
-                      <h2 className="font-school-serif text-[24px] sm:text-[27px] font-bold text-[#0A224E] leading-tight">
+                      <h2 className="font-school-serif text-[23px] sm:text-[27px] font-bold text-[#0A224E] leading-tight">
                         Welcome from the Principal
                       </h2>
                       <div className="mt-2.5 h-[3px] w-14 bg-[#F5B82E]" />
 
-                      <div className="mt-5">
+                      <div className="mt-4 sm:mt-5">
                         <p className="font-school-serif italic font-bold text-[15px] text-[#0A224E]">
                           Dr. Samuel K. Davies
                         </p>
@@ -245,8 +249,8 @@ export function SchoolAboutPage({
               </h2>
               <div className="mt-2 h-[3px] w-14 bg-[#F5B82E]" />
 
-              <div className="mt-7 grid grid-cols-1 md:grid-cols-3 gap-5">
-                <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-6">
+              <div className="mt-7 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 [&>*:nth-child(3)]:md:col-span-2 [&>*:nth-child(3)]:lg:col-span-1">
+                <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-5 sm:p-6">
                   <div className="flex items-center gap-2.5 text-[#0A224E]">
                     <Target className="h-5 w-5 shrink-0 text-[#0A224E]" />
                     <h3 className="font-school-serif text-[18px] font-bold">
@@ -260,7 +264,7 @@ export function SchoolAboutPage({
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-6">
+                <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-5 sm:p-6">
                   <div className="flex items-center gap-2.5 text-[#0A224E]">
                     <Eye className="h-5 w-5 shrink-0 text-[#0A224E]" />
                     <h3 className="font-school-serif text-[18px] font-bold">
@@ -274,7 +278,7 @@ export function SchoolAboutPage({
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-6">
+                <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-5 sm:p-6">
                   <div className="flex items-center gap-2.5 text-[#0A224E]">
                     <Star className="h-5 w-5 shrink-0 fill-[#0A224E] text-[#0A224E]" />
                     <h3 className="font-school-serif text-[18px] font-bold">
@@ -345,13 +349,13 @@ export function SchoolAboutPage({
               </h2>
               <div className="mt-2 h-[3px] w-14 bg-[#F5B82E]" />
 
-              <div className="mt-7 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+              <div className="mt-7 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
                 {leadershipTeam.map((member) => (
                   <button
                     key={member.id}
                     type="button"
                     onClick={() => setSelectedLeader(member)}
-                    className="group flex items-center gap-3.5 rounded-xl border border-slate-200 bg-white p-3.5 text-left shadow-xs hover:border-[#0A224E]/35 hover:shadow-md transition-all cursor-pointer"
+                    className="group flex min-h-[76px] items-center gap-3.5 rounded-xl border border-slate-200 bg-white p-3.5 text-left shadow-xs hover:border-[#0A224E]/35 hover:shadow-md transition-all cursor-pointer"
                   >
                     {member.photo ? (
                       <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
@@ -372,7 +376,7 @@ export function SchoolAboutPage({
                     )}
 
                     <div className="min-w-0">
-                      <h3 className="font-school-serif text-[14.5px] font-bold text-[#0A224E] group-hover:text-[#173A7A] leading-snug truncate">
+                      <h3 className="font-school-serif text-[14.5px] font-bold text-[#0A224E] group-hover:text-[#173A7A] leading-snug line-clamp-2">
                         {member.name}
                       </h3>
                       <p className="mt-0.5 text-[12px] text-slate-600 leading-snug">
@@ -394,6 +398,10 @@ export function SchoolAboutPage({
                   className="absolute right-0 top-0 h-full w-full sm:w-[74%] object-cover object-center"
                 />
                 <div
+                  className="absolute inset-0 bg-[#0A224E]/60 sm:bg-transparent"
+                  aria-hidden="true"
+                />
+                <div
                   className="absolute inset-0 bg-gradient-to-r from-[#0A224E] via-[#0A224E]/90 sm:via-[#0A224E]/80 to-transparent"
                   aria-hidden="true"
                 />
@@ -405,18 +413,18 @@ export function SchoolAboutPage({
                   aria-hidden="true"
                 />
 
-                <div className="relative z-10 px-6 py-8 sm:px-10 sm:py-10 max-w-xl">
-                  <h2 className="font-school-serif text-[28px] sm:text-[34px] font-bold text-white leading-tight">
+                <div className="relative z-10 px-5 py-8 sm:px-10 sm:py-10 max-w-xl">
+                  <h2 className="font-school-serif text-[26px] sm:text-[34px] font-bold text-white leading-tight">
                     Join Our Community
                   </h2>
                   <p className="mt-1.5 text-[14.5px] sm:text-[16px] text-slate-100">
                     Discover how {schoolName} can help shape your child&apos;s
                     future.
                   </p>
-                  <div className="mt-5 flex flex-wrap items-center gap-3.5">
+                  <div className="mt-5 flex flex-wrap items-center gap-3 sm:gap-3.5">
                     <Link
                       href={applyHref}
-                      className="inline-flex items-center gap-2 rounded-full bg-[#F5B82E] hover:bg-[#E5A71E] px-6 py-2.5 text-[13.5px] font-bold text-[#0A224E] shadow-sm transition-colors whitespace-nowrap"
+                      className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#F5B82E] hover:bg-[#E5A71E] px-5 sm:px-6 py-2.5 text-[13.5px] font-bold text-[#0A224E] shadow-sm transition-colors whitespace-nowrap"
                     >
                       <span>Admissions 2027</span>
                       <ArrowRight className="h-4 w-4" />
@@ -426,7 +434,7 @@ export function SchoolAboutPage({
                       onClick={() =>
                         openContactModal('Admissions 2027 Inquiry')
                       }
-                      className="inline-flex items-center gap-2 rounded-full bg-[#F5B82E] hover:bg-[#E5A71E] px-6 py-2.5 text-[13.5px] font-bold text-[#0A224E] shadow-sm transition-colors whitespace-nowrap cursor-pointer"
+                      className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#F5B82E] hover:bg-[#E5A71E] px-5 sm:px-6 py-2.5 text-[13.5px] font-bold text-[#0A224E] shadow-sm transition-colors whitespace-nowrap cursor-pointer"
                     >
                       <span>Contact Us</span>
                       <ArrowRight className="h-4 w-4" />
@@ -443,21 +451,21 @@ export function SchoolAboutPage({
               role="dialog"
               aria-modal="true"
               aria-labelledby="leader-modal-title"
-              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 sm:p-4 backdrop-blur-xs"
               onClick={() => setSelectedLeader(null)}
             >
               <div
-                className="w-full max-w-lg overflow-hidden rounded-2xl bg-white text-[#1E293B] shadow-2xl"
+                className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white text-[#1E293B] shadow-2xl"
                 onClick={(e) => e.stopPropagation()}
               >
-                <div className="flex items-center justify-between bg-[#0A224E] px-6 py-4 text-white">
-                  <div>
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-[#F5B82E]">
+                <div className="flex shrink-0 items-center justify-between bg-[#0A224E] px-5 sm:px-6 py-4 text-white">
+                  <div className="min-w-0 pr-3">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-[#F5B82E] truncate">
                       {selectedLeader.department}
                     </p>
                     <h3
                       id="leader-modal-title"
-                      className="font-school-serif text-xl font-bold"
+                      className="font-school-serif text-lg sm:text-xl font-bold truncate"
                     >
                       {selectedLeader.name}
                     </h3>
@@ -466,13 +474,13 @@ export function SchoolAboutPage({
                     type="button"
                     aria-label="Close profile dialog"
                     onClick={() => setSelectedLeader(null)}
-                    className="rounded-lg p-1.5 text-slate-200 hover:bg-white/10 hover:text-white cursor-pointer"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-slate-200 hover:bg-white/10 hover:text-white cursor-pointer"
                   >
                     <X className="h-5 w-5" />
                   </button>
                 </div>
 
-                <div className="p-6 space-y-4">
+                <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4">
                   <div className="flex items-start gap-4">
                     {selectedLeader.photo ? (
                       <img

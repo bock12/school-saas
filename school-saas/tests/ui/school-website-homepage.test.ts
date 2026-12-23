@@ -25,6 +25,10 @@ const ADMISSIONS_COMPONENT_PATH = path.join(
   ROOT,
   'src/components/school-site/SchoolAdmissionsPage.tsx'
 );
+const STUDENT_LIFE_COMPONENT_PATH = path.join(
+  ROOT,
+  'src/components/school-site/SchoolStudentLifePage.tsx'
+);
 const HOMEPAGE_PATH = path.join(ROOT, 'src/app/[tenant]/page.tsx');
 const ABOUT_PAGE_PATH = path.join(ROOT, 'src/app/[tenant]/about/page.tsx');
 const ACADEMICS_PAGE_PATH = path.join(
@@ -35,6 +39,10 @@ const ADMISSIONS_PAGE_PATH = path.join(
   ROOT,
   'src/app/[tenant]/admissions/page.tsx'
 );
+const STUDENT_LIFE_PAGE_PATH = path.join(
+  ROOT,
+  'src/app/[tenant]/student-life/page.tsx'
+);
 
 test('individual school website pages use verified local image assets only', () => {
   const combinedSource = [
@@ -43,6 +51,7 @@ test('individual school website pages use verified local image assets only', () 
     fs.readFileSync(ABOUT_COMPONENT_PATH, 'utf8'),
     fs.readFileSync(ACADEMICS_COMPONENT_PATH, 'utf8'),
     fs.readFileSync(ADMISSIONS_COMPONENT_PATH, 'utf8'),
+    fs.readFileSync(STUDENT_LIFE_COMPONENT_PATH, 'utf8'),
   ].join('\n');
 
   const assetMatches = [
@@ -80,12 +89,13 @@ test('individual school website pages use verified local image assets only', () 
   );
 });
 
-test('individual school homepage, about, academics, and admissions pages include all layout sections, full-width padding, and wiring', () => {
+test('individual school homepage, about, academics, admissions, and student life pages include all layout sections, full-width padding, and wiring', () => {
   const chromeSource = fs.readFileSync(CHROME_PATH, 'utf8');
   const homepageSource = fs.readFileSync(HOMEPAGE_COMPONENT_PATH, 'utf8');
   const aboutSource = fs.readFileSync(ABOUT_COMPONENT_PATH, 'utf8');
   const academicsSource = fs.readFileSync(ACADEMICS_COMPONENT_PATH, 'utf8');
   const admissionsSource = fs.readFileSync(ADMISSIONS_COMPONENT_PATH, 'utf8');
+  const studentLifeSource = fs.readFileSync(STUDENT_LIFE_COMPONENT_PATH, 'utf8');
   const combined = `${chromeSource}\n${homepageSource}`;
 
   const requiredHomepageLabels = [
@@ -183,18 +193,69 @@ test('individual school homepage, about, academics, and admissions pages include
     );
   }
 
+  const requiredStudentLifeLabels = [
+    'Life Beyond the Classroom',
+    'Explore Activities',
+    'Download Student Handbook',
+    'Student Clubs',
+    'Competitive Sports',
+    'House System Competition',
+    'Sports &amp; Athletics',
+    'Student Clubs &amp; Societies',
+    'The Inter-House Tradition',
+    'Kono House',
+    'Bonthe House',
+    'Gola House',
+    'Loko House',
+    'Student Council &amp; Leadership Council',
+    'Schedule a Campus Visit',
+    'View School Calendar',
+  ];
+
+  for (const label of requiredStudentLifeLabels) {
+    assert.ok(
+      studentLifeSource.includes(label),
+      `Expected school Student Life page section/label: ${label}`
+    );
+  }
+
   for (const fileText of [
     chromeSource,
     homepageSource,
     aboutSource,
     academicsSource,
     admissionsSource,
+    studentLifeSource,
   ]) {
     assert.ok(
       fileText.includes('xl:px-16 2xl:px-20'),
       'Expected full-width responsive padding matching main landing page'
     );
+    assert.ok(
+      fileText.includes('max-h-[90dvh]'),
+      'Expected modals to stay bounded within mobile and tablet viewport heights'
+    );
   }
+
+  assert.ok(
+    chromeSource.includes('max-h-[calc(100dvh-72px)] overflow-y-auto') &&
+      chromeSource.includes('min-h-[44px]'),
+    'Expected scrollable mobile navigation drawer with accessible >=44px touch targets'
+  );
+  assert.ok(
+    homepageSource.includes('onTouchStart') &&
+      homepageSource.includes('lg:grid-cols-4 divide-x-0 lg:divide-x'),
+    'Expected touch-swipe hero carousel and clean 2x2 mobile quick-action borders'
+  );
+  assert.ok(
+    admissionsSource.includes('sm:grid-cols-2 xl:grid-cols-3') &&
+      admissionsSource.includes('text-base sm:text-sm'),
+    'Expected non-cramped tablet tuition grid and iOS zoom-safe form inputs'
+  );
+  assert.ok(
+    studentLifeSource.includes('grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4'),
+    'Expected non-cramped tablet inter-house grid across breakpoints'
+  );
 
   const homePageSource = fs.readFileSync(HOMEPAGE_PATH, 'utf8');
   assert.ok(
@@ -234,6 +295,19 @@ test('individual school homepage, about, academics, and admissions pages include
   assert.ok(
     admissionsPageSource.includes('getPublicSchoolCalendarHighlights'),
     'Tenant admissions page should load public published calendar highlights safely'
+  );
+
+  const studentLifePageSource = fs.readFileSync(
+    STUDENT_LIFE_PAGE_PATH,
+    'utf8'
+  );
+  assert.ok(
+    studentLifePageSource.includes('SchoolStudentLifePage'),
+    'Tenant student-life page should render SchoolStudentLifePage for individual schools'
+  );
+  assert.ok(
+    studentLifePageSource.includes('getPublicSchoolCalendarHighlights'),
+    'Tenant student-life page should load public published calendar highlights safely'
   );
 });
 
