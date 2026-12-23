@@ -228,6 +228,7 @@ export function SchoolSiteChrome({
   const homeHref = tenantPath(tenant.slug, '/');
   const aboutHref = tenantPath(tenant.slug, '/about');
   const academicsHref = tenantPath(tenant.slug, '/academics');
+  const admissionsHref = tenantPath(tenant.slug, '/admissions');
   const applyHref = tenantPath(tenant.slug, '/apply');
   const statusHref = tenantPath(tenant.slug, '/apply/status');
   const newsHref = tenantPath(tenant.slug, '/news');
@@ -295,6 +296,7 @@ export function SchoolSiteChrome({
       label: 'Admissions',
       isActive: activeNav === 'admissions',
       items: [
+        { label: 'Admissions Overview', href: admissionsHref },
         { label: 'Apply Online (2027)', href: applyHref },
         { label: 'Check Application Status', href: statusHref },
         {
@@ -593,9 +595,24 @@ export function SchoolSiteChrome({
               <Link
                 href={academicsHref}
                 onClick={() => setMobileMenuOpen(false)}
-                className="block rounded-lg px-3 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                className={`block rounded-lg px-3 py-2.5 text-sm font-medium ${
+                  activeNav === 'academics'
+                    ? 'font-semibold text-[#0A224E] bg-[#F5B82E]/15'
+                    : 'text-slate-700 hover:bg-slate-50'
+                }`}
               >
                 Academics
+              </Link>
+              <Link
+                href={admissionsHref}
+                onClick={() => setMobileMenuOpen(false)}
+                className={`block rounded-lg px-3 py-2.5 text-sm font-medium ${
+                  activeNav === 'admissions'
+                    ? 'font-semibold text-[#0A224E] bg-[#F5B82E]/15'
+                    : 'text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                Admissions
               </Link>
               <Link
                 href={newsHref}
@@ -718,7 +735,7 @@ export function SchoolSiteChrome({
                   Contact
                 </button>
                 <Link
-                  href={applyHref}
+                  href={admissionsHref}
                   className="hover:text-[#F5B82E] transition-colors"
                 >
                   Admissions

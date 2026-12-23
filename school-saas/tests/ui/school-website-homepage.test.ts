@@ -21,11 +21,19 @@ const ACADEMICS_COMPONENT_PATH = path.join(
   ROOT,
   'src/components/school-site/SchoolAcademicsPage.tsx'
 );
+const ADMISSIONS_COMPONENT_PATH = path.join(
+  ROOT,
+  'src/components/school-site/SchoolAdmissionsPage.tsx'
+);
 const HOMEPAGE_PATH = path.join(ROOT, 'src/app/[tenant]/page.tsx');
 const ABOUT_PAGE_PATH = path.join(ROOT, 'src/app/[tenant]/about/page.tsx');
 const ACADEMICS_PAGE_PATH = path.join(
   ROOT,
   'src/app/[tenant]/academics/page.tsx'
+);
+const ADMISSIONS_PAGE_PATH = path.join(
+  ROOT,
+  'src/app/[tenant]/admissions/page.tsx'
 );
 
 test('individual school website pages use verified local image assets only', () => {
@@ -34,6 +42,7 @@ test('individual school website pages use verified local image assets only', () 
     fs.readFileSync(HOMEPAGE_COMPONENT_PATH, 'utf8'),
     fs.readFileSync(ABOUT_COMPONENT_PATH, 'utf8'),
     fs.readFileSync(ACADEMICS_COMPONENT_PATH, 'utf8'),
+    fs.readFileSync(ADMISSIONS_COMPONENT_PATH, 'utf8'),
   ].join('\n');
 
   const assetMatches = [
@@ -71,11 +80,12 @@ test('individual school website pages use verified local image assets only', () 
   );
 });
 
-test('individual school homepage, about, and academics pages include all layout sections, full-width padding, and wiring', () => {
+test('individual school homepage, about, academics, and admissions pages include all layout sections, full-width padding, and wiring', () => {
   const chromeSource = fs.readFileSync(CHROME_PATH, 'utf8');
   const homepageSource = fs.readFileSync(HOMEPAGE_COMPONENT_PATH, 'utf8');
   const aboutSource = fs.readFileSync(ABOUT_COMPONENT_PATH, 'utf8');
   const academicsSource = fs.readFileSync(ACADEMICS_COMPONENT_PATH, 'utf8');
+  const admissionsSource = fs.readFileSync(ADMISSIONS_COMPONENT_PATH, 'utf8');
   const combined = `${chromeSource}\n${homepageSource}`;
 
   const requiredHomepageLabels = [
@@ -147,11 +157,38 @@ test('individual school homepage, about, and academics pages include all layout 
     );
   }
 
+  const requiredAdmissionsLabels = [
+    'Admissions 2027',
+    'Now Open',
+    'Apply Online Now',
+    'Download Prospectus',
+    'Admission Process &amp; Steps',
+    '1. Inquiry &amp; Campus Tour',
+    '2. Application Form',
+    '3. Entrance Assessment',
+    '4. Interview &amp; Enrollment',
+    'Entry Requirements &amp; Age Guidelines',
+    'Junior Secondary School (JSS 1 - JSS 3)',
+    'Senior Secondary School (SSS 1 - SSS 3)',
+    'Important Dates &amp; Deadlines 2027',
+    'Tuition, Fees &amp; Scholarships',
+    'Online Application Inquiry',
+    'Submit Application Inquiry',
+  ];
+
+  for (const label of requiredAdmissionsLabels) {
+    assert.ok(
+      admissionsSource.includes(label),
+      `Expected school Admissions page section/label: ${label}`
+    );
+  }
+
   for (const fileText of [
     chromeSource,
     homepageSource,
     aboutSource,
     academicsSource,
+    admissionsSource,
   ]) {
     assert.ok(
       fileText.includes('xl:px-16 2xl:px-20'),
@@ -187,6 +224,16 @@ test('individual school homepage, about, and academics pages include all layout 
   assert.ok(
     academicsPageSource.includes('getPublicAcademicOverview'),
     'Tenant academics page should load public departments and subjects safely'
+  );
+
+  const admissionsPageSource = fs.readFileSync(ADMISSIONS_PAGE_PATH, 'utf8');
+  assert.ok(
+    admissionsPageSource.includes('SchoolAdmissionsPage'),
+    'Tenant admissions page should render SchoolAdmissionsPage for individual schools'
+  );
+  assert.ok(
+    admissionsPageSource.includes('getPublicSchoolCalendarHighlights'),
+    'Tenant admissions page should load public published calendar highlights safely'
   );
 });
 
