@@ -5,30 +5,70 @@ import test from 'node:test';
 import { submitSchoolInquiry } from '../../src/app/actions/school-public';
 
 const ROOT = path.resolve(process.cwd());
-const COMPONENT_PATH = path.join(
+const CHROME_PATH = path.join(
+  ROOT,
+  'src/components/school-site/SchoolSiteChrome.tsx'
+);
+const HOMEPAGE_COMPONENT_PATH = path.join(
   ROOT,
   'src/components/school-site/SchoolWebsiteHomepage.tsx'
 );
-const PAGE_PATH = path.join(ROOT, 'src/app/[tenant]/page.tsx');
+const ABOUT_COMPONENT_PATH = path.join(
+  ROOT,
+  'src/components/school-site/SchoolAboutPage.tsx'
+);
+const HOMEPAGE_PATH = path.join(ROOT, 'src/app/[tenant]/page.tsx');
+const ABOUT_PAGE_PATH = path.join(ROOT, 'src/app/[tenant]/about/page.tsx');
 
-test('individual school homepage uses verified local image assets only', () => {
-  const source = fs.readFileSync(COMPONENT_PATH, 'utf8');
-  const assetMatches = [...source.matchAll(/['"](\/(?:school-site|hero)\/[^'"]+\.(?:jpg|jpeg|png|webp))['"]/g)];
-  assert.ok(assetMatches.length >= 5, 'Expected school website photography assets to be referenced');
+test('individual school homepage and about page use verified local image assets only', () => {
+  const combinedSource = [
+    fs.readFileSync(CHROME_PATH, 'utf8'),
+    fs.readFileSync(HOMEPAGE_COMPONENT_PATH, 'utf8'),
+    fs.readFileSync(ABOUT_COMPONENT_PATH, 'utf8'),
+  ].join('\n');
+
+  const assetMatches = [
+    ...combinedSource.matchAll(
+      /['"](\/(?:school-site|hero)\/[^'"]+\.(?:jpg|jpeg|png|webp))['"]/g
+    ),
+  ];
+  assert.ok(
+    assetMatches.length >= 6,
+    'Expected school website photography assets to be referenced'
+  );
 
   for (const [, relAsset] of assetMatches) {
     const absPath = path.join(ROOT, 'public', relAsset.replace(/^\//, ''));
-    assert.ok(fs.existsSync(absPath), `Missing static image asset under public/: ${relAsset}`);
+    assert.ok(
+      fs.existsSync(absPath),
+      `Missing static image asset under public/: ${relAsset}`
+    );
   }
 
-  assert.equal(source.includes('unsplash.com'), false, 'Should not depend on external Unsplash URLs');
-  assert.equal(source.includes('picsum.photos'), false, 'Should not depend on placeholder Picsum URLs');
-  assert.equal(source.includes('window.alert'), false, 'Must not call window.alert inside iFrame');
+  assert.equal(
+    combinedSource.includes('unsplash.com'),
+    false,
+    'Should not depend on external Unsplash URLs'
+  );
+  assert.equal(
+    combinedSource.includes('picsum.photos'),
+    false,
+    'Should not depend on placeholder Picsum URLs'
+  );
+  assert.equal(
+    combinedSource.includes('window.alert'),
+    false,
+    'Must not call window.alert inside iFrame'
+  );
 });
 
-test('individual school homepage includes all layout sections and working interactive triggers', () => {
-  const source = fs.readFileSync(COMPONENT_PATH, 'utf8');
-  const requiredSections = [
+test('individual school homepage and about page include all layout sections, full-width padding, and wiring', () => {
+  const chromeSource = fs.readFileSync(CHROME_PATH, 'utf8');
+  const homepageSource = fs.readFileSync(HOMEPAGE_COMPONENT_PATH, 'utf8');
+  const aboutSource = fs.readFileSync(ABOUT_COMPONENT_PATH, 'utf8');
+  const combined = `${chromeSource}\n${homepageSource}`;
+
+  const requiredHomepageLabels = [
     'Parent Portal',
     'Student Portal',
     'Staff Login',
@@ -44,18 +84,64 @@ test('individual school homepage includes all layout sections and working intera
     'Educating Today. Empowering Tomorrow.',
   ];
 
-  for (const label of requiredSections) {
-    assert.ok(source.includes(label), `Expected school homepage section/label: ${label}`);
+  for (const label of requiredHomepageLabels) {
+    assert.ok(
+      combined.includes(label),
+      `Expected school homepage section/label: ${label}`
+    );
   }
 
-  const pageSource = fs.readFileSync(PAGE_PATH, 'utf8');
+  const requiredAboutLabels = [
+    'Our History, Mission &amp; Values',
+    'Welcome from the Principal',
+    'Principal&apos;s Welcome',
+    'Our Mission, Vision &amp; Core Values',
+    'Our Mission',
+    'Our Vision',
+    'Our Core Values',
+    'Our History &amp; Heritage',
+    'Leadership &amp; Administration',
+    'Dr. Samuel K. Davies',
+    'Mrs. Aminata Sesay',
+    'Mr. Michael Koroma',
+    'Mrs. Fatmata Bangura',
+    'Join Our Community',
+    'Admissions 2027',
+    'Contact Us',
+  ];
+
+  for (const label of requiredAboutLabels) {
+    assert.ok(
+      aboutSource.includes(label),
+      `Expected school About Us page section/label: ${label}`
+    );
+  }
+
+  for (const fileText of [chromeSource, homepageSource, aboutSource]) {
+    assert.ok(
+      fileText.includes('xl:px-16 2xl:px-20'),
+      'Expected full-width responsive padding matching main landing page'
+    );
+  }
+
+  const homePageSource = fs.readFileSync(HOMEPAGE_PATH, 'utf8');
   assert.ok(
-    pageSource.includes('SchoolWebsiteHomepage'),
+    homePageSource.includes('SchoolWebsiteHomepage'),
     'Tenant landing page should render SchoolWebsiteHomepage for individual schools'
   );
   assert.ok(
-    pageSource.includes('getPublicSchoolCalendarHighlights'),
+    homePageSource.includes('getPublicSchoolCalendarHighlights'),
     'Tenant landing page should load public published calendar highlights safely'
+  );
+
+  const aboutPageSource = fs.readFileSync(ABOUT_PAGE_PATH, 'utf8');
+  assert.ok(
+    aboutPageSource.includes('SchoolAboutPage'),
+    'Tenant about page should render SchoolAboutPage for individual schools'
+  );
+  assert.ok(
+    aboutPageSource.includes('getPublicSchoolCalendarHighlights'),
+    'Tenant about page should load public published calendar highlights safely'
   );
 });
 
