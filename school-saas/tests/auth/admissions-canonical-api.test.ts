@@ -202,6 +202,18 @@ function createAdmissionsMockEnvironment(options: {
             if (idF?.val === ORG_PARENT_ID) return { data: { id: ORG_PARENT_ID, parent_id: null, type: 'organization' }, error: null };
             return { data: null, error: null };
           }
+          if (table === 'teachers') {
+            const profileFilter = filters.find((f) => f.col === 'profile_id');
+            const tenantFilter = filters.find((f) => f.col === 'tenant_id');
+            const matchesProfile = Boolean(profile && profile.id === profileFilter?.val);
+            const matchesTenant = Boolean(profile && profile.tenant_id === tenantFilter?.val);
+            return {
+              data: matchesProfile && matchesTenant
+                ? { id: 'teacher-1', profile_id: profile.id, tenant_id: profile.tenant_id }
+                : null,
+              error: null,
+            };
+          }
           if (table === 'applicants') {
             const idF = filters.find((f) => f.col === 'id');
             const match = applicants.find((a) => a.id === idF?.val);
