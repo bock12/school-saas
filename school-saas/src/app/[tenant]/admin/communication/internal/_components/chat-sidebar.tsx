@@ -3,7 +3,7 @@
 import { useState, useMemo } from 'react';
 import {
   Search, Plus, Users, MessageSquare, CheckCheck, Check, Pin,
-  Star, X, Circle, Clock, ChevronDown, Pencil, Settings2
+  Star, X, Circle, Clock, ChevronDown, Pencil, Settings2, BellOff
 } from 'lucide-react';
 import type { ChatChannel, ChatUser } from './actions';
 
@@ -272,6 +272,7 @@ export default function ChatSidebar({
                     <span className={`text-xs font-bold truncate ${unread > 0 ? 'text-[hsl(var(--text-primary))]' : 'text-[hsl(var(--text-secondary))]'}`}>
                       {displayName}
                       {ch.is_pinned && <Pin className="w-2.5 h-2.5 inline ml-1 text-[hsl(var(--accent))] opacity-70" />}
+                      {ch.is_muted && <BellOff className="w-2.5 h-2.5 inline ml-1 text-[hsl(var(--text-tertiary))] opacity-70" aria-label="Muted" />}
                     </span>
                     <span className="text-[9px] text-[hsl(var(--text-tertiary))] shrink-0">
                       {formatTime(lastMsg?.created_at || ch.updated_at)}

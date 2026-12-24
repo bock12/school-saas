@@ -27,6 +27,8 @@ export default function TimetablePage() {
   const [error, setError] = useState<string | null>(null);
   const [selectedSession, setSelectedSession] = useState<string>('');
   const [creating, setCreating] = useState(false);
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [newSchedule, setNewSchedule] = useState({
     session_id: '',
@@ -74,11 +76,17 @@ export default function TimetablePage() {
   };
 
   useEffect(() => {
-    fetchSessions();
+    const timer = setTimeout(() => {
+      void fetchSessions();
+    }, 0);
+    return () => clearTimeout(timer);
   }, [tenant]);
 
   useEffect(() => {
-    fetchSchedules();
+    const timer = setTimeout(() => {
+      void fetchSchedules();
+    }, 0);
+    return () => clearTimeout(timer);
   }, [selectedSession, tenant]);
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -91,6 +99,7 @@ export default function TimetablePage() {
     });
     if (result.success) {
       setCreating(false);
+      setShowCreateModal(false);
       setNewSchedule({ session_id: selectedSession, class_name: '', subject_id: '', subject_name: '', exam_date: '', start_time: '', end_time: '', room_number: '', invigilator_name: '', status: 'Scheduled' });
       fetchSchedules();
     } else {
@@ -109,10 +118,11 @@ export default function TimetablePage() {
     }
   };
 
-  const handleDelete = async (id: string) => {
-    if (!confirm('Are you sure you want to delete this schedule?')) return;
-    const result = await deleteExamSchedule(tenant, id);
+  const handleConfirmDelete = async () => {
+    if (!pendingDeleteId) return;
+    const result = await deleteExamSchedule(tenant, pendingDeleteId);
     if (result.success) {
+      setPendingDeleteId(null);
       fetchSchedules();
     } else {
       setError(result.error || 'Failed to delete schedule');
@@ -155,7 +165,7 @@ export default function TimetablePage() {
             </select>
           </div>
           <button
-            onClick={() => document.getElementById('create-schedule-modal')?.classList.remove('hidden')}
+            onClick={() => setShowCreateModal(true)}
             className="flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-sm font-semibold hover:opacity-90 transition-opacity w-full sm:w-auto"
           >
             <Plus className="w-4 h-4" /> Add Schedule
@@ -259,7 +269,7 @@ export default function TimetablePage() {
                         <Edit2 className="w-3.5 h-3.5 inline mr-1" /> Edit
                       </button>
                       <button
-                        onClick={() => handleDelete(row.id)}
+                        onClick={() => setPendingDeleteId(row.id)}
                         className="px-3 py-1.5 rounded bg-rose-500/10 text-rose-400 border border-rose-500/20 hover:bg-rose-500 hover:text-white text-xs font-semibold transition-all"
                       >
                         <Trash2 className="w-3.5 h-3.5 inline mr-1" /> Delete
@@ -274,7 +284,8 @@ export default function TimetablePage() {
       </div>
 
       {/* Create Schedule Modal */}
-      <div id="create-schedule-modal" className="fixed inset-0 z-50 hidden items-center justify-center bg-black/50">
+      {showCreateModal && (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
         <div className="glass-card w-full max-w-md mx-4 p-6 rounded-2xl max-h-[90vh] overflow-y-auto">
           <h3 className="text-lg font-bold text-[hsl(var(--text-primary))] mb-4">Add Exam Schedule</h3>
           <form onSubmit={handleCreate} className="space-y-4">
@@ -372,7 +383,7 @@ export default function TimetablePage() {
             <div className="flex gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => document.getElementById('create-schedule-modal')?.classList.add('hidden')}
+                onClick={() => setShowCreateModal(false)}
                 className="flex-1 px-4 py-2 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] text-sm font-semibold hover:bg-[hsl(var(--bg-tertiary)/0.8)] transition-all"
               >
                 Cancel
@@ -388,6 +399,32 @@ export default function TimetablePage() {
           </form>
         </div>
       </div>
+      )}
+
+      {pendingDeleteId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-sm rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] p-6 shadow-2xl space-y-4">
+            <h2 className="text-base font-bold text-[hsl(var(--text-primary))]">Delete Exam Schedule?</h2>
+            <p className="text-sm text-[hsl(var(--text-secondary))]">
+              This will remove the scheduled exam slot and linked invigilation duties.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setPendingDeleteId(null)}
+                className="px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-sm"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleConfirmDelete}
+                className="px-4 py-2 rounded-lg bg-rose-600 text-white text-sm font-semibold"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

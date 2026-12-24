@@ -8,8 +8,8 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import {
-  Clock, ClipboardList, Check, XCircle, ArrowRight, Calendar, TrendingUp, AlertTriangle,
-  CheckCircle2, RefreshCw, FileText, Shield, Plus
+  Clock, ClipboardList, Check, ArrowRight, Calendar, TrendingUp,
+  CheckCircle2, AlertCircle
 } from 'lucide-react';
 import { approveLeaveRequest, rejectLeaveRequest, reviewContract } from '@/lib/actions/staff';
 import type { PendingLeaveRequest, ExpiringContract } from '@/lib/types/staff';
@@ -29,43 +29,45 @@ export function ActionCenterClient({
   const [rejectedLeaves, setRejectedLeaves] = useState<string[]>([]);
   const [processedContracts, setProcessedContracts] = useState<string[]>([]);
   const [actionInProgress, setActionInProgress] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const handleApproveLeave = async (id: string, name: string) => {
     setActionInProgress(id);
+    setFeedback(null);
     const result = await approveLeaveRequest(id, tenant, undefined, `Approved for ${name}`);
     if (result.success) {
       setApprovedLeaves(prev => [...prev, id]);
+      setFeedback({ type: 'success', message: `Approved leave request for ${name}.` });
+    } else {
+      setFeedback({ type: 'error', message: result.error || 'Failed to approve leave request.' });
     }
     setActionInProgress(null);
   };
 
   const handleRejectLeave = async (id: string, reason?: string) => {
     setActionInProgress(id);
+    setFeedback(null);
     const result = await rejectLeaveRequest(id, tenant, reason);
     if (result.success) {
       setRejectedLeaves(prev => [...prev, id]);
+      setFeedback({ type: 'success', message: 'Leave request rejected.' });
+    } else {
+      setFeedback({ type: 'error', message: result.error || 'Failed to reject leave request.' });
     }
     setActionInProgress(null);
   };
 
-  const handleRenewContract = async (teacherId: string) => {
+  const handleContractAction = async (teacherId: string, action: 'renew' | 'extend' | 'terminate') => {
     setActionInProgress(teacherId);
-    const result = await reviewContract(teacherId, tenant, 'renew');
-    if (result.success) setProcessedContracts(prev => [...prev, teacherId]);
-    setActionInProgress(null);
-  };
-
-  const handleExtendContract = async (teacherId: string) => {
-    setActionInProgress(teacherId);
-    const result = await reviewContract(teacherId, tenant, 'extend');
-    if (result.success) setProcessedContracts(prev => [...prev, teacherId]);
-    setActionInProgress(null);
-  };
-
-  const handleTerminateContract = async (teacherId: string) => {
-    setActionInProgress(teacherId);
-    const result = await reviewContract(teacherId, tenant, 'terminate');
-    if (result.success) setProcessedContracts(prev => [...prev, teacherId]);
+    setFeedback(null);
+    const result = await reviewContract(teacherId, tenant, action);
+    if (result.success) {
+      setProcessedContracts(prev => [...prev, teacherId]);
+      const label = action === 'renew' ? 'Renewal' : action === 'extend' ? 'Extension' : 'Termination';
+      setFeedback({ type: 'success', message: `${label} review request logged.` });
+    } else {
+      setFeedback({ type: 'error', message: result.error || `Failed to submit ${action} request.` });
+    }
     setActionInProgress(null);
   };
 
@@ -81,6 +83,23 @@ export function ActionCenterClient({
 
   return (
     <section className="space-y-6">
+      {feedback && (
+        <div
+          className={`p-3.5 rounded-2xl border text-xs font-bold flex items-center gap-2 ${
+            feedback.type === 'success'
+              ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'
+              : 'bg-rose-500/15 border-rose-500/30 text-rose-400'
+          }`}
+        >
+          {feedback.type === 'success' ? (
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+          ) : (
+            <AlertCircle className="w-4 h-4 shrink-0" />
+          )}
+          <span>{feedback.message}</span>
+        </div>
+      )}
+
       {/* Leave Requests Approval Section */}
       <div className="glass-card p-5 sm:p-6 rounded-2xl sm:rounded-3xl border border-[hsl(var(--border))]">
         <div className="flex items-center justify-between mb-4">
@@ -197,23 +216,26 @@ export function ActionCenterClient({
                   </div>
                   <div className="flex flex-col sm:flex-row gap-2">
                     <button
-                      onClick={() => handleRenewContract(contract.id)}
+                      type="button"
+                      onClick={() => handleContractAction(contract.id, 'renew')}
                       disabled={actionInProgress === contract.id}
-                      className="px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 transition-all"
+                      className="px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 transition-all cursor-pointer disabled:opacity-50"
                     >
                       {actionInProgress === contract.id ? '...' : 'Renew'}
                     </button>
                     <button
-                      onClick={() => handleExtendContract(contract.id)}
+                      type="button"
+                      onClick={() => handleContractAction(contract.id, 'extend')}
                       disabled={actionInProgress === contract.id}
-                      className="px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-500/10 text-amber-400 hover:bg-amber-500/20 transition-all"
+                      className="px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-500/10 text-amber-400 hover:bg-amber-500/20 transition-all cursor-pointer disabled:opacity-50"
                     >
                       Extend
                     </button>
                     <button
-                      onClick={() => handleTerminateContract(contract.id)}
+                      type="button"
+                      onClick={() => handleContractAction(contract.id, 'terminate')}
                       disabled={actionInProgress === contract.id}
-                      className="px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 transition-all"
+                      className="px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 transition-all cursor-pointer disabled:opacity-50"
                     >
                       Termination
                     </button>

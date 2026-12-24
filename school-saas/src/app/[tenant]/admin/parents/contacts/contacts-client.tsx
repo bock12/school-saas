@@ -4,12 +4,34 @@ import { useState } from 'react';
 import { Search, Mail, Phone, MapPin, Eye, CheckCircle2, ShieldAlert, DollarSign } from 'lucide-react';
 import Link from 'next/link';
 
-export function ContactsClient({ contacts, tenant }: { contacts: any[], tenant: string }) {
+interface ContactRowItem {
+  id: string;
+  name: string;
+  type: string;
+  email: string | null;
+  phone: string;
+  address: string | null;
+  children: string[];
+  portalAccess: boolean;
+  isEmergency: boolean;
+  isFinancial: boolean;
+}
+
+export function ContactsClient({ contacts, tenant }: { contacts: ContactRowItem[], tenant: string }) {
   const [search, setSearch] = useState('');
 
-  const filtered = contacts.filter(p =>
-    p.name.toLowerCase().includes(search.toLowerCase())
-  );
+  const q = search.trim().toLowerCase();
+  const filtered = q
+    ? contacts.filter(
+        (p) =>
+          p.name.toLowerCase().includes(q) ||
+          p.phone.toLowerCase().includes(q) ||
+          (p.email || '').toLowerCase().includes(q) ||
+          (p.address || '').toLowerCase().includes(q) ||
+          p.type.toLowerCase().includes(q) ||
+          p.children.some((c) => c.toLowerCase().includes(q)),
+      )
+    : contacts;
 
   return (
     <div className="space-y-6 w-full max-w-full animate-fade-in">

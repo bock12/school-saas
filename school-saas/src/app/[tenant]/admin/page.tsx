@@ -129,6 +129,7 @@ export default async function SchoolDashboardPage({
   const [
     { count: studentCount },
     { count: teacherCount },
+    { count: sectionCount },
     { data: feePayments },
     { count: attendancePresentCount },
   ] = await Promise.all([
@@ -142,6 +143,10 @@ export default async function SchoolDashboardPage({
       .select('*', { count: 'exact', head: true })
       .eq('tenant_id', tenantId)
       .eq('is_active', true),
+    supabase
+      .from('sections')
+      .select('*', { count: 'exact', head: true })
+      .eq('tenant_id', tenantId),
     supabase.from('fee_payments').select('amount').eq('tenant_id', tenantId),
     supabase
       .from('attendance')
@@ -177,7 +182,6 @@ export default async function SchoolDashboardPage({
   const demoKpis = {
     parents: 312,
     staffAttendance: 96,
-    classes: 24,
     pendingAdmissions: 17,
     pendingApprovals: 5,
     outstandingFees: 28400,
@@ -228,7 +232,7 @@ export default async function SchoolDashboardPage({
     },
     {
       title: 'Total Classes',
-      value: demoKpis.classes.toString(),
+      value: (sectionCount || 0).toString(),
       icon: Layers,
       trend: 0,
       trendLabel: 'Active class sections',

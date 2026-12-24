@@ -1,5 +1,5 @@
-import { requireOrgAdmin } from '@/lib/auth/guards';
-import { createClient } from '@/lib/supabase/server';
+import { requireSchoolAdmin } from '@/lib/auth/guards';
+import { getParentsDashboardSummary } from '@/lib/actions/parents';
 import { ParentsDashboardClient } from './parents-dashboard-client';
 
 export default async function ParentsDashboardPage({
@@ -8,14 +8,9 @@ export default async function ParentsDashboardPage({
   params: Promise<{ tenant: string }>;
 }) {
   const { tenant } = await params;
-  const { school: org } = await requireOrgAdmin(tenant);
+  await requireSchoolAdmin(tenant);
 
-  const supabase = await createClient();
+  const summaryRes = await getParentsDashboardSummary(tenant);
 
-  const { count } = await supabase
-    .from('parents')
-    .select('*', { count: 'exact', head: true })
-    .eq('tenant_id', org.id);
-
-  return <ParentsDashboardClient totalParents={count || 0} />;
+  return <ParentsDashboardClient summary={summaryRes.data} tenant={tenant} />;
 }

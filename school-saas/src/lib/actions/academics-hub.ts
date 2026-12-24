@@ -624,27 +624,65 @@ export async function getClassesRegistry(
       }
     }
 
-    const [sectionsRes, teachersRes] = await Promise.all([
-      pool.query(
+    const currentYearRes = await pool
+      .query(
+        `SELECT id FROM public.academic_years
+          WHERE tenant_id = $1
+          ORDER BY COALESCE(is_current, false) DESC, start_date DESC NULLS LAST, created_at DESC
+          LIMIT 1`,
+        [tenantId]
+      )
+      .catch(() => ({ rows: [] as Array<{ id: string }> }));
+    const activeYearId: string | null = currentYearRes.rows[0]?.id || null;
+
+    let sectionsRes;
+    try {
+      sectionsRes = await pool.query(
         `SELECT s.id, s.class_id, s.name, s.capacity, s.class_teacher_id,
                 NULLIF(TRIM(CONCAT(t.first_name, ' ', t.last_name)), '') AS class_teacher_name,
-                COUNT(ce.id)::int AS enrollment_count
+                COUNT(ce.id) FILTER (
+                  WHERE ce.id IS NOT NULL
+                    AND st.id IS NOT NULL
+                    AND COALESCE(ce.is_current, true) = true
+                    AND ($2::uuid IS NULL OR ce.academic_year_id = $2)
+                )::int AS enrollment_count
            FROM public.sections s
            LEFT JOIN public.teachers t ON t.id = s.class_teacher_id AND t.tenant_id = s.tenant_id
            LEFT JOIN public.class_enrollments ce ON ce.section_id = s.id AND ce.tenant_id = s.tenant_id
+           LEFT JOIN public.students st ON st.id = ce.student_id AND st.tenant_id = ce.tenant_id AND st.is_active = true
           WHERE s.tenant_id = $1
           GROUP BY s.id, t.first_name, t.last_name
           ORDER BY s.name ASC`,
-        [tenantId]
-      ),
-      pool.query(
-        `SELECT id, TRIM(CONCAT(first_name, ' ', last_name)) AS full_name
-           FROM public.teachers
-          WHERE tenant_id = $1 AND COALESCE(is_active, true) = true
-          ORDER BY first_name ASC, last_name ASC`,
-        [tenantId]
-      ),
-    ]);
+        [tenantId, activeYearId]
+      );
+    } catch (err) {
+      if (!isMissingSchemaError(err)) throw err;
+      sectionsRes = await pool.query(
+        `SELECT s.id, s.class_id, s.name, s.capacity, s.class_teacher_id,
+                NULLIF(TRIM(CONCAT(t.first_name, ' ', t.last_name)), '') AS class_teacher_name,
+                COUNT(ce.id) FILTER (
+                  WHERE ce.id IS NOT NULL
+                    AND st.id IS NOT NULL
+                    AND ($2::uuid IS NULL OR ce.academic_year_id = $2)
+                )::int AS enrollment_count
+           FROM public.sections s
+           LEFT JOIN public.teachers t ON t.id = s.class_teacher_id AND t.tenant_id = s.tenant_id
+           LEFT JOIN public.class_enrollments ce ON ce.section_id = s.id AND ce.tenant_id = s.tenant_id
+           LEFT JOIN public.students st ON st.id = ce.student_id AND st.tenant_id = ce.tenant_id AND st.is_active = true
+          WHERE s.tenant_id = $1
+          GROUP BY s.id, t.first_name, t.last_name
+          ORDER BY s.name ASC`,
+        [tenantId, activeYearId]
+      );
+    }
+
+    const teachersRes = await pool.query(
+      `SELECT id, TRIM(CONCAT(first_name, ' ', last_name)) AS full_name
+         FROM public.teachers
+        WHERE tenant_id = $1 AND COALESCE(is_active, true) = true
+        ORDER BY first_name ASC, last_name ASC`,
+      [tenantId]
+    );
 
     const sectionsByClass = new Map<string, ClassSectionItem[]>();
     for (const row of sectionsRes.rows) {
@@ -759,7 +797,7 @@ export async function saveClassLevel(
         }
       }
       await logAcademicAudit(pool, tenantId, auth.authContext.actorId, 'class.updated', 'class', editId, { name, level, capacity });
-      revalidatePath(`/${tenantSlug}/admin/academics/classes`);
+      revalidateClassPaths(tenantSlug);
       return { success: true, id: editId };
     }
 
@@ -787,7 +825,7 @@ export async function saveClassLevel(
     }
 
     await logAcademicAudit(pool, tenantId, auth.authContext.actorId, 'class.created', 'class', createdId, { name, level, capacity });
-    revalidatePath(`/${tenantSlug}/admin/academics/classes`);
+    revalidateClassPaths(tenantSlug);
     return { success: true, id: createdId };
   } catch (err) {
     const e = err as { code?: string; message?: string };
@@ -830,12 +868,19 @@ export async function deleteClassLevel(
     if (res.rows.length === 0) return { success: false, error: 'Class level not found.' };
 
     await logAcademicAudit(pool, tenantId, auth.authContext.actorId, 'class.deleted', 'class', id, { name: res.rows[0].name });
-    revalidatePath(`/${tenantSlug}/admin/academics/classes`);
+    revalidateClassPaths(tenantSlug);
     return { success: true };
   } catch (err) {
     console.error('deleteClassLevel error:', err);
     return { success: false, error: 'Failed to delete class level.' };
   }
+}
+
+function revalidateClassPaths(tenantSlug: string) {
+  revalidatePath(`/${tenantSlug}/admin/academics/classes`);
+  revalidatePath(`/${tenantSlug}/admin/academics`);
+  revalidatePath(`/${tenantSlug}/admin/students/allocation`);
+  revalidatePath(`/${tenantSlug}/admin/classes`);
 }
 
 export async function addClassSection(
@@ -883,13 +928,79 @@ export async function addClassSection(
       [tenantId, classId, name, capacity, teacherId]
     );
     await logAcademicAudit(pool, tenantId, auth.authContext.actorId, 'section.created', 'section', res.rows[0].id, { class_id: classId, name, capacity });
-    revalidatePath(`/${tenantSlug}/admin/academics/classes`);
+    revalidateClassPaths(tenantSlug);
     return { success: true, id: res.rows[0].id };
   } catch (err) {
     const e = err as { code?: string };
     if (e.code === '23505') return { success: false, error: `Section "${name}" already exists in this class.` };
     console.error('addClassSection error:', err);
     return { success: false, error: 'Failed to create section arm.' };
+  }
+}
+
+export async function updateClassSection(
+  tenantSlug: string,
+  payload: {
+    id: string;
+    name: string;
+    capacity: number;
+    class_teacher_id?: string | null;
+  }
+): Promise<{ success: boolean; error?: string }> {
+  const auth = await requireAcademicManage(tenantSlug);
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const tenantId = auth.target.tenantId;
+  const sectionId = toValidUuid(payload.id);
+  const name = payload.name.trim();
+  if (!tenantId || !sectionId || !name) {
+    return { success: false, error: 'Section identifier and arm name are required.' };
+  }
+
+  const capacity = Math.max(1, Math.min(500, Math.round(Number(payload.capacity) || 40)));
+  const teacherId = toValidUuid(payload.class_teacher_id);
+
+  const pool = getPgPool();
+  if (!pool) return { success: false, error: 'Database pool unavailable.' };
+
+  try {
+    if (teacherId) {
+      const tCheck = await pool.query(
+        `SELECT id FROM public.teachers WHERE id = $1 AND tenant_id = $2`,
+        [teacherId, tenantId]
+      );
+      if (tCheck.rows.length === 0) {
+        return { success: false, error: 'Selected teacher does not belong to this school.' };
+      }
+    }
+
+    const res = await pool.query(
+      `UPDATE public.sections
+          SET name = $1,
+              capacity = $2,
+              class_teacher_id = $3,
+              updated_at = NOW()
+        WHERE id = $4 AND tenant_id = $5
+        RETURNING id, class_id`,
+      [name, capacity, teacherId, sectionId, tenantId]
+    );
+    if (res.rows.length === 0) {
+      return { success: false, error: 'Section arm not found.' };
+    }
+
+    await logAcademicAudit(pool, tenantId, auth.authContext.actorId, 'section.updated', 'section', sectionId, {
+      class_id: res.rows[0].class_id,
+      name,
+      capacity,
+      class_teacher_id: teacherId,
+    });
+    revalidateClassPaths(tenantSlug);
+    return { success: true };
+  } catch (err) {
+    const e = err as { code?: string };
+    if (e.code === '23505') return { success: false, error: `Section "${name}" already exists in this class.` };
+    console.error('updateClassSection error:', err);
+    return { success: false, error: 'Failed to update section arm.' };
   }
 }
 
@@ -917,7 +1028,7 @@ export async function deleteClassSection(
     }
     await pool.query(`DELETE FROM public.sections WHERE id = $1 AND tenant_id = $2`, [id, tenantId]);
     await logAcademicAudit(pool, tenantId, auth.authContext.actorId, 'section.deleted', 'section', id, {});
-    revalidatePath(`/${tenantSlug}/admin/academics/classes`);
+    revalidateClassPaths(tenantSlug);
     return { success: true };
   } catch (err) {
     console.error('deleteClassSection error:', err);
@@ -2849,4 +2960,335 @@ export async function getAcademicReportsData(
     return { success: false, data: null, error: 'Failed to load academic reports.' };
   }
 }
+
+export interface TeacherAssignedClassRecord {
+  id: string;
+  name: string;
+  className: string;
+  sectionName: string;
+  level: string;
+  department: string;
+  capacity: number;
+  students: number;
+  attendanceRate: number | null;
+  avgScore: number | null;
+  isFormMaster: boolean;
+  subjects: string[];
+  lastAttendance: string | null;
+}
+
+export async function getTeacherAssignedClasses(
+  tenantSlug: string
+): Promise<{
+  success: boolean;
+  data: TeacherAssignedClassRecord[];
+  teacherFound: boolean;
+  academicYearName: string | null;
+  error?: string;
+}> {
+  const auth = await authorizeServerAction({
+    permission: 'staff.directory.view',
+    requestedTenantSlug: tenantSlug,
+  });
+  if (!auth.ok) {
+    return { success: false, data: [], teacherFound: false, academicYearName: null, error: auth.error };
+  }
+
+  const tenantId = auth.target.tenantId;
+  if (!tenantId) {
+    return { success: false, data: [], teacherFound: false, academicYearName: null, error: 'Tenant not found.' };
+  }
+
+  const pool = getPgPool();
+  if (!pool) {
+    return { success: false, data: [], teacherFound: false, academicYearName: null, error: 'Database pool unavailable.' };
+  }
+
+  try {
+    const teacherRes = await pool.query(
+      `SELECT t.id, d.name AS department_name
+         FROM public.teachers t
+         LEFT JOIN public.departments d ON d.id = t.department_id AND d.tenant_id = t.tenant_id
+        WHERE t.tenant_id = $1
+          AND t.profile_id = $2
+          AND COALESCE(t.is_active, true) = true
+        LIMIT 1`,
+      [tenantId, auth.authContext.actorId]
+    );
+
+    if (teacherRes.rows.length === 0) {
+      return { success: true, data: [], teacherFound: false, academicYearName: null };
+    }
+
+    const teacherId = String(teacherRes.rows[0].id);
+    const teacherDeptName = teacherRes.rows[0].department_name
+      ? String(teacherRes.rows[0].department_name)
+      : 'General';
+
+    const yearRes = await pool
+      .query(
+        `SELECT id, name
+           FROM public.academic_years
+          WHERE tenant_id = $1
+          ORDER BY COALESCE(is_current, false) DESC, start_date DESC NULLS LAST, created_at DESC
+          LIMIT 1`,
+        [tenantId]
+      )
+      .catch(() => ({ rows: [] as Array<{ id: string; name: string }> }));
+
+    const activeYearId: string | null = yearRes.rows[0]?.id ? String(yearRes.rows[0].id) : null;
+    const academicYearName: string | null = yearRes.rows[0]?.name ? String(yearRes.rows[0].name) : null;
+
+    // 1. Load sections where teacher is Form Master or teaches an offering / legacy assignment
+    let sectionRows: Array<Record<string, unknown>> = [];
+    try {
+      const secRes = await pool.query(
+        `SELECT DISTINCT
+                s.id,
+                s.name AS section_name,
+                COALESCE(s.capacity, 40)::int AS capacity,
+                (s.class_teacher_id = $2) AS is_form_master,
+                c.name AS class_name,
+                c.short_name,
+                COALESCE(c.level, 'School') AS level,
+                c.sort_order
+           FROM public.sections s
+           JOIN public.classes c ON c.id = s.class_id AND c.tenant_id = s.tenant_id
+           LEFT JOIN public.subject_offerings so
+             ON so.section_id = s.id
+            AND so.tenant_id = s.tenant_id
+            AND so.status = 'active'
+            AND ($3::uuid IS NULL OR so.academic_year_id = $3)
+            AND (so.teacher_id = $2 OR so.assistant_teacher_id = $2)
+           LEFT JOIN public.teacher_assignments ta
+             ON ta.section_id = s.id
+            AND ta.tenant_id = s.tenant_id
+            AND ($3::uuid IS NULL OR ta.academic_year_id = $3)
+            AND ta.teacher_id = $2
+          WHERE s.tenant_id = $1
+            AND (s.class_teacher_id = $2 OR so.id IS NOT NULL OR ta.id IS NOT NULL)
+          ORDER BY c.sort_order ASC, c.name ASC, s.name ASC`,
+        [tenantId, teacherId, activeYearId]
+      );
+      sectionRows = secRes.rows;
+    } catch (err) {
+      if (!isMissingSchemaError(err)) throw err;
+      const fallbackSecRes = await pool.query(
+        `SELECT DISTINCT
+                s.id,
+                s.name AS section_name,
+                COALESCE(s.capacity, 40)::int AS capacity,
+                (s.class_teacher_id = $2) AS is_form_master,
+                c.name AS class_name,
+                c.short_name,
+                'School'::text AS level,
+                c.sort_order
+           FROM public.sections s
+           JOIN public.classes c ON c.id = s.class_id AND c.tenant_id = s.tenant_id
+           LEFT JOIN public.teacher_assignments ta
+             ON ta.section_id = s.id
+            AND ta.tenant_id = s.tenant_id
+            AND ($3::uuid IS NULL OR ta.academic_year_id = $3)
+            AND ta.teacher_id = $2
+          WHERE s.tenant_id = $1
+            AND (s.class_teacher_id = $2 OR ta.id IS NOT NULL)
+          ORDER BY c.sort_order ASC, c.name ASC, s.name ASC`,
+        [tenantId, teacherId, activeYearId]
+      );
+      sectionRows = fallbackSecRes.rows;
+    }
+
+    if (sectionRows.length === 0) {
+      return { success: true, data: [], teacherFound: true, academicYearName };
+    }
+
+    const sectionIds = sectionRows.map(r => String(r.id));
+
+    // 2. Subjects & department per section for this teacher
+    const subjectsBySection = new Map<string, Set<string>>();
+    const deptBySection = new Map<string, string>();
+    try {
+      const subjRes = await pool.query(
+        `SELECT so.section_id, subj.name AS subject_name, d.name AS department_name
+           FROM public.subject_offerings so
+           JOIN public.subjects subj ON subj.id = so.subject_id AND subj.tenant_id = so.tenant_id
+           LEFT JOIN public.departments d ON d.id = subj.department_id AND d.tenant_id = subj.tenant_id
+          WHERE so.tenant_id = $1
+            AND so.section_id = ANY($2::uuid[])
+            AND so.status = 'active'
+            AND ($3::uuid IS NULL OR so.academic_year_id = $3)
+            AND (so.teacher_id = $4 OR so.assistant_teacher_id = $4)`,
+        [tenantId, sectionIds, activeYearId, teacherId]
+      );
+      for (const row of subjRes.rows) {
+        const secId = String(row.section_id);
+        if (!subjectsBySection.has(secId)) subjectsBySection.set(secId, new Set());
+        subjectsBySection.get(secId)!.add(String(row.subject_name));
+        if (row.department_name && !deptBySection.has(secId)) {
+          deptBySection.set(secId, String(row.department_name));
+        }
+      }
+    } catch {
+      // Optional subject_offerings fallback
+    }
+
+    if (subjectsBySection.size === 0) {
+      try {
+        const taRes = await pool.query(
+          `SELECT ta.section_id, subj.name AS subject_name, d.name AS department_name
+             FROM public.teacher_assignments ta
+             JOIN public.subjects subj ON subj.id = ta.subject_id AND subj.tenant_id = ta.tenant_id
+             LEFT JOIN public.departments d ON d.id = subj.department_id AND d.tenant_id = subj.tenant_id
+            WHERE ta.tenant_id = $1
+              AND ta.section_id = ANY($2::uuid[])
+              AND ($3::uuid IS NULL OR ta.academic_year_id = $3)
+              AND ta.teacher_id = $4`,
+          [tenantId, sectionIds, activeYearId, teacherId]
+        );
+        for (const row of taRes.rows) {
+          const secId = String(row.section_id);
+          if (!subjectsBySection.has(secId)) subjectsBySection.set(secId, new Set());
+          subjectsBySection.get(secId)!.add(String(row.subject_name));
+          if (row.department_name && !deptBySection.has(secId)) {
+            deptBySection.set(secId, String(row.department_name));
+          }
+        }
+      } catch {
+        // Ignore if teacher_assignments unavailable
+      }
+    }
+
+    // 3. Active enrollment counts per section
+    const studentCounts = new Map<string, number>();
+    try {
+      const countRes = await pool.query(
+        `SELECT ce.section_id, COUNT(DISTINCT ce.student_id)::int AS cnt
+           FROM public.class_enrollments ce
+           JOIN public.students st ON st.id = ce.student_id AND st.tenant_id = ce.tenant_id
+          WHERE ce.tenant_id = $1
+            AND ce.section_id = ANY($2::uuid[])
+            AND st.is_active = true
+            AND COALESCE(ce.is_current, true) = true
+            AND ($3::uuid IS NULL OR ce.academic_year_id = $3)
+          GROUP BY ce.section_id`,
+        [tenantId, sectionIds, activeYearId]
+      );
+      for (const row of countRes.rows) {
+        studentCounts.set(String(row.section_id), Number(row.cnt) || 0);
+      }
+    } catch (err) {
+      if (isMissingSchemaError(err)) {
+        const fallbackCountRes = await pool
+          .query(
+            `SELECT ce.section_id, COUNT(DISTINCT ce.student_id)::int AS cnt
+               FROM public.class_enrollments ce
+               JOIN public.students st ON st.id = ce.student_id AND st.tenant_id = ce.tenant_id
+              WHERE ce.tenant_id = $1
+                AND ce.section_id = ANY($2::uuid[])
+                AND st.is_active = true
+                AND ($3::uuid IS NULL OR ce.academic_year_id = $3)
+              GROUP BY ce.section_id`,
+            [tenantId, sectionIds, activeYearId]
+          )
+          .catch(() => ({ rows: [] as Array<{ section_id: string; cnt: number }> }));
+        for (const row of fallbackCountRes.rows) {
+          studentCounts.set(String(row.section_id), Number(row.cnt) || 0);
+        }
+      }
+    }
+
+    // 4. Attendance rate (last 30 days) & last attendance date per section
+    const attendanceMap = new Map<string, { rate: number | null; lastDate: string | null }>();
+    try {
+      const attRes = await pool.query(
+        `SELECT section_id,
+                COUNT(*) FILTER (WHERE date >= CURRENT_DATE - INTERVAL '30 days')::int AS total_30d,
+                COUNT(*) FILTER (WHERE date >= CURRENT_DATE - INTERVAL '30 days' AND status IN ('present', 'late'))::int AS present_30d,
+                MAX(date)::text AS last_date
+           FROM public.attendance
+          WHERE tenant_id = $1
+            AND section_id = ANY($2::uuid[])
+          GROUP BY section_id`,
+        [tenantId, sectionIds]
+      );
+      for (const row of attRes.rows) {
+        const total = Number(row.total_30d) || 0;
+        const present = Number(row.present_30d) || 0;
+        attendanceMap.set(String(row.section_id), {
+          rate: total > 0 ? Math.round((present / total) * 100) : null,
+          lastDate: row.last_date ? String(row.last_date).slice(0, 10) : null,
+        });
+      }
+    } catch {
+      // Attendance table optional
+    }
+
+    // 5. Average exam score per section (optional)
+    const avgScoreMap = new Map<string, number>();
+    try {
+      const scoreRes = await pool.query(
+        `SELECT ce.section_id,
+                ROUND(AVG(
+                  CASE
+                    WHEN COALESCE(em.max_score, 0) > 0 THEN (em.score / em.max_score) * 100
+                    ELSE NULL
+                  END
+                ))::int AS avg_pct
+           FROM public.exam_marks em
+           JOIN public.class_enrollments ce
+             ON ce.student_id = em.student_id
+            AND ce.tenant_id = em.tenant_id
+          WHERE em.tenant_id = $1
+            AND ce.section_id = ANY($2::uuid[])
+            AND COALESCE(ce.is_current, true) = true
+            AND ($3::uuid IS NULL OR ce.academic_year_id = $3)
+          GROUP BY ce.section_id`,
+        [tenantId, sectionIds, activeYearId]
+      );
+      for (const row of scoreRes.rows) {
+        if (row.avg_pct !== null && row.avg_pct !== undefined) {
+          avgScoreMap.set(String(row.section_id), Math.min(100, Math.max(0, Number(row.avg_pct))));
+        }
+      }
+    } catch {
+      // Exam marks optional
+    }
+
+    const data: TeacherAssignedClassRecord[] = sectionRows.map(row => {
+      const secId = String(row.id);
+      const className = String(row.class_name);
+      const sectionName = String(row.section_name);
+      const shortName = row.short_name ? String(row.short_name) : null;
+      const att = attendanceMap.get(secId);
+
+      return {
+        id: secId,
+        name: shortName ? `${shortName} ${sectionName}` : `${className} — ${sectionName}`,
+        className,
+        sectionName,
+        level: String(row.level || 'School'),
+        department: deptBySection.get(secId) || teacherDeptName,
+        capacity: Number(row.capacity) || 40,
+        students: studentCounts.get(secId) ?? 0,
+        attendanceRate: att?.rate ?? null,
+        avgScore: avgScoreMap.get(secId) ?? null,
+        isFormMaster: Boolean(row.is_form_master),
+        subjects: Array.from(subjectsBySection.get(secId) ?? []),
+        lastAttendance: att?.lastDate ?? null,
+      };
+    });
+
+    return { success: true, data, teacherFound: true, academicYearName };
+  } catch (err) {
+    console.error('getTeacherAssignedClasses error:', err);
+    return {
+      success: false,
+      data: [],
+      teacherFound: false,
+      academicYearName: null,
+      error: 'Failed to load assigned classes.',
+    };
+  }
+}
+
 

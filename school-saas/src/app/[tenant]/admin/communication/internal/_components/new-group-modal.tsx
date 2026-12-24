@@ -25,7 +25,12 @@ type TabType = 'all' | 'teachers' | 'students' | 'parents' | 'admins';
 
 interface NewGroupModalProps {
   users: ChatUser[];
-  onCreate: (name: string, memberIds: string[], avatarUrl?: string) => void;
+  onCreate: (
+    name: string,
+    memberIds: string[],
+    avatarUrl?: string,
+    options?: { description?: string; onlyAdminsPost?: boolean }
+  ) => void;
   onClose: () => void;
 }
 
@@ -70,7 +75,10 @@ export default function NewGroupModal({ users, onCreate, onClose }: NewGroupModa
   async function handleCreate() {
     if (!groupName.trim() || selectedIds.length === 0) return;
     setIsCreating(true);
-    await onCreate(groupName.trim(), selectedIds, avatarUrl || undefined);
+    await onCreate(groupName.trim(), selectedIds, avatarUrl || undefined, {
+      description: groupDesc.trim() || undefined,
+      onlyAdminsPost,
+    });
     setIsCreating(false);
   }
 

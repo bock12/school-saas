@@ -257,9 +257,9 @@ export async function getPendingLeaveRequests(
 
     return {
       id: String(req.id),
-      name: req.requester_name ?? 'Pending Request',
-      role: 'Staff Member',
-      dept: 'General',
+      name: String(metadata.staff_name ?? req.requester_name ?? 'Pending Request'),
+      role: String(metadata.role ?? 'Staff Member'),
+      dept: String(metadata.department ?? 'General'),
       type: String(metadata.leave_type ?? req.title ?? 'Leave Request'),
       dates: String(metadata.date_range ?? metadata.dates ?? 'Pending'),
       reason: String(metadata.reason ?? req.description ?? req.notes ?? ''),

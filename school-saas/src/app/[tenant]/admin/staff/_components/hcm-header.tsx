@@ -18,7 +18,7 @@ interface HCMHeaderProps {
 export function HCMHeader({
   title = 'Human Capital Management (HCM)',
   subtitle = 'Unified workforce directory, attendance logs, department structures, and contract compliance.',
-  badge = '84 Active Staff',
+  badge,
   actionButton
 }: HCMHeaderProps) {
   const pathname = usePathname();

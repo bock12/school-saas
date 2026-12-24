@@ -7,9 +7,10 @@ import Link from 'next/link';
 import { Users, Calendar, Building } from 'lucide-react';
 import { requireSchoolAdmin } from '@/lib/auth/guards';
 import { getAdminVacancies } from '@/lib/actions/vacancies';
+import { getStaffDirectoryWorkspace } from '@/lib/actions/staff-hcm';
 import { HCMHeader } from '../_components/hcm-header';
 import { VacancyGridClient } from './_components/vacancy-grid-client';
-import type { JobVacancy } from '@/lib/types/vacancy';
+import { CreateVacancyButton } from './_components/create-vacancy-button';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,12 +27,16 @@ export default async function RecruitmentPage({
 
   const { school } = await requireSchoolAdmin(tenant);
 
-  // Fetch vacancies data server-side
-  const { vacancies, count: totalVacancies } = await getAdminVacancies({
-    tenantId: school.id,
-    status: 'published',
-    limit: 50
-  });
+  // Fetch all vacancies and school departments server-side
+  const [{ vacancies, count: totalVacancies }, directoryRes] = await Promise.all([
+    getAdminVacancies({
+      tenantId: school.id,
+      limit: 100
+    }),
+    getStaffDirectoryWorkspace(tenant),
+  ]);
+
+  const departments = directoryRes.success ? directoryRes.data.departments : [];
 
   // Calculate active vacancies count
   const activeCount = vacancies.filter(v => v.status === 'published').length;
@@ -55,13 +60,7 @@ export default async function RecruitmentPage({
               <Users className="w-4 h-4 text-[hsl(var(--accent))]" />
               <span>View Candidates ({totalApplicants})</span>
             </Link>
-            <button
-              type="button"
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[hsl(var(--accent))] hover:opacity-90 text-white text-xs font-bold shadow-md shadow-[hsl(var(--accent)/0.2)] transition-all"
-            >
-              <span className="font-bold">+</span>
-              <span>Create Vacancy</span>
-            </button>
+            <CreateVacancyButton tenantId={school.id} departments={departments} />
           </div>
         }
       />
@@ -92,6 +91,7 @@ export default async function RecruitmentPage({
       <VacancyGridClient
         vacancies={vacancies}
         tenant={tenant}
+        tenantId={school.id}
       />
     </div>
   );

@@ -12,8 +12,10 @@ import {
   saveClassLevel,
   deleteClassLevel,
   addClassSection,
+  updateClassSection,
   deleteClassSection,
   type ClassRecord,
+  type ClassSectionItem,
   type ClassTeacherOption,
 } from '@/app/actions/academics-hub';
 
@@ -49,8 +51,9 @@ export default function ClassesPage() {
     supervisor_teacher_id: '',
   });
 
-  // Add section arm modal
+  // Add / edit section arm modal
   const [sectionTarget, setSectionTarget] = useState<ClassRecord | null>(null);
+  const [editingSection, setEditingSection] = useState<ClassSectionItem | null>(null);
   const [savingSection, setSavingSection] = useState(false);
   const [sectionForm, setSectionForm] = useState({
     name: '',
@@ -143,25 +146,53 @@ export default function ClassesPage() {
     }
   };
 
-  const handleAddSection = async (e: React.FormEvent) => {
+  const openAddSectionModal = (cls: ClassRecord) => {
+    setEditingSection(null);
+    setSectionTarget(cls);
+    setSectionForm({ name: '', capacity: 40, class_teacher_id: '' });
+  };
+
+  const openEditSectionModal = (cls: ClassRecord, sec: ClassSectionItem) => {
+    setEditingSection(sec);
+    setSectionTarget(cls);
+    setSectionForm({
+      name: sec.name,
+      capacity: sec.capacity,
+      class_teacher_id: sec.class_teacher_id || '',
+    });
+  };
+
+  const handleSaveSection = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!sectionTarget || !sectionForm.name.trim()) return;
     setSavingSection(true);
     setFeedback(null);
-    const res = await addClassSection(tenant, {
-      class_id: sectionTarget.id,
-      name: sectionForm.name,
-      capacity: sectionForm.capacity,
-      class_teacher_id: sectionForm.class_teacher_id || null,
-    });
+    const res = editingSection
+      ? await updateClassSection(tenant, {
+          id: editingSection.id,
+          name: sectionForm.name,
+          capacity: sectionForm.capacity,
+          class_teacher_id: sectionForm.class_teacher_id || null,
+        })
+      : await addClassSection(tenant, {
+          class_id: sectionTarget.id,
+          name: sectionForm.name,
+          capacity: sectionForm.capacity,
+          class_teacher_id: sectionForm.class_teacher_id || null,
+        });
     setSavingSection(false);
     if (res.success) {
+      const wasEdit = Boolean(editingSection);
       setSectionTarget(null);
+      setEditingSection(null);
       setSectionForm({ name: '', capacity: 40, class_teacher_id: '' });
-      setFeedback({ type: 'success', message: 'Section arm added.' });
+      setFeedback({ type: 'success', message: wasEdit ? 'Section arm updated.' : 'Section arm added.' });
       await loadData();
     } else {
-      setFeedback({ type: 'error', message: res.error || 'Could not add section arm.' });
+      setFeedback({
+        type: 'error',
+        message: res.error || (editingSection ? 'Could not update section arm.' : 'Could not add section arm.'),
+      });
     }
   };
 
@@ -330,9 +361,21 @@ export default function ClassesPage() {
                             {c.sections.map(sec => (
                               <span
                                 key={sec.id}
-                                className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))]"
+                                title={`${sec.name} · ${sec.enrollment_count}/${sec.capacity}${sec.class_teacher_name ? ` · Form Master: ${sec.class_teacher_name}` : ''}`}
+                                className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))]"
                               >
-                                {sec.name}
+                                <span>{sec.name}</span>
+                                <span className="text-[10px] text-[hsl(var(--text-tertiary))] tabular-nums">
+                                  {sec.enrollment_count}/{sec.capacity}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditSectionModal(c, sec)}
+                                  aria-label={`Edit section ${sec.name}`}
+                                  className="text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--accent))]"
+                                >
+                                  <Edit3 className="w-3 h-3" />
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => setDeleteTarget({ kind: 'section', id: sec.id, label: `${c.name} ${sec.name}` })}
@@ -345,10 +388,7 @@ export default function ClassesPage() {
                             ))}
                             <button
                               type="button"
-                              onClick={() => {
-                                setSectionTarget(c);
-                                setSectionForm({ name: '', capacity: 40, class_teacher_id: '' });
-                              }}
+                              onClick={() => openAddSectionModal(c)}
                               className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md border border-dashed border-[hsl(var(--accent)/0.5)] text-[hsl(var(--accent))] hover:bg-[hsl(var(--accent)/0.1)]"
                             >
                               <Plus className="w-3 h-3" /> Arm
@@ -433,9 +473,19 @@ export default function ClassesPage() {
                     {c.sections.map(sec => (
                       <span
                         key={sec.id}
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-1 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))]"
+                        className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2 py-1 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))]"
                       >
                         <Layers className="w-3 h-3" /> {sec.name}
+                        <span className="text-[10px] text-[hsl(var(--text-tertiary))] tabular-nums">
+                          {sec.enrollment_count}/{sec.capacity}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => openEditSectionModal(c, sec)}
+                          aria-label={`Edit section ${sec.name}`}
+                        >
+                          <Edit3 className="w-3 h-3 text-[hsl(var(--text-tertiary))]" />
+                        </button>
                         <button
                           type="button"
                           onClick={() => setDeleteTarget({ kind: 'section', id: sec.id, label: `${c.name} ${sec.name}` })}
@@ -447,10 +497,7 @@ export default function ClassesPage() {
                     ))}
                     <button
                       type="button"
-                      onClick={() => {
-                        setSectionTarget(c);
-                        setSectionForm({ name: '', capacity: 40, class_teacher_id: '' });
-                      }}
+                      onClick={() => openAddSectionModal(c)}
                       className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-lg border border-dashed border-[hsl(var(--accent)/0.5)] text-[hsl(var(--accent))]"
                     >
                       <Plus className="w-3 h-3" /> Add Arm
@@ -581,16 +628,26 @@ export default function ClassesPage() {
         </div>
       )}
 
-      {/* Add Section Arm Modal */}
+      {/* Add / Edit Section Arm Modal */}
       {sectionTarget && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/60 backdrop-blur-sm">
           <form
-            onSubmit={handleAddSection}
+            onSubmit={handleSaveSection}
             className="w-full sm:max-w-md flex flex-col overflow-hidden bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-t-2xl sm:rounded-2xl shadow-2xl"
           >
             <div className="flex items-center justify-between px-5 py-4 border-b border-[hsl(var(--border))]">
-              <h3 className="text-base font-black text-[hsl(var(--text-primary))]">Add Section Arm — {sectionTarget.name}</h3>
-              <button type="button" onClick={() => setSectionTarget(null)} aria-label="Close" className="p-1.5 text-[hsl(var(--text-tertiary))]">
+              <h3 className="text-base font-black text-[hsl(var(--text-primary))]">
+                {editingSection ? `Edit Section Arm — ${sectionTarget.name}` : `Add Section Arm — ${sectionTarget.name}`}
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setSectionTarget(null);
+                  setEditingSection(null);
+                }}
+                aria-label="Close"
+                className="p-1.5 text-[hsl(var(--text-tertiary))]"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -630,12 +687,19 @@ export default function ClassesPage() {
               </div>
             </div>
             <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 px-5 py-4 border-t border-[hsl(var(--border))]">
-              <button type="button" onClick={() => setSectionTarget(null)} className="min-h-[44px] sm:min-h-[40px] px-4 rounded-xl border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))]">
+              <button
+                type="button"
+                onClick={() => {
+                  setSectionTarget(null);
+                  setEditingSection(null);
+                }}
+                className="min-h-[44px] sm:min-h-[40px] px-4 rounded-xl border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))]"
+              >
                 Cancel
               </button>
               <button type="submit" disabled={savingSection} className="inline-flex items-center justify-center gap-2 min-h-[44px] sm:min-h-[40px] px-5 rounded-xl bg-[hsl(var(--accent))] text-white text-xs font-bold disabled:opacity-60">
                 {savingSection && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                Add Section Arm
+                {editingSection ? 'Update Section Arm' : 'Add Section Arm'}
               </button>
             </div>
           </form>

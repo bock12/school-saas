@@ -1,4 +1,4 @@
-import { requireOrgAdmin } from '@/lib/auth/guards';
+import { requireSchoolAdmin } from '@/lib/auth/guards';
 import { createClient } from '@/lib/supabase/server';
 import { ContactsClient } from './contacts-client';
 
@@ -8,7 +8,7 @@ export default async function ContactsListPage({
   params: Promise<{ tenant: string }>;
 }) {
   const { tenant } = await params;
-  const { school: org } = await requireOrgAdmin(tenant);
+  const { school: org } = await requireSchoolAdmin(tenant);
 
   const supabase = await createClient();
 
@@ -35,14 +35,33 @@ export default async function ContactsListPage({
     `)
     .eq('tenant_id', org.id);
 
-  const formattedContacts = (parentsData || []).map((p: any) => {
+  interface ParentContactQueryRow {
+    id: string;
+    first_name: string;
+    last_name: string;
+    email: string | null;
+    phone: string;
+    address: string | null;
+    profile_id: string | null;
+    student_parents: Array<{
+      relationship: string | null;
+      is_primary: boolean | null;
+      is_emergency_contact: boolean | null;
+      students: {
+        first_name: string;
+        last_name: string;
+      } | null;
+    }> | null;
+  }
+
+  const formattedContacts = ((parentsData || []) as unknown as ParentContactQueryRow[]).map((p) => {
     const studentLinks = p.student_parents || [];
     const children = studentLinks
-      .map((sp: any) => sp.students ? `${sp.students.first_name} ${sp.students.last_name}` : '')
+      .map((sp) => (sp.students ? `${sp.students.first_name} ${sp.students.last_name}` : ''))
       .filter(Boolean);
 
     // Get the highest priority relationship to show as 'type'
-    const relationships = studentLinks.map((sp: any) => sp.relationship);
+    const relationships = studentLinks.map((sp) => sp.relationship || '');
     const type = relationships.includes('Sponsor') ? 'Sponsor' : (relationships[0] || 'Guardian');
 
     return {
@@ -54,8 +73,8 @@ export default async function ContactsListPage({
       address: p.address,
       children,
       portalAccess: !!p.profile_id,
-      isEmergency: studentLinks.some((sp: any) => sp.is_emergency_contact),
-      isFinancial: type === 'Sponsor' || studentLinks.some((sp: any) => sp.is_primary)
+      isEmergency: studentLinks.some((sp) => Boolean(sp.is_emergency_contact)),
+      isFinancial: type === 'Sponsor' || studentLinks.some((sp) => Boolean(sp.is_primary))
     };
   });
 

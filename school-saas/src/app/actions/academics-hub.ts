@@ -22,6 +22,7 @@ export type {
   TimetableEngineSettingsRecord,
   TimetableEntryRecord,
   TimetableRecord,
+  TeacherAssignedClassRecord,
 } from '@/lib/actions/academics-hub';
 
 import {
@@ -30,6 +31,7 @@ import {
   saveClassLevel as saveClassLevelAction,
   deleteClassLevel as deleteClassLevelAction,
   addClassSection as addClassSectionAction,
+  updateClassSection as updateClassSectionAction,
   deleteClassSection as deleteClassSectionAction,
   getAssessmentRules as getAssessmentRulesAction,
   saveAssessmentRule as saveAssessmentRuleAction,
@@ -48,6 +50,7 @@ import {
   deleteTimetable as deleteTimetableAction,
   getTimetableEntries as getTimetableEntriesAction,
   replaceTimetableEntries as replaceTimetableEntriesAction,
+  getTeacherAssignedClasses as getTeacherAssignedClassesAction,
 } from '@/lib/actions/academics-hub';
 
 export async function getAcademicHubStats(...args: Parameters<typeof getAcademicHubStatsAction>) {
@@ -64,6 +67,9 @@ export async function deleteClassLevel(...args: Parameters<typeof deleteClassLev
 }
 export async function addClassSection(...args: Parameters<typeof addClassSectionAction>) {
   return addClassSectionAction(...args);
+}
+export async function updateClassSection(...args: Parameters<typeof updateClassSectionAction>) {
+  return updateClassSectionAction(...args);
 }
 export async function deleteClassSection(...args: Parameters<typeof deleteClassSectionAction>) {
   return deleteClassSectionAction(...args);
@@ -118,4 +124,7 @@ export async function getTimetableEntries(...args: Parameters<typeof getTimetabl
 }
 export async function replaceTimetableEntries(...args: Parameters<typeof replaceTimetableEntriesAction>) {
   return replaceTimetableEntriesAction(...args);
+}
+export async function getTeacherAssignedClasses(...args: Parameters<typeof getTeacherAssignedClassesAction>) {
+  return getTeacherAssignedClassesAction(...args);
 }

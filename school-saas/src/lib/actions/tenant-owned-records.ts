@@ -12,8 +12,12 @@ export type TenantOwnedTable =
   | 'stream_subject_rules'
   | 'subject_selection_rules'
   | 'students'
+  | 'parents'
   | 'student_stream_assignments'
-  | 'subject_offerings';
+  | 'subject_offerings'
+  | 'notifications'
+  | 'notification_templates'
+  | 'notification_rules';
 
 export interface TenantOwnershipQueryClient {
   query(queryText: string, parameters: unknown[]): Promise<{ rows: unknown[] }>;

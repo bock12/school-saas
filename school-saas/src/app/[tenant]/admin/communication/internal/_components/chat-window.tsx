@@ -7,10 +7,15 @@ import {
   FileText, Image as ImageIcon, Users,
   Mic, Camera, Music, Zap, BarChart2, Calendar, MapPin, Play,
   Pause, Plus, MoreVertical, Star, Forward, Copy, Pin, Info,
-  BellOff, LogOut, Flag, RefreshCw, RotateCcw,
+  Bell, BellOff, LogOut, Flag, RefreshCw, RotateCcw, Lock, Globe,
+  CheckCircle2, Loader2, ShieldAlert,
 } from 'lucide-react';
 import type { ChatChannel, ChatMessage, ChatUser } from './actions';
-import { sendMessage, editMessage, deleteMessage, toggleReaction, markChannelRead } from './actions';
+import {
+  sendMessage, editMessage, deleteMessage, toggleReaction, markChannelRead,
+  toggleMuteChannel, updateGroupSettings, leaveGroupChannel,
+  forwardMessagesToChannel, reportConversation,
+} from './actions';
 import { createClient } from '@/lib/supabase/client';
 
 const EMOJI_LIST = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🔥', '✅', '👏', '🎉'];
@@ -163,22 +168,30 @@ function avatarColor(id: string) {
 
 interface ChatWindowProps {
   channel: ChatChannel | null;
+  channels?: ChatChannel[];
   messages: ChatMessage[];
   currentUserId: string;
   currentUser: ChatUser;
   onBack: () => void;
   onMessagesChange: (msgs: ChatMessage[]) => void;
   onStartCall?: (channelId: string, type: 'voice' | 'video') => void;
+  onChannelUpdated?: (channelId: string, patch: Partial<ChatChannel>) => void;
+  onChannelLeft?: (channelId: string) => void;
+  onMessagesForwarded?: (targetChannelId: string, forwardedMsgs: ChatMessage[]) => void;
 }
 
 export default function ChatWindow({
   channel,
+  channels = [],
   messages,
   currentUserId,
   currentUser,
   onBack,
   onMessagesChange,
   onStartCall,
+  onChannelUpdated,
+  onChannelLeft,
+  onMessagesForwarded,
 }: ChatWindowProps) {
   const [input, setInput] = useState('');
   const [isSending, setIsSending] = useState(false);
@@ -206,14 +219,100 @@ export default function ChatWindow({
   // ── Starred messages (client-side optimistic) ─────────────────────────────
   const [starredMsgIds, setStarredMsgIds] = useState<Set<string>>(new Set());
 
+  // ── Pinned messages (persisted per channel in localStorage) ──────────────
+  const [pinnedMsgIds, setPinnedMsgIds] = useState<Set<string>>(new Set());
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+
+  // ── Header / Selection Action Modals ─────────────────────────────────────
+  const [showPinnedModal, setShowPinnedModal] = useState(false);
+  const [showForwardModal, setShowForwardModal] = useState(false);
+  const [forwardMsgIds, setForwardMsgIds] = useState<string[]>([]);
+  const [forwardSearch, setForwardSearch] = useState('');
+  const [forwardingToId, setForwardingToId] = useState<string | null>(null);
+  const [showGroupInfoModal, setShowGroupInfoModal] = useState(false);
+  const [showLeaveModal, setShowLeaveModal] = useState(false);
+  const [showReportModal, setShowReportModal] = useState(false);
+  const [reportReason, setReportReason] = useState('Inappropriate or offensive messages');
+  const [reportNotes, setReportNotes] = useState('');
+  const [reportAlsoMute, setReportAlsoMute] = useState(true);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [savingGroupRule, setSavingGroupRule] = useState(false);
+  const [actionToast, setActionToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
   // ── Message Info Modal ───────────────────────────────────────────────────
   const [infoMsg, setInfoMsg] = useState<ChatMessage | null>(null);
+
+  const showToast = useCallback((text: string, type: 'success' | 'error' = 'success') => {
+    setActionToast({ type, text });
+    window.setTimeout(() => {
+      setActionToast(prev => (prev?.text === text ? null : prev));
+    }, 3200);
+  }, []);
+
+  // Load pinned messages for the active channel
+  useEffect(() => {
+    let active = true;
+    const channelId = channel?.id;
+    void Promise.resolve().then(() => {
+      if (!active) return;
+      if (!channelId) {
+        setPinnedMsgIds(new Set());
+        return;
+      }
+      try {
+        const raw = window.localStorage.getItem(`chat_pinned_${channelId}_${currentUserId}`);
+        const parsed: unknown = raw ? JSON.parse(raw) : [];
+        if (Array.isArray(parsed)) {
+          setPinnedMsgIds(new Set(parsed.filter((v): v is string => typeof v === 'string')));
+        } else {
+          setPinnedMsgIds(new Set());
+        }
+      } catch {
+        setPinnedMsgIds(new Set());
+      }
+    });
+    return () => { active = false; };
+  }, [channel?.id, currentUserId]);
+
+  const activeChannelId = channel?.id;
+  const togglePinMessage = useCallback((msgId: string) => {
+    if (!activeChannelId) return;
+    setPinnedMsgIds(prev => {
+      const next = new Set(prev);
+      const wasPinned = next.has(msgId);
+      if (wasPinned) next.delete(msgId);
+      else next.add(msgId);
+      try {
+        window.localStorage.setItem(
+          `chat_pinned_${activeChannelId}_${currentUserId}`,
+          JSON.stringify([...next])
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+      showToast(wasPinned ? 'Message unpinned' : 'Message pinned');
+      return next;
+    });
+  }, [activeChannelId, currentUserId, showToast]);
+
+  const jumpToMessage = useCallback((msgId: string) => {
+    setShowPinnedModal(false);
+    const el = document.getElementById(`chat-msg-${msgId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setHighlightedMsgId(msgId);
+      window.setTimeout(() => {
+        setHighlightedMsgId(prev => (prev === msgId ? null : prev));
+      }, 2000);
+    }
+  }, []);
 
   // Attachment Menu Popup & Voice Record States
   const [showAttachMenu, setShowAttachMenu] = useState(false);
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [liveVolumeBars, setLiveVolumeBars] = useState<number[]>([25, 45, 70, 35, 80, 50, 90, 40, 75, 55, 65, 30]);
+  const [mediaError, setMediaError] = useState<string | null>(null);
 
 
   // Audio playback state
@@ -276,7 +375,7 @@ export default function ChatWindow({
       if (cameraVideoRef.current) {
         cameraVideoRef.current.srcObject = stream;
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.warn('Camera access error:', err);
       setCameraError('Camera access denied or unavailable. Please check browser permissions.');
     }
@@ -441,9 +540,12 @@ export default function ChatWindow({
     setReplyTo(null);
     broadcastOutgoingMessage(optimistic);
 
-    await sendMessage(fd);
+    const res = await sendMessage(fd);
+    if (!res.success && res.error) {
+      showToast(res.error, 'error');
+    }
     setIsSending(false);
-  }, [input, channel, replyTo, editingMsg, editContent, currentUserId, currentUser, messages, onMessagesChange, broadcastOutgoingMessage]);
+  }, [input, channel, replyTo, editingMsg, editContent, currentUserId, currentUser, messages, onMessagesChange, broadcastOutgoingMessage, showToast]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -532,8 +634,9 @@ export default function ChatWindow({
   // ── REAL VOICE RECORDING ENGINE (MediaRecorder + AudioContext) ─────────────
   const startVoiceRecording = async () => {
     try {
+      setMediaError(null);
       if (typeof navigator === 'undefined' || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        alert('Microphone access is not supported by your browser.');
+        setMediaError('Microphone access is not supported by your browser.');
         return;
       }
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -590,7 +693,7 @@ export default function ChatWindow({
       setRecordingSeconds(0);
     } catch (err) {
       console.error('Error starting audio recording:', err);
-      alert('Could not access microphone. Please enable microphone permissions in your browser.');
+      setMediaError('Could not access microphone. Please enable microphone permissions in your browser.');
     }
   };
 
@@ -733,7 +836,7 @@ export default function ChatWindow({
     const playableUrl = getPlayableAudioUrl(url);
     const targetSeconds = parseDurationSec(durationStr);
 
-    // Fallback: Synthesized Audio Melodic Chime if URL is missing or mock
+    // Fallback: Synthesized Audio Melodic Chime when audio URL is unavailable
     if (!playableUrl) {
       try {
         const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -926,6 +1029,112 @@ export default function ChatWindow({
     ? (channel.name || 'Group Chat')
     : (otherParticipant?.full_name || 'Direct Message');
 
+  const isGroupAdmin = Boolean(
+    channel?.type === 'group' &&
+    (channel.created_by === currentUserId ||
+      (Array.isArray(channel.admin_ids) && channel.admin_ids.includes(currentUserId)))
+  );
+  const isPostingRestricted = Boolean(
+    channel?.type === 'group' && channel.only_admins_can_post && !isGroupAdmin
+  );
+  const pinnedMessages = messages.filter(m => !m.is_deleted && pinnedMsgIds.has(m.id));
+  const forwardTargets = channels.filter(c => {
+    if (!channel) return false;
+    const label = c.type === 'group'
+      ? (c.name || 'Group Chat')
+      : (c.participants?.find(p => p.id !== currentUserId)?.full_name || 'Direct Message');
+    if (forwardSearch.trim() && !label.toLowerCase().includes(forwardSearch.trim().toLowerCase())) {
+      return false;
+    }
+    return true;
+  });
+
+  const handleToggleMute = async () => {
+    if (!channel || actionBusy) return;
+    setShowHeaderMenu(false);
+    setActionBusy(true);
+    const nextMuted = !channel.is_muted;
+    const res = await toggleMuteChannel(channel.id, nextMuted);
+    setActionBusy(false);
+    if (res.success) {
+      onChannelUpdated?.(channel.id, { is_muted: nextMuted });
+      showToast(nextMuted ? 'Notifications muted for this chat' : 'Notifications unmuted');
+    } else {
+      showToast(res.error || 'Could not update mute setting', 'error');
+    }
+  };
+
+  const handleToggleGroupAdminsOnly = async () => {
+    if (!channel || channel.type !== 'group' || !isGroupAdmin || savingGroupRule) return;
+    const nextVal = !channel.only_admins_can_post;
+    setSavingGroupRule(true);
+    const res = await updateGroupSettings(channel.id, { onlyAdminsCanPost: nextVal });
+    setSavingGroupRule(false);
+    if (res.success) {
+      onChannelUpdated?.(channel.id, { only_admins_can_post: nextVal });
+      showToast(nextVal ? 'Only group admins can post now' : 'All members can post now');
+    } else {
+      showToast(res.error || 'Could not update group setting', 'error');
+    }
+  };
+
+  const handleConfirmLeaveGroup = async () => {
+    if (!channel || channel.type !== 'group' || actionBusy) return;
+    setActionBusy(true);
+    const res = await leaveGroupChannel(channel.id);
+    setActionBusy(false);
+    if (res.success) {
+      setShowLeaveModal(false);
+      setShowGroupInfoModal(false);
+      showToast(`You left "${channelName}"`);
+      onChannelLeft?.(channel.id);
+    } else {
+      showToast(res.error || 'Could not leave group', 'error');
+    }
+  };
+
+  const handleOpenForward = (msgIds: string[]) => {
+    if (msgIds.length === 0) return;
+    setForwardMsgIds(msgIds);
+    setForwardSearch('');
+    setShowForwardModal(true);
+    setSelectedMsgIds([]);
+    setContextMenu(null);
+  };
+
+  const handleConfirmForward = async (targetChannelId: string) => {
+    if (forwardingToId || forwardMsgIds.length === 0) return;
+    setForwardingToId(targetChannelId);
+    const res = await forwardMessagesToChannel(targetChannelId, forwardMsgIds);
+    setForwardingToId(null);
+    if (res.success && res.messages) {
+      onMessagesForwarded?.(targetChannelId, res.messages);
+      setShowForwardModal(false);
+      setForwardMsgIds([]);
+      showToast(`Forwarded ${res.count || res.messages.length} message${(res.count || res.messages.length) === 1 ? '' : 's'}`);
+    } else {
+      showToast(res.error || 'Could not forward messages', 'error');
+    }
+  };
+
+  const handleSubmitReport = async () => {
+    if (!channel || actionBusy) return;
+    const reasonText = reportNotes.trim()
+      ? `${reportReason}: ${reportNotes.trim()}`
+      : reportReason;
+    setActionBusy(true);
+    const res = await reportConversation(channel.id, reasonText, reportAlsoMute);
+    setActionBusy(false);
+    if (res.success) {
+      if (reportAlsoMute) onChannelUpdated?.(channel.id, { is_muted: true });
+      setShowReportModal(false);
+      setReportNotes('');
+      showToast(reportAlsoMute ? 'Report submitted and chat muted' : 'Report submitted for review');
+    } else {
+      showToast(res.error || 'Could not submit report', 'error');
+    }
+  };
+
   const hasTypedContent = Boolean(editingMsg ? editContent.trim() : input.trim());
 
   if (!channel) {
@@ -1031,7 +1240,14 @@ export default function ChatWindow({
                 }} className="p-2 rounded-xl hover:bg-[hsl(var(--bg-tertiary))] hover:text-[hsl(var(--accent))] transition-colors">
                   <Reply className="w-4 h-4" />
                 </button>
-                <button title="Pin" className="p-2 rounded-xl hover:bg-[hsl(var(--bg-tertiary))] hover:text-amber-400 transition-colors">
+                <button
+                  title={pinnedMsgIds.has(selectedMsgIds[0]) ? 'Unpin' : 'Pin'}
+                  onClick={() => {
+                    togglePinMessage(selectedMsgIds[0]);
+                    setSelectedMsgIds([]);
+                  }}
+                  className={`p-2 rounded-xl hover:bg-[hsl(var(--bg-tertiary))] hover:text-amber-400 transition-colors ${pinnedMsgIds.has(selectedMsgIds[0]) ? 'text-amber-400' : ''}`}
+                >
                   <Pin className="w-4 h-4" />
                 </button>
                 <button title="Message Info" onClick={() => {
@@ -1061,7 +1277,11 @@ export default function ChatWindow({
             }} className="p-2 rounded-xl hover:bg-[hsl(var(--bg-tertiary))] hover:text-[hsl(var(--accent))] transition-colors">
               <Copy className="w-4 h-4" />
             </button>
-            <button title="Forward" className="p-2 rounded-xl hover:bg-[hsl(var(--bg-tertiary))] hover:text-[hsl(var(--accent))] transition-colors">
+            <button
+              title="Forward"
+              onClick={() => handleOpenForward(selectedMsgIds)}
+              className="p-2 rounded-xl hover:bg-[hsl(var(--bg-tertiary))] hover:text-[hsl(var(--accent))] transition-colors"
+            >
               <Forward className="w-4 h-4" />
             </button>
             <button title="Delete" onClick={async () => {
@@ -1116,28 +1336,39 @@ export default function ChatWindow({
                       className="w-full px-4 py-2.5 text-left text-xs text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] flex items-center gap-3 transition-colors">
                       <Search className="w-3.5 h-3.5 text-[hsl(var(--text-tertiary))]" /> Search in chat
                     </button>
-                    <button onClick={() => setShowHeaderMenu(false)}
-                      className="w-full px-4 py-2.5 text-left text-xs text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] flex items-center gap-3 transition-colors">
-                      <Pin className="w-3.5 h-3.5 text-[hsl(var(--text-tertiary))]" /> Pinned Messages
+                    <button onClick={() => { setShowPinnedModal(true); setShowHeaderMenu(false); }}
+                      className="w-full px-4 py-2.5 text-left text-xs text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] flex items-center justify-between transition-colors">
+                      <span className="flex items-center gap-3">
+                        <Pin className="w-3.5 h-3.5 text-[hsl(var(--text-tertiary))]" /> Pinned Messages
+                      </span>
+                      {pinnedMessages.length > 0 && (
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-400">
+                          {pinnedMessages.length}
+                        </span>
+                      )}
                     </button>
-                    <button onClick={() => setShowHeaderMenu(false)}
-                      className="w-full px-4 py-2.5 text-left text-xs text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] flex items-center gap-3 transition-colors">
-                      <BellOff className="w-3.5 h-3.5 text-[hsl(var(--text-tertiary))]" /> Mute Notifications
+                    <button onClick={handleToggleMute} disabled={actionBusy}
+                      className="w-full px-4 py-2.5 text-left text-xs text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] flex items-center gap-3 transition-colors disabled:opacity-50">
+                      {channel.is_muted ? (
+                        <><Bell className="w-3.5 h-3.5 text-emerald-400" /> Unmute Notifications</>
+                      ) : (
+                        <><BellOff className="w-3.5 h-3.5 text-[hsl(var(--text-tertiary))]" /> Mute Notifications</>
+                      )}
                     </button>
                     <div className="mx-3 border-t border-[hsl(var(--border))] my-1" />
                     {channel.type === 'group' ? (
                       <>
-                        <button onClick={() => setShowHeaderMenu(false)}
+                        <button onClick={() => { setShowGroupInfoModal(true); setShowHeaderMenu(false); }}
                           className="w-full px-4 py-2.5 text-left text-xs text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] flex items-center gap-3 transition-colors">
                           <Users className="w-3.5 h-3.5 text-[hsl(var(--text-tertiary))]" /> Group Info
                         </button>
-                        <button onClick={() => setShowHeaderMenu(false)}
+                        <button onClick={() => { setShowLeaveModal(true); setShowHeaderMenu(false); }}
                           className="w-full px-4 py-2.5 text-left text-xs text-rose-400 hover:bg-rose-500/5 flex items-center gap-3 transition-colors">
                           <LogOut className="w-3.5 h-3.5" /> Leave Group
                         </button>
                       </>
                     ) : (
-                      <button onClick={() => setShowHeaderMenu(false)}
+                      <button onClick={() => { setShowReportModal(true); setShowHeaderMenu(false); }}
                         className="w-full px-4 py-2.5 text-left text-xs text-rose-400 hover:bg-rose-500/5 flex items-center gap-3 transition-colors">
                         <Flag className="w-3.5 h-3.5" /> Block / Report
                       </button>
@@ -1150,6 +1381,34 @@ export default function ChatWindow({
         )}
       </div>
 
+      {actionToast && (
+        <div className={`px-4 py-2 border-b text-xs font-semibold flex items-center justify-between ${
+          actionToast.type === 'error'
+            ? 'bg-rose-500/10 border-rose-500/20 text-rose-400'
+            : 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
+        }`}>
+          <span className="flex items-center gap-2">
+            {actionToast.type === 'error' ? <ShieldAlert className="w-3.5 h-3.5" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+            {actionToast.text}
+          </span>
+          <button type="button" onClick={() => setActionToast(null)} className="opacity-70 hover:opacity-100">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {mediaError && (
+        <div className="px-4 py-2 bg-rose-500/10 border-b border-rose-500/20 text-rose-400 text-xs flex items-center justify-between">
+          <span>{mediaError}</span>
+          <button
+            type="button"
+            onClick={() => setMediaError(null)}
+            className="text-rose-300 hover:text-white font-semibold ml-3"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Messages Feed */}
       <div className="flex-1 overflow-y-auto p-4 space-y-4 min-h-0 bg-[hsl(var(--bg-primary))]">
@@ -1170,10 +1429,13 @@ export default function ChatWindow({
           const isSelected = selectedMsgIds.includes(msg.id);
           const isStarred = starredMsgIds.has(msg.id);
 
+          const isPinnedMsg = pinnedMsgIds.has(msg.id);
+
           return (
             <div key={msg.id}
+              id={`chat-msg-${msg.id}`}
               onClick={() => { if (isSelectMode && !msg.is_deleted) setSelectedMsgIds(prev => prev.includes(msg.id) ? prev.filter(id => id !== msg.id) : [...prev, msg.id]); }}
-              className={`space-y-2 rounded-xl px-1 transition-colors ${isSelectMode ? 'cursor-pointer' : ''} ${isSelected ? 'bg-[hsl(var(--accent)/0.07)]' : ''}`}>
+              className={`space-y-2 rounded-xl px-1 transition-colors ${isSelectMode ? 'cursor-pointer' : ''} ${isSelected ? 'bg-[hsl(var(--accent)/0.07)]' : ''} ${highlightedMsgId === msg.id ? 'bg-amber-500/15 ring-1 ring-amber-400/50' : ''}`}>
               {showDateDivider && (
                 <div className="flex items-center justify-center my-4">
                   <span className="px-3 py-1 rounded-full bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] text-[10px] font-bold text-[hsl(var(--text-tertiary))] shadow-sm">
@@ -1475,6 +1737,8 @@ export default function ChatWindow({
 
                   {/* Timestamp & Status */}
                   <div className="flex items-center gap-1 mt-0.5 text-[9px] text-[hsl(var(--text-tertiary))] px-1">
+                    {isPinnedMsg && <Pin className="w-2.5 h-2.5 text-amber-400" />}
+                    {isStarred && <Star className="w-2.5 h-2.5 text-amber-400 fill-amber-400" />}
                     <span>{formatTimestamp(msg.created_at)}</span>
                     {isMe && !msg.is_deleted && (
                       msg.read_by && msg.read_by.length > 0 ? (
@@ -1515,10 +1779,20 @@ export default function ChatWindow({
               <Smile className="w-3.5 h-3.5" /> React
             </button>
             {msg && !msg.is_deleted && (
-              <button onClick={() => { setInfoMsg(msg); setContextMenu(null); }}
-                className="w-full px-4 py-2 text-xs text-left flex items-center gap-2.5 hover:bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-primary))]">
-                <Info className="w-3.5 h-3.5" /> Message Info
-              </button>
+              <>
+                <button onClick={() => { togglePinMessage(msg.id); setContextMenu(null); }}
+                  className="w-full px-4 py-2 text-xs text-left flex items-center gap-2.5 hover:bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-primary))]">
+                  <Pin className="w-3.5 h-3.5" /> {pinnedMsgIds.has(msg.id) ? 'Unpin Message' : 'Pin Message'}
+                </button>
+                <button onClick={() => handleOpenForward([msg.id])}
+                  className="w-full px-4 py-2 text-xs text-left flex items-center gap-2.5 hover:bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-primary))]">
+                  <Forward className="w-3.5 h-3.5" /> Forward
+                </button>
+                <button onClick={() => { setInfoMsg(msg); setContextMenu(null); }}
+                  className="w-full px-4 py-2 text-xs text-left flex items-center gap-2.5 hover:bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-primary))]">
+                  <Info className="w-3.5 h-3.5" /> Message Info
+                </button>
+              </>
             )}
             {isMe && msg && !msg.is_deleted && (
               <>
@@ -1852,6 +2126,12 @@ export default function ChatWindow({
       )}
 
       {/* ── INPUT BAR COMPOSER (EMOJI LEFT, ATTACH & CAMERA RIGHT INSIDE FIELD) ── */}
+      {isPostingRestricted ? (
+        <div className="px-4 py-3.5 border-t border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] flex items-center justify-center gap-2 text-xs font-semibold text-[hsl(var(--text-tertiary))] shrink-0">
+          <Lock className="w-3.5 h-3.5 text-violet-400" />
+          <span>Only group admins can send messages in this group.</span>
+        </div>
+      ) : (
       <div className="px-4 py-3 border-t border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] flex items-center gap-2 shrink-0 relative">
         {/* Dynamic Voice Recording Bar or WhatsApp-Style Unified Input Pill */}
         {isRecordingVoice ? (
@@ -1859,7 +2139,7 @@ export default function ChatWindow({
             <div className="flex items-center gap-3">
               <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping shrink-0" />
               <span className="text-xs font-bold text-rose-500">
-                Recording... ${Math.floor(recordingSeconds / 60)}:${String(recordingSeconds % 60).padStart(2, '0')}
+                Recording... {Math.floor(recordingSeconds / 60)}:{String(recordingSeconds % 60).padStart(2, '0')}
               </span>
               {/* Real-time live audio frequency wave bars */}
               <div className="hidden sm:flex items-center gap-0.5 h-5">
@@ -1996,6 +2276,7 @@ export default function ChatWindow({
           </button>
         )}
       </div>
+      )}
 
       {/* ── LIVE CAMERA PHOTO CAPTURE MODAL ─────────────────────────────── */}
       {showCameraModal && (
@@ -2330,6 +2611,335 @@ export default function ChatWindow({
                   </div>
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── PINNED MESSAGES MODAL ───────────────────────────────────────── */}
+      {showPinnedModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-3xl max-w-md w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden animate-fade-in">
+            <div className="px-5 py-4 border-b border-[hsl(var(--border))] flex items-center justify-between">
+              <h3 className="font-extrabold text-sm text-[hsl(var(--text-primary))] flex items-center gap-2">
+                <Pin className="w-4 h-4 text-amber-400" /> Pinned Messages ({pinnedMessages.length})
+              </h3>
+              <button onClick={() => setShowPinnedModal(false)} className="w-8 h-8 rounded-xl flex items-center justify-center text-[hsl(var(--text-tertiary))] hover:bg-[hsl(var(--bg-tertiary))]">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+              {pinnedMessages.length === 0 ? (
+                <div className="py-10 text-center text-[hsl(var(--text-tertiary))] space-y-2">
+                  <Pin className="w-8 h-8 opacity-25 mx-auto" />
+                  <p className="text-xs font-semibold">No pinned messages yet</p>
+                  <p className="text-[11px] opacity-70">Right-click a message to pin it here for quick access.</p>
+                </div>
+              ) : pinnedMessages.map(pm => (
+                <div key={pm.id} className="p-3 rounded-2xl bg-[hsl(var(--bg-primary))] border border-[hsl(var(--border))] space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-[10px] text-[hsl(var(--text-tertiary))]">
+                    <span className="font-bold text-[hsl(var(--accent))]">
+                      {pm.sender_id === currentUserId ? 'You' : pm.sender?.full_name || 'Member'}
+                    </span>
+                    <span>{formatDateDivider(pm.created_at)} • {formatTimestamp(pm.created_at)}</span>
+                  </div>
+                  <p className="text-xs text-[hsl(var(--text-primary))] line-clamp-3 whitespace-pre-line">
+                    {pm.content || (pm.attachment ? `Attachment: ${pm.attachment.name}` : '')}
+                  </p>
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <button
+                      onClick={() => togglePinMessage(pm.id)}
+                      className="px-2.5 py-1 rounded-lg text-[10px] font-bold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))]"
+                    >
+                      Unpin
+                    </button>
+                    <button
+                      onClick={() => jumpToMessage(pm.id)}
+                      className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-[hsl(var(--accent)/0.12)] text-[hsl(var(--accent))] hover:bg-[hsl(var(--accent)/0.2)]"
+                    >
+                      Jump to message
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── FORWARD MESSAGES MODAL ──────────────────────────────────────── */}
+      {showForwardModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-3xl max-w-md w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden animate-fade-in">
+            <div className="px-5 py-4 border-b border-[hsl(var(--border))] flex items-center justify-between">
+              <h3 className="font-extrabold text-sm text-[hsl(var(--text-primary))] flex items-center gap-2">
+                <Forward className="w-4 h-4 text-[hsl(var(--accent))]" /> Forward {forwardMsgIds.length} message{forwardMsgIds.length === 1 ? '' : 's'}
+              </h3>
+              <button onClick={() => setShowForwardModal(false)} className="w-8 h-8 rounded-xl flex items-center justify-center text-[hsl(var(--text-tertiary))] hover:bg-[hsl(var(--bg-tertiary))]">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="px-4 py-3 border-b border-[hsl(var(--border))]">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[hsl(var(--text-tertiary))] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  value={forwardSearch}
+                  onChange={e => setForwardSearch(e.target.value)}
+                  placeholder="Search conversations..."
+                  className="w-full h-9 pl-8 pr-3 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
+                />
+              </div>
+            </div>
+            <div className="flex-1 overflow-y-auto divide-y divide-[hsl(var(--border)/0.5)]">
+              {forwardTargets.length === 0 ? (
+                <div className="py-10 text-center text-xs text-[hsl(var(--text-tertiary))]">
+                  No conversations available
+                </div>
+              ) : forwardTargets.map(target => {
+                const targetOther = target.type === 'direct'
+                  ? target.participants?.find(p => p.id !== currentUserId)
+                  : null;
+                const targetName = target.type === 'group'
+                  ? (target.name || 'Group Chat')
+                  : (targetOther?.full_name || 'Direct Message');
+                const busy = forwardingToId === target.id;
+                return (
+                  <button
+                    key={target.id}
+                    disabled={Boolean(forwardingToId)}
+                    onClick={() => handleConfirmForward(target.id)}
+                    className="w-full px-4 py-3 flex items-center justify-between gap-3 hover:bg-[hsl(var(--bg-tertiary))] transition-colors text-left disabled:opacity-60"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className={`w-9 h-9 rounded-full ${avatarColor(target.id)} text-white flex items-center justify-center text-xs font-bold shrink-0`}>
+                        {target.type === 'group' ? <Users className="w-4 h-4" /> : getInitials(targetName)}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[hsl(var(--text-primary))] truncate">{targetName}</p>
+                        <p className="text-[10px] text-[hsl(var(--text-tertiary))] capitalize">{target.type}</p>
+                      </div>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-lg bg-[hsl(var(--accent)/0.12)] text-[hsl(var(--accent))] text-[10px] font-bold flex items-center gap-1 shrink-0">
+                      {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Send className="w-3 h-3" />}
+                      Send
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── GROUP INFO MODAL ────────────────────────────────────────────── */}
+      {showGroupInfoModal && channel.type === 'group' && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-3xl max-w-md w-full max-h-[88vh] flex flex-col shadow-2xl overflow-hidden animate-fade-in">
+            <div className="px-5 py-4 border-b border-[hsl(var(--border))] flex items-center justify-between">
+              <h3 className="font-extrabold text-sm text-[hsl(var(--text-primary))] flex items-center gap-2">
+                <Users className="w-4 h-4 text-[hsl(var(--accent))]" /> Group Info
+              </h3>
+              <button onClick={() => setShowGroupInfoModal(false)} className="w-8 h-8 rounded-xl flex items-center justify-center text-[hsl(var(--text-tertiary))] hover:bg-[hsl(var(--bg-tertiary))]">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+              <div className="flex flex-col items-center text-center gap-2">
+                <div className={`w-16 h-16 rounded-2xl ${avatarColor(channel.id)} text-white flex items-center justify-center shadow-lg overflow-hidden`}>
+                  {channel.avatar_url ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={channel.avatar_url} alt={channelName} className="w-full h-full object-cover" />
+                  ) : (
+                    <Users className="w-8 h-8" />
+                  )}
+                </div>
+                <h4 className="text-base font-black text-[hsl(var(--text-primary))]">{channelName}</h4>
+                <p className="text-xs text-[hsl(var(--text-tertiary))]">
+                  {channel.participants?.length || 0} member{(channel.participants?.length || 0) === 1 ? '' : 's'}
+                </p>
+                {channel.description && (
+                  <p className="text-xs text-[hsl(var(--text-secondary))] bg-[hsl(var(--bg-primary))] border border-[hsl(var(--border))] rounded-xl px-3 py-2 w-full mt-1">
+                    {channel.description}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between p-3.5 rounded-2xl bg-[hsl(var(--bg-primary))] border border-[hsl(var(--border))]">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-violet-600/15 flex items-center justify-center shrink-0">
+                    {channel.only_admins_can_post ? <Lock className="w-4 h-4 text-violet-400" /> : <Globe className="w-4 h-4 text-emerald-400" />}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[hsl(var(--text-primary))]">
+                      {channel.only_admins_can_post ? 'Admins only can post' : 'Everyone can post'}
+                    </p>
+                    <p className="text-[10px] text-[hsl(var(--text-tertiary))]">
+                      {isGroupAdmin ? 'Toggle who can send messages' : 'Managed by group admins'}
+                    </p>
+                  </div>
+                </div>
+                {isGroupAdmin && (
+                  <button
+                    type="button"
+                    disabled={savingGroupRule}
+                    onClick={handleToggleGroupAdminsOnly}
+                    aria-label="Toggle admins only posting"
+                    className={`relative w-10 h-5 rounded-full transition-colors shrink-0 disabled:opacity-50 ${channel.only_admins_can_post ? 'bg-violet-600' : 'bg-[hsl(var(--border))]'}`}
+                  >
+                    <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${channel.only_admins_can_post ? 'translate-x-5' : ''}`} />
+                  </button>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-[hsl(var(--text-tertiary))]">
+                  Members ({channel.participants?.length || 0})
+                </p>
+                <div className="rounded-2xl bg-[hsl(var(--bg-primary))] border border-[hsl(var(--border))] divide-y divide-[hsl(var(--border)/0.5)] max-h-56 overflow-y-auto">
+                  {(channel.participants || []).map(member => {
+                    const memberIsAdmin = member.id === channel.created_by || (Array.isArray(channel.admin_ids) && channel.admin_ids.includes(member.id));
+                    return (
+                      <div key={member.id} className="px-3 py-2.5 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className={`w-8 h-8 rounded-full ${avatarColor(member.id)} text-white flex items-center justify-center text-[10px] font-bold overflow-hidden shrink-0`}>
+                            {member.avatar_url ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img src={member.avatar_url} alt="" className="w-full h-full object-cover" />
+                            ) : getInitials(member.full_name)}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-[hsl(var(--text-primary))] truncate">
+                              {member.id === currentUserId ? `${member.full_name} (You)` : member.full_name}
+                            </p>
+                            <p className="text-[10px] text-[hsl(var(--text-tertiary))] capitalize">{member.role.replace('_', ' ')}</p>
+                          </div>
+                        </div>
+                        {memberIsAdmin && (
+                          <span className="text-[9px] font-bold uppercase px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-400 border border-violet-500/30 shrink-0">
+                            Admin
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+            <div className="px-5 py-3 border-t border-[hsl(var(--border))] flex items-center justify-end gap-2">
+              <button
+                onClick={() => { setShowGroupInfoModal(false); setShowLeaveModal(true); }}
+                className="px-3.5 py-2 rounded-xl text-xs font-bold text-rose-400 hover:bg-rose-500/10 flex items-center gap-1.5 transition-colors"
+              >
+                <LogOut className="w-3.5 h-3.5" /> Leave Group
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── LEAVE GROUP CONFIRMATION MODAL ──────────────────────────────── */}
+      {showLeaveModal && channel.type === 'group' && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-3xl max-w-sm w-full p-6 space-y-4 shadow-2xl animate-fade-in">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-rose-500/15 text-rose-400 flex items-center justify-center shrink-0">
+                <LogOut className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-black text-[hsl(var(--text-primary))]">Leave group?</h3>
+                <p className="text-xs text-[hsl(var(--text-tertiary))] truncate max-w-[220px]">{channelName}</p>
+              </div>
+            </div>
+            <p className="text-xs text-[hsl(var(--text-secondary))] leading-relaxed">
+              You will stop receiving new messages from this group until a group admin adds you back.
+            </p>
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={() => setShowLeaveModal(false)}
+                className="flex-1 h-10 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={handleConfirmLeaveGroup}
+                className="flex-1 h-10 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                {actionBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Leave Group'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── BLOCK / REPORT CONVERSATION MODAL ───────────────────────────── */}
+      {showReportModal && channel.type === 'direct' && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl animate-fade-in">
+            <div className="flex items-center justify-between border-b border-[hsl(var(--border))] pb-3">
+              <h3 className="text-sm font-black text-[hsl(var(--text-primary))] flex items-center gap-2">
+                <Flag className="w-4 h-4 text-rose-400" /> Report Conversation
+              </h3>
+              <button onClick={() => setShowReportModal(false)} className="w-8 h-8 rounded-xl flex items-center justify-center text-[hsl(var(--text-tertiary))] hover:bg-[hsl(var(--bg-tertiary))]">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="text-[11px] font-bold text-[hsl(var(--text-secondary))] block mb-1">Reason</label>
+                <select
+                  value={reportReason}
+                  onChange={e => setReportReason(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs text-[hsl(var(--text-primary))] focus:outline-none focus:border-rose-400"
+                >
+                  <option value="Inappropriate or offensive messages">Inappropriate or offensive messages</option>
+                  <option value="Harassment or bullying">Harassment or bullying</option>
+                  <option value="Spam or unsolicited messages">Spam or unsolicited messages</option>
+                  <option value="Safety or safeguarding concern">Safety or safeguarding concern</option>
+                  <option value="Other concern">Other concern</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-[11px] font-bold text-[hsl(var(--text-secondary))] block mb-1">Additional details (optional)</label>
+                <textarea
+                  value={reportNotes}
+                  onChange={e => setReportNotes(e.target.value)}
+                  rows={3}
+                  maxLength={350}
+                  placeholder="Share any context for the school administrator..."
+                  className="w-full px-3 py-2 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs text-[hsl(var(--text-primary))] focus:outline-none focus:border-rose-400 resize-none"
+                />
+              </div>
+              <label className="flex items-center gap-2 text-xs text-[hsl(var(--text-secondary))] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={reportAlsoMute}
+                  onChange={e => setReportAlsoMute(e.target.checked)}
+                  className="rounded border-[hsl(var(--border))]"
+                />
+                <span>Also mute notifications from {channelName}</span>
+              </label>
+            </div>
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={() => setShowReportModal(false)}
+                className="flex-1 h-10 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={handleSubmitReport}
+                className="flex-1 h-10 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                {actionBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Submit Report'}
+              </button>
             </div>
           </div>
         </div>

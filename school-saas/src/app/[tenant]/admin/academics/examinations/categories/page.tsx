@@ -1,7 +1,8 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { Layers, Plus, Percent, Edit3, Trash2, Save, X, Loader2, AlertTriangle } from 'lucide-react';
+import { useState, useEffect, useCallback } from 'react';
+import { useParams } from 'next/navigation';
+import { Layers, Plus, Percent, Edit3, Trash2, X, Loader2, AlertTriangle } from 'lucide-react';
 import {
   getExamCategories,
   createExamCategory,
@@ -25,13 +26,14 @@ interface ExamCategory {
 const categoryTypes = ['Quizzes & Assignments', 'Hands-on Lab tests', 'Written examinations', 'Projects', 'Peer Assessment', 'Other'];
 
 export default function AssessmentCategoriesPage() {
-  const params = new URLSearchParams(window.location.search);
-  const tenant = params.get('tenant') || '';
+  const params = useParams();
+  const tenant = typeof params?.tenant === 'string' ? params.tenant : '';
 
   const [categories, setCategories] = useState<ExamCategory[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [isAdding, setIsAdding] = useState(false);
   const [newCategory, setNewCategory] = useState({
     name: '',
@@ -42,11 +44,11 @@ export default function AssessmentCategoriesPage() {
     description: ''
   });
 
-  useEffect(() => {
-    fetchCategories();
-  }, [tenant]);
-
-  const fetchCategories = async () => {
+  const fetchCategories = useCallback(async () => {
+    if (!tenant) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     const result = await getExamCategories(tenant);
@@ -56,7 +58,14 @@ export default function AssessmentCategoriesPage() {
       setError(result.error || 'Failed to load categories');
     }
     setLoading(false);
-  };
+  }, [tenant]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void fetchCategories();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [fetchCategories]);
 
   const handleCreate = async () => {
     if (!newCategory.name.trim()) return;
@@ -89,11 +98,11 @@ export default function AssessmentCategoriesPage() {
     }
   };
 
-  const handleDelete = async (id: string) => {
-    if (!confirm('Are you sure you want to delete this category?')) return;
-
-    const result = await deleteExamCategory(tenant, id);
+  const handleConfirmDelete = async () => {
+    if (!pendingDeleteId) return;
+    const result = await deleteExamCategory(tenant, pendingDeleteId);
     if (result.success) {
+      setPendingDeleteId(null);
       fetchCategories();
     } else {
       setError(result.error || 'Failed to delete category');
@@ -315,7 +324,7 @@ export default function AssessmentCategoriesPage() {
                   </p>
                   <div className="flex gap-2 justify-end">
                     <button
-                      onClick={() => handleDelete(cat.id)}
+                      onClick={() => setPendingDeleteId(cat.id)}
                       className="px-3 py-1 rounded bg-rose-500/10 text-rose-400 border border-rose-500/20 hover:bg-rose-500 hover:text-white text-xs font-semibold transition-all"
                     >
                       <Trash2 className="w-3.5 h-3.5 inline mr-1" /> Delete
@@ -325,6 +334,31 @@ export default function AssessmentCategoriesPage() {
               )}
             </div>
           ))}
+        </div>
+      )}
+
+      {pendingDeleteId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-sm rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] p-6 shadow-2xl space-y-4">
+            <h2 className="text-base font-bold text-[hsl(var(--text-primary))]">Delete Assessment Category?</h2>
+            <p className="text-sm text-[hsl(var(--text-secondary))]">
+              This will permanently remove the selected assessment category.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setPendingDeleteId(null)}
+                className="px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-sm"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleConfirmDelete}
+                className="px-4 py-2 rounded-lg bg-rose-600 text-white text-sm font-semibold"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

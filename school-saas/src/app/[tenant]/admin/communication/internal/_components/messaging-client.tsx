@@ -89,20 +89,32 @@ export default function MessagingClient({
   const [dmError, setDmError] = useState<string | null>(null);
   const [groupError, setGroupError] = useState<string | null>(null);
   const [callingToast, setCallingToast] = useState<string | null>(null);
-  const supabaseRef = useRef(createClient());
-  const supabase = supabaseRef.current;
+  const [supabase] = useState(() => createClient());
   const callStateRef = useRef<CallState | null>(null);
   const myRule = MESSAGING_RULES[currentUserRole] || MESSAGING_RULES.student;
 
   // ── Realtime: active channel messages ─────────────────────────────────────
   useEffect(() => {
-    if (!activeChannelId) { setMessages([]); return; }
-    setMessagesLoading(true);
-    loadChannelMessages(activeChannelId).then(msgs => {
-      setMessages(msgs);
-      setMessagesLoading(false);
-      markMessagesDelivered(activeChannelId);
-      markChannelRead(activeChannelId);
+    let active = true;
+    if (!activeChannelId) {
+      void Promise.resolve().then(() => {
+        if (active) setMessages([]);
+      });
+      return () => {
+        active = false;
+      };
+    }
+
+    void Promise.resolve().then(() => {
+      if (!active) return;
+      setMessagesLoading(true);
+      loadChannelMessages(activeChannelId).then(msgs => {
+        if (!active) return;
+        setMessages(msgs);
+        setMessagesLoading(false);
+        markMessagesDelivered(activeChannelId);
+        markChannelRead(activeChannelId);
+      });
     });
 
     const handleIncomingMessage = (newMsg: ChatMessage) => {
@@ -138,8 +150,11 @@ export default function MessagingClient({
       })
       .subscribe();
 
-    return () => { supabase.removeChannel(msgSub); };
-  }, [activeChannelId, currentUserId]);
+    return () => {
+      active = false;
+      supabase.removeChannel(msgSub);
+    };
+  }, [activeChannelId, currentUserId, supabase]);
 
   // ── Realtime: tenant-wide message stream & channel list ──────────────────
   useEffect(() => {
@@ -203,7 +218,7 @@ export default function MessagingClient({
       supabase.removeChannel(streamSub);
       supabase.removeChannel(channelSub);
     };
-  }, [currentUserId, tenantId, tenantSlug, activeChannelId]);
+  }, [currentUserId, tenantId, tenantSlug, activeChannelId, supabase]);
 
   // Keep callStateRef in sync so the incoming call listener is always current
   // without needing to re-subscribe to the Supabase channel.
@@ -235,16 +250,31 @@ export default function MessagingClient({
   }, [currentUserId]);
 
   // ── Enrich channels with participant profiles ──────────────────────────────
+  const attemptedEnrichRef = useRef<Set<string>>(new Set());
   useEffect(() => {
+    const pending = channels.filter(
+      ch => (!ch.participants || ch.participants.length === 0) && !attemptedEnrichRef.current.has(ch.id)
+    );
+    if (pending.length === 0) return;
+    pending.forEach(ch => attemptedEnrichRef.current.add(ch.id));
+    let active = true;
     const enrichChannels = async () => {
-      const enriched = await Promise.all(channels.map(async ch => {
-        if (ch.participants && ch.participants.length > 0) return ch;
-        try { const members = await loadChannelMembers(ch.id); return { ...ch, participants: members }; } catch { return ch; }
+      const updates = new Map<string, ChatUser[]>();
+      await Promise.all(pending.map(async ch => {
+        try {
+          const members = await loadChannelMembers(ch.id);
+          updates.set(ch.id, members);
+        } catch {
+          // Leave marked as attempted to avoid retry loops
+        }
       }));
-      setChannels(enriched);
+      if (active && updates.size > 0) {
+        setChannels(prev => prev.map(ch => updates.has(ch.id) ? { ...ch, participants: updates.get(ch.id) } : ch));
+      }
     };
-    if (channels.some(ch => !ch.participants)) enrichChannels();
-  }, [channels.length]);
+    void enrichChannels();
+    return () => { active = false; };
+  }, [channels]);
 
   // ── Realtime presence sync via Supabase Realtime Presence ──────────────────
   useEffect(() => {
@@ -331,7 +361,12 @@ export default function MessagingClient({
   }, [tenantId, currentUserId, currentUser, currentUserRole, myRule.label]);
 
   // ── Create Group ───────────────────────────────────────────────────────────
-  const handleCreateGroup = useCallback(async (name: string, memberIds: string[], avatarUrl?: string) => {
+  const handleCreateGroup = useCallback(async (
+    name: string,
+    memberIds: string[],
+    avatarUrl?: string,
+    options?: { description?: string; onlyAdminsPost?: boolean }
+  ) => {
     if (!myRule.canCreateGroup) {
       setGroupError('Your role does not have permission to create group chats.');
       return;
@@ -346,13 +381,19 @@ export default function MessagingClient({
     fd.append('name', name);
     fd.append('member_ids', JSON.stringify(memberIds));
     if (avatarUrl) fd.append('avatar_url', avatarUrl);
+    if (options?.description) fd.append('description', options.description);
+    fd.append('only_admins_can_post', options?.onlyAdminsPost ? 'true' : 'false');
 
     const res = await createGroupChannel(fd);
     if (res.success && res.channelId) {
       const members = initialUsers.filter(u => memberIds.includes(u.id));
       const newCh: ChatChannel = {
-        id: res.channelId, tenant_id: tenantId, type: 'group', name, avatar_url: avatarUrl || null,
-        admin_ids: [currentUserId], only_admins_can_post: false, last_message: null,
+        id: res.channelId, tenant_id: tenantId, type: 'group', name,
+        description: res.description ?? options?.description ?? null,
+        avatar_url: avatarUrl || null,
+        admin_ids: [currentUserId],
+        only_admins_can_post: res.onlyAdminsCanPost ?? Boolean(options?.onlyAdminsPost),
+        last_message: null,
         updated_at: new Date().toISOString(), created_at: new Date().toISOString(),
         created_by: currentUserId, unread_count: 0, is_pinned: false, is_muted: false,
         participants: [currentUser, ...members],
@@ -363,6 +404,33 @@ export default function MessagingClient({
       setGroupError(res.error || 'Failed to create group. Please check that the database migration has been run.');
     }
   }, [tenantId, currentUserId, currentUser, initialUsers, myRule.canCreateGroup]);
+
+  const handleChannelUpdated = useCallback((channelId: string, patch: Partial<ChatChannel>) => {
+    setChannels(prev => prev.map(ch => ch.id === channelId ? { ...ch, ...patch } : ch));
+  }, []);
+
+  const handleChannelLeft = useCallback((channelId: string) => {
+    setChannels(prev => prev.filter(ch => ch.id !== channelId));
+    setActiveChannelId(prev => (prev === channelId ? null : prev));
+  }, []);
+
+  const handleMessagesForwarded = useCallback((targetChannelId: string, forwardedMsgs: ChatMessage[]) => {
+    if (forwardedMsgs.length === 0) return;
+    const last = forwardedMsgs[forwardedMsgs.length - 1];
+    const preview = last.attachment ? '↪ Forwarded attachment' : (last.content || '').substring(0, 120);
+    setChannels(prev => prev.map(ch => ch.id === targetChannelId ? {
+      ...ch,
+      last_message: {
+        content: preview,
+        sender_name: currentUser.full_name,
+        created_at: last.created_at,
+      },
+      updated_at: last.created_at,
+    } : ch));
+    if (targetChannelId === activeChannelId) {
+      setMessages(prev => [...prev, ...forwardedMsgs.map(m => ({ ...m, sender: currentUser }))]);
+    }
+  }, [activeChannelId, currentUser]);
 
   // ── Start a call ───────────────────────────────────────────────────────────
   const handleStartCall = useCallback(async (channelId: string, type: 'voice' | 'video') => {
@@ -492,12 +560,16 @@ export default function MessagingClient({
         ) : (
           <ChatWindow
             channel={activeChannel}
+            channels={channels}
             messages={messages}
             currentUserId={currentUserId}
             currentUser={currentUser}
             onBack={() => setActiveChannelId(null)}
             onMessagesChange={setMessages}
             onStartCall={handleStartCall}
+            onChannelUpdated={handleChannelUpdated}
+            onChannelLeft={handleChannelLeft}
+            onMessagesForwarded={handleMessagesForwarded}
           />
         )}
       </div>

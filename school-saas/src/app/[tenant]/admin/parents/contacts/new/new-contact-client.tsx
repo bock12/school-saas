@@ -7,13 +7,24 @@ import Link from 'next/link';
 import { cn } from '@/lib/utils';
 import { createParent } from '../../actions';
 
-export function NewContactClient({ tenant, students }: { tenant: string, students: any[] }) {
+interface StudentOptionRow {
+  id: string;
+  first_name: string;
+  last_name: string;
+  admission_number?: string | null;
+}
+
+export function NewContactClient({ tenant, students }: { tenant: string, students: StudentOptionRow[] }) {
   const router = useRouter();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [contactType, setContactType] = useState('Parent');
   const [search, setSearch] = useState('');
   const [selectedStudents, setSelectedStudents] = useState<string[]>([]);
   const [relationships, setRelationships] = useState<Record<string, string>>({});
+  const [isEmergency, setIsEmergency] = useState(true);
+  const [isFinancial, setIsFinancial] = useState(true);
+  const [grantPortalAccess, setGrantPortalAccess] = useState(true);
+  const [formError, setFormError] = useState('');
 
   const filteredStudents = students.filter(s => 
     (s.first_name + ' ' + s.last_name).toLowerCase().includes(search.toLowerCase()) ||
@@ -23,17 +34,25 @@ export function NewContactClient({ tenant, students }: { tenant: string, student
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setIsSubmitting(true);
+    setFormError('');
     
     const formData = new FormData(e.currentTarget);
     formData.append('studentIds', JSON.stringify(selectedStudents));
     formData.append('relationships', JSON.stringify(relationships));
+    formData.set('isEmergency', String(isEmergency));
+    formData.set('isFinancial', String(isFinancial));
+    formData.set('grantPortalAccess', String(grantPortalAccess));
 
     try {
-      await createParent(tenant, formData);
+      const res = await createParent(tenant, formData);
+      if (res && !res.success) {
+        setFormError(res.error || 'Failed to create parent contact.');
+        setIsSubmitting(false);
+        return;
+      }
       router.push(`/${tenant}/admin/parents/contacts`);
     } catch (error) {
-      console.error(error);
-      alert('Failed to create parent.');
+      setFormError(error instanceof Error ? error.message : 'Failed to create parent.');
       setIsSubmitting(false);
     }
   };
@@ -101,23 +120,45 @@ export function NewContactClient({ tenant, students }: { tenant: string, student
 
           <div className="space-y-4">
             <label className="flex items-start gap-3 p-3 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--bg-tertiary))] cursor-pointer hover:bg-[hsl(var(--bg-elevated))] transition-colors">
-              <input type="checkbox" className="mt-1 w-4 h-4 rounded border-[hsl(var(--border))] text-[hsl(var(--accent))]" defaultChecked />
+              <input
+                type="checkbox"
+                name="grantPortalAccess"
+                checked={grantPortalAccess}
+                onChange={(e) => setGrantPortalAccess(e.target.checked)}
+                className="mt-1 w-4 h-4 rounded border-[hsl(var(--border))] text-[hsl(var(--accent))]"
+              />
               <div>
                 <p className="text-sm font-semibold text-[hsl(var(--text-primary))]">Grant Portal Access</p>
                 <p className="text-xs text-[hsl(var(--text-tertiary))] mt-0.5">Allow this contact to log in and view student information.</p>
               </div>
             </label>
 
+            {formError && (
+              <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-xs text-red-400">
+                {formError}
+              </div>
+            )}
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <label className="flex items-start gap-3 p-3 rounded-lg border border-rose-500/20 bg-rose-500/5 cursor-pointer hover:bg-rose-500/10 transition-colors">
-                <input type="checkbox" className="mt-1 w-4 h-4 rounded border-rose-500/50 text-rose-500" defaultChecked={contactType === 'Parent'} />
+                <input
+                  type="checkbox"
+                  checked={isEmergency}
+                  onChange={(e) => setIsEmergency(e.target.checked)}
+                  className="mt-1 w-4 h-4 rounded border-rose-500/50 text-rose-500"
+                />
                 <div>
                   <p className="text-sm font-semibold text-rose-500">Emergency Contact</p>
                   <p className="text-xs text-[hsl(var(--text-tertiary))] mt-0.5">Authorized to be contacted during emergencies.</p>
                 </div>
               </label>
               <label className="flex items-start gap-3 p-3 rounded-lg border border-emerald-500/20 bg-emerald-500/5 cursor-pointer hover:bg-emerald-500/10 transition-colors">
-                <input type="checkbox" className="mt-1 w-4 h-4 rounded border-emerald-500/50 text-emerald-500" defaultChecked={contactType === 'Sponsor' || contactType === 'Parent'} />
+                <input
+                  type="checkbox"
+                  checked={isFinancial}
+                  onChange={(e) => setIsFinancial(e.target.checked)}
+                  className="mt-1 w-4 h-4 rounded border-emerald-500/50 text-emerald-500"
+                />
                 <div>
                   <p className="text-sm font-semibold text-emerald-500">Financial Sponsor</p>
                   <p className="text-xs text-[hsl(var(--text-tertiary))] mt-0.5">Responsible for paying student tuition and fees.</p>

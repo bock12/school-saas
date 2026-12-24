@@ -41,13 +41,13 @@ export default async function ContractsPage({
         badge={`${expiringCount} Expiring Soon`}
         actionButton={
           <div className="flex items-center gap-2">
-            <button
-              type="button"
+            <Link
+              href={`/${tenant}/admin/staff/documents`}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[hsl(var(--accent))] hover:opacity-90 text-white text-xs font-bold shadow-md shadow-[hsl(var(--accent)/0.2)] transition-all"
             >
               <Plus className="w-4 h-4" />
               <span>Upload Contract</span>
-            </button>
+            </Link>
           </div>
         }
       />
@@ -68,21 +68,23 @@ export default async function ContractsPage({
               </p>
             </div>
           </div>
-          <button
-            type="button"
+          <a
+            href="#contracts-table"
             className="px-3.5 py-1.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-xs font-bold transition-colors shrink-0 self-start sm:self-auto"
           >
             Review Renewals
-          </button>
+          </a>
         </div>
       )}
 
-      {/* Contracts Table - passes data and action server to client */}
-      <ContractsTableClient
-        tenant={tenant}
-        contracts={contracts as ExpiringContract[]}
-        expiringCount={expiringCount}
-      />
+      <div id="contracts-table">
+        {/* Contracts Table - passes data and action server to client */}
+        <ContractsTableClient
+          tenant={tenant}
+          contracts={contracts as ExpiringContract[]}
+          expiringCount={expiringCount}
+        />
+      </div>
     </div>
   );
 }

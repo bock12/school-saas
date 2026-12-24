@@ -1,55 +1,124 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useParams } from 'next/navigation';
 import {
-  GraduationCap, Search, Award, Eye, BookOpen, Users,
-  CheckCircle2, LayoutGrid, List, UserPlus, Download
+  Search, Award, Eye, BookOpen, Users,
+  LayoutGrid, List, UserPlus, Loader2, X, AlertCircle
 } from 'lucide-react';
 import Link from 'next/link';
 import { HCMHeader } from '../_components/hcm-header';
-
-const mockTeachers = [
-  { id: '3', name: 'Mr. John Doe', position: 'Head of Mathematics', subjects: ['Mathematics', 'Further Mathematics', 'Calculus'], department: 'Mathematics Department', license: 'Active License', classes: 'Grade 10A, Grade 11B', totalStudents: 74, experience: '12 yrs' },
-  { id: '5', name: 'Dr. Raj Sharma', position: 'Senior Physics Instructor', subjects: ['Physics', 'Advanced Science'], department: 'Science Department', license: 'Active License', classes: 'Grade 11A, Grade 12 Sci', totalStudents: 62, experience: '9 yrs' },
-  { id: '7', name: 'Mrs. Hannah Cole', position: 'English Literature Lead', subjects: ['English Lit', 'Creative Writing'], department: 'Languages Department', license: 'Active License', classes: 'Grade 9B, Grade 10B', totalStudents: 68, experience: '8 yrs' },
-  { id: '8', name: 'Mr. David Osei', position: 'Biology Teacher', subjects: ['Biology', 'Health Science'], department: 'Science Department', license: 'Active License', classes: 'Grade 10C, Grade 12 Bio', totalStudents: 58, experience: '5 yrs' }
-];
+import {
+  getStaffDirectoryWorkspace,
+  assignTeacherCourse,
+  type StaffDirectoryEntry,
+} from '@/lib/actions/staff-hcm';
 
 export default function TeachersPage() {
   const params = useParams();
-  const tenant = params.tenant as string;
+  const tenant = (params?.tenant as string) || '';
+
+  const [teachers, setTeachers] = useState<StaffDirectoryEntry[]>([]);
+  const [subjects, setSubjects] = useState<Array<{ id: string; name: string }>>([]);
+  const [sections, setSections] = useState<Array<{ id: string; label: string }>>([]);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [search, setSearch] = useState('');
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
 
-  const filtered = mockTeachers.filter(t =>
-    t.name.toLowerCase().includes(search.toLowerCase()) ||
-    t.position.toLowerCase().includes(search.toLowerCase()) ||
-    t.subjects.some(s => s.toLowerCase().includes(search.toLowerCase()))
-  );
+  // Assign Course Modal
+  const [isAssignOpen, setIsAssignOpen] = useState(false);
+  const [selectedTeacherId, setSelectedTeacherId] = useState('');
+  const [selectedSubjectId, setSelectedSubjectId] = useState('');
+  const [selectedSectionId, setSelectedSectionId] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [assignError, setAssignError] = useState<string | null>(null);
+
+  const loadData = useCallback(async () => {
+    if (!tenant) return;
+    setLoading(true);
+    setErrorMsg(null);
+    const res = await getStaffDirectoryWorkspace(tenant);
+    if (!res.success) {
+      setErrorMsg(res.error || 'Failed to load teaching staff.');
+    } else {
+      setTeachers(res.data.staff.filter((s) => s.category === 'teaching'));
+      setSubjects(res.data.subjects);
+      setSections(res.data.sections);
+    }
+    setLoading(false);
+  }, [tenant]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void loadData();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [loadData]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return teachers.filter(
+      (t) =>
+        !q ||
+        t.name.toLowerCase().includes(q) ||
+        t.position.toLowerCase().includes(q) ||
+        t.department.toLowerCase().includes(q) ||
+        t.subjects.some((s) => s.toLowerCase().includes(q)),
+    );
+  }, [teachers, search]);
+
+  const handleAssignSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setAssignError(null);
+    const res = await assignTeacherCourse(tenant, {
+      teacherId: selectedTeacherId,
+      subjectId: selectedSubjectId,
+      sectionId: selectedSectionId,
+    });
+    if (!res.success) {
+      setAssignError(res.error || 'Could not assign course.');
+      setSaving(false);
+      return;
+    }
+    setIsAssignOpen(false);
+    setSaving(false);
+    await loadData();
+  };
 
   return (
     <div className="space-y-6 max-w-[1600px] animate-fade-in">
-      {/* Shared Responsive HCM Header */}
       <HCMHeader
         title="Academic Teaching Staff"
         subtitle="Review certified educators, classroom teaching loads, license statuses, and student allocations."
-        badge={`${filtered.length} Teachers Assigned`}
+        badge={`${filtered.length} Teaching Faculty`}
         actionButton={
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[hsl(var(--accent))] hover:opacity-90 text-white text-xs font-bold shadow-md shadow-[hsl(var(--accent)/0.2)] transition-all"
-            >
-              <UserPlus className="w-4 h-4" />
-              <span>Assign Course</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedTeacherId(teachers[0]?.id || '');
+              setSelectedSubjectId(subjects[0]?.id || '');
+              setSelectedSectionId(sections[0]?.id || '');
+              setAssignError(null);
+              setIsAssignOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[hsl(var(--accent))] hover:opacity-90 text-white text-xs font-bold shadow-md shadow-[hsl(var(--accent)/0.2)] transition-all cursor-pointer"
+          >
+            <UserPlus className="w-4 h-4" />
+            <span>Assign Course</span>
+          </button>
         }
       />
 
-      {/* Filter & View Toolbar */}
+      {errorMsg && (
+        <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs font-bold flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
+
       <div className="glass-card p-4 rounded-2xl border border-[hsl(var(--border))] flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shadow-sm">
         <div className="relative flex-1">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[hsl(var(--text-tertiary))]" />
@@ -67,7 +136,7 @@ export default function TeachersPage() {
             <button
               type="button"
               onClick={() => setViewMode('cards')}
-              className={`p-1.5 rounded-lg text-xs font-bold transition-colors ${
+              className={`p-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                 viewMode === 'cards' ? 'bg-[hsl(var(--accent))] text-white shadow-sm' : 'text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-primary))]'
               }`}
               title="Card Grid View"
@@ -77,7 +146,7 @@ export default function TeachersPage() {
             <button
               type="button"
               onClick={() => setViewMode('table')}
-              className={`p-1.5 rounded-lg text-xs font-bold transition-colors ${
+              className={`p-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                 viewMode === 'table' ? 'bg-[hsl(var(--accent))] text-white shadow-sm' : 'text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-primary))]'
               }`}
               title="Table List View"
@@ -88,20 +157,28 @@ export default function TeachersPage() {
         </div>
       </div>
 
-      {/* Responsive View Panes */}
-      {viewMode === 'cards' ? (
+      {loading ? (
+        <div className="glass-card p-12 rounded-2xl border border-[hsl(var(--border))] flex flex-col items-center justify-center gap-3 text-[hsl(var(--text-tertiary))]">
+          <Loader2 className="w-6 h-6 animate-spin text-[hsl(var(--accent))]" />
+          <p className="text-xs font-semibold">Loading teaching faculty...</p>
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="glass-card p-12 rounded-2xl border border-[hsl(var(--border))] text-center space-y-2">
+          <Users className="w-8 h-8 mx-auto text-[hsl(var(--text-tertiary))] opacity-60" />
+          <p className="text-sm font-bold text-[hsl(var(--text-primary))]">No teaching staff found</p>
+        </div>
+      ) : viewMode === 'cards' ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-          {filtered.map(t => (
+          {filtered.map((t) => (
             <div
               key={t.id}
               className="glass-card p-5 rounded-2xl border border-[hsl(var(--border))] hover:-translate-y-1 hover:border-[hsl(var(--accent)/0.5)] transition-all duration-300 shadow-sm flex flex-col justify-between space-y-4 group"
             >
               <div className="space-y-3">
-                {/* Header */}
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3">
                     <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-purple-500/20 to-indigo-500/20 border border-[hsl(var(--border))] flex items-center justify-center text-[hsl(var(--accent))] font-black text-base shrink-0 group-hover:scale-105 transition-transform shadow-inner">
-                      {t.name.split(' ').map(n => n[0]).join('').substring(0, 2)}
+                      {t.avatarInitials}
                     </div>
                     <div className="min-w-0">
                       <h3 className="font-bold text-sm text-[hsl(var(--text-primary))] truncate group-hover:text-[hsl(var(--accent))] transition-colors">
@@ -112,32 +189,39 @@ export default function TeachersPage() {
                   </div>
                 </div>
 
-                {/* Badges */}
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/20 flex items-center gap-1">
-                    <Award className="w-3 h-3" /> {t.license}
+                    <Award className="w-3 h-3" /> {t.qualification || t.status}
                   </span>
                   <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-tertiary))]">
-                    {t.experience} exp
+                    {t.department}
                   </span>
                 </div>
 
-                {/* Assigned Subject Chips */}
                 <div className="space-y-1.5 pt-2 border-t border-[hsl(var(--border))]">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-[hsl(var(--text-tertiary))] block">Courses Taught</span>
-                  <div className="flex flex-wrap gap-1">
-                    {t.subjects.map(sub => (
-                      <span key={sub} className="text-[10px] font-semibold px-2 py-0.5 rounded-lg bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-primary))] border border-[hsl(var(--border))]">
-                        {sub}
-                      </span>
-                    ))}
-                  </div>
+                  {t.subjects.length === 0 ? (
+                    <p className="text-[11px] text-[hsl(var(--text-tertiary))]">No course allocations yet</p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1">
+                      {t.subjects.map((sub) => (
+                        <span key={sub} className="text-[10px] font-semibold px-2 py-0.5 rounded-lg bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-primary))] border border-[hsl(var(--border))]">
+                          {sub}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
-                {/* Classes & Student Roster */}
                 <div className="pt-2 text-[11px] text-[hsl(var(--text-secondary))] space-y-1">
-                  <p className="flex items-center gap-1.5 truncate"><BookOpen className="w-3.5 h-3.5 text-[hsl(var(--text-tertiary))]" /> Classes: {t.classes}</p>
-                  <p className="flex items-center gap-1.5"><Users className="w-3.5 h-3.5 text-[hsl(var(--text-tertiary))]" /> Students: {t.totalStudents} enrolled</p>
+                  <p className="flex items-center gap-1.5 truncate">
+                    <BookOpen className="w-3.5 h-3.5 text-[hsl(var(--text-tertiary))]" />
+                    Classes: {t.classes.length > 0 ? t.classes.join(', ') : 'Unassigned'}
+                  </p>
+                  <p className="flex items-center gap-1.5">
+                    <Users className="w-3.5 h-3.5 text-[hsl(var(--text-tertiary))]" />
+                    Students: {t.totalStudents} enrolled
+                  </p>
                 </div>
               </div>
 
@@ -157,18 +241,18 @@ export default function TeachersPage() {
             <table className="w-full text-left">
               <thead>
                 <tr className="border-b border-[hsl(var(--border))] bg-[hsl(var(--bg-tertiary)/0.4)]">
-                  {['Teacher', 'Position', 'Assigned Courses', 'Classes', 'License', ''].map(h => (
+                  {['Teacher', 'Position', 'Assigned Courses', 'Classes', 'Qualification', ''].map((h) => (
                     <th key={h} className="text-left text-xs font-bold text-[hsl(var(--text-tertiary))] uppercase tracking-wider px-5 py-3.5 whitespace-nowrap">{h}</th>
                   ))}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[hsl(var(--border))]">
-                {filtered.map(t => (
+                {filtered.map((t) => (
                   <tr key={t.id} className="hover:bg-[hsl(var(--bg-tertiary)/0.4)] transition-colors">
                     <td className="px-5 py-3.5 whitespace-nowrap">
                       <div className="flex items-center gap-3">
                         <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-purple-500/20 to-indigo-500/20 border border-[hsl(var(--border))] flex items-center justify-center text-[hsl(var(--accent))] font-bold text-xs shrink-0">
-                          {t.name.split(' ').map(n => n[0]).join('').substring(0, 2)}
+                          {t.avatarInitials}
                         </div>
                         <div>
                           <p className="text-sm font-bold text-[hsl(var(--text-primary))]">{t.name}</p>
@@ -179,15 +263,21 @@ export default function TeachersPage() {
                     <td className="px-5 py-3.5 text-xs text-[hsl(var(--text-secondary))] font-medium whitespace-nowrap">{t.position}</td>
                     <td className="px-5 py-3.5 whitespace-nowrap">
                       <div className="flex gap-1 flex-wrap">
-                        {t.subjects.map(s => (
-                          <span key={s} className="text-[10px] font-semibold px-2 py-0.5 rounded bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))]">{s}</span>
-                        ))}
+                        {t.subjects.length === 0 ? (
+                          <span className="text-xs text-[hsl(var(--text-tertiary))]">—</span>
+                        ) : (
+                          t.subjects.map((s) => (
+                            <span key={s} className="text-[10px] font-semibold px-2 py-0.5 rounded bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))]">{s}</span>
+                          ))
+                        )}
                       </div>
                     </td>
-                    <td className="px-5 py-3.5 text-xs text-[hsl(var(--text-secondary))] whitespace-nowrap">{t.classes}</td>
+                    <td className="px-5 py-3.5 text-xs text-[hsl(var(--text-secondary))] whitespace-nowrap">
+                      {t.classes.length > 0 ? t.classes.join(', ') : '—'}
+                    </td>
                     <td className="px-5 py-3.5 whitespace-nowrap">
                       <span className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/20">
-                        {t.license}
+                        {t.qualification || t.status}
                       </span>
                     </td>
                     <td className="px-5 py-3.5 text-right whitespace-nowrap">
@@ -202,6 +292,76 @@ export default function TeachersPage() {
                 ))}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {isAssignOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="glass-card w-full max-w-md rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-primary))] shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between p-5 border-b border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))]">
+              <h3 className="text-base font-bold text-[hsl(var(--text-primary))]">Assign Teacher to Course</h3>
+              <button type="button" onClick={() => setIsAssignOpen(false)} className="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-[hsl(var(--bg-tertiary))]">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleAssignSubmit} className="p-6 space-y-4">
+              {assignError && (
+                <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400 text-xs font-semibold">
+                  {assignError}
+                </div>
+              )}
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-[hsl(var(--text-secondary))]">Teacher</label>
+                <select
+                  required
+                  value={selectedTeacherId}
+                  onChange={(e) => setSelectedTeacherId(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-bold"
+                >
+                  <option value="">Select teacher...</option>
+                  {teachers.map((t) => (
+                    <option key={t.id} value={t.id}>{t.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-[hsl(var(--text-secondary))]">Subject</label>
+                <select
+                  required
+                  value={selectedSubjectId}
+                  onChange={(e) => setSelectedSubjectId(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-bold"
+                >
+                  <option value="">Select subject...</option>
+                  {subjects.map((s) => (
+                    <option key={s.id} value={s.id}>{s.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-[hsl(var(--text-secondary))]">Class Section</label>
+                <select
+                  required
+                  value={selectedSectionId}
+                  onChange={(e) => setSelectedSectionId(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-bold"
+                >
+                  <option value="">Select section...</option>
+                  {sections.map((s) => (
+                    <option key={s.id} value={s.id}>{s.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex justify-end gap-2 pt-3 border-t border-[hsl(var(--border))]">
+                <button type="button" onClick={() => setIsAssignOpen(false)} className="px-4 py-2 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-bold">
+                  Cancel
+                </button>
+                <button type="submit" disabled={saving} className="px-5 py-2 rounded-xl bg-[hsl(var(--accent))] text-white text-xs font-bold disabled:opacity-50">
+                  {saving ? 'Assigning...' : 'Assign Course'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

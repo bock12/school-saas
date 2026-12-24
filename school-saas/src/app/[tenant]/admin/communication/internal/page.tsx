@@ -27,7 +27,7 @@ export default async function InternalMessagingPage({
     id: user.id,
     full_name: profile.full_name || user.email?.split('@')[0] || 'Me',
     role: profile.role,
-    avatar_url: (profile as any).avatar_url || null,
+    avatar_url: 'avatar_url' in profile && typeof profile.avatar_url === 'string' ? profile.avatar_url : null,
   };
 
   return (

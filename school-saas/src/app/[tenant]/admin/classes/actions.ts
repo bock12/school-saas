@@ -32,7 +32,9 @@ export async function addClass(formData: FormData) {
     return { success: false, error: error.message };
   }
 
-  revalidatePath(`/admin/classes`);
+  revalidatePath(`/${tenant}/admin/classes`);
+  revalidatePath(`/${tenant}/admin/academics/classes`);
+  revalidatePath(`/${tenant}/admin/students/allocation`);
   return { success: true };
 }
 
@@ -60,6 +62,8 @@ export async function addSection(formData: FormData) {
     return { success: false, error: error.message };
   }
 
-  revalidatePath(`/admin/classes`);
+  revalidatePath(`/${tenant}/admin/classes`);
+  revalidatePath(`/${tenant}/admin/academics/classes`);
+  revalidatePath(`/${tenant}/admin/students/allocation`);
   return { success: true };
 }

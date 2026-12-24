@@ -18,13 +18,13 @@ export function StudentDashboardClient({ tenant, totalStudents, activeStudents }
   const router = useRouter();
 
   const quickActions = [
-    { label: 'Admit Student', desc: 'Start admissions process', href: `/admin/students/admissions`, icon: UserPlus, primary: true },
-    { label: 'Import Students', desc: 'Bulk upload CSV rosters', href: `/admin/students/bulk`, icon: Upload },
-    { label: 'Promote Students', desc: 'Class promotion engine', href: `/admin/students/promotions`, icon: TrendingUp },
-    { label: 'Assign Class', desc: 'Bulk class allocation', href: `/admin/students/allocation`, icon: Layers },
-    { label: 'Print Student ID', desc: 'Generate barcodes & ID cards', href: `/admin/students/bulk`, icon: QrCode },
-    { label: 'Generate Admission #', desc: 'Auto-identity pool config', href: `/admin/students/bulk`, icon: ClipboardCheck },
-    { label: 'Export Data', desc: 'Download rosters', href: `/admin/students/bulk`, icon: Download },
+    { label: 'Admit Student', desc: 'Start admissions process', href: `/${tenant}/admin/students/admissions`, icon: UserPlus, primary: true },
+    { label: 'Import Students', desc: 'Bulk upload CSV rosters', href: `/${tenant}/admin/students/bulk`, icon: Upload },
+    { label: 'Promote Students', desc: 'Class promotion engine', href: `/${tenant}/admin/students/promotions`, icon: TrendingUp },
+    { label: 'Assign Class', desc: 'Bulk class allocation', href: `/${tenant}/admin/students/allocation`, icon: Layers },
+    { label: 'Print Student ID', desc: 'Generate barcodes & ID cards', href: `/${tenant}/admin/students/bulk`, icon: QrCode },
+    { label: 'Generate Admission #', desc: 'Auto-identity pool config', href: `/${tenant}/admin/students/bulk`, icon: ClipboardCheck },
+    { label: 'Export Data', desc: 'Download rosters', href: `/${tenant}/admin/students/bulk`, icon: Download },
   ];
 
   return (

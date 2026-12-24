@@ -97,6 +97,22 @@ export default function MarksEntryPage() {
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [selectedSession, setSelectedSession] = useState<string>('');
   const [selectedSchedule, setSelectedSchedule] = useState<string>('');
+  const [requestedScheduleId, setRequestedScheduleId] = useState<string>('');
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (typeof window === 'undefined') return;
+      const sp = new URLSearchParams(window.location.search);
+      const qSession = sp.get('sessionId');
+      const qSchedule = sp.get('scheduleId');
+      if (qSession) setSelectedSession(qSession);
+      if (qSchedule) {
+        setRequestedScheduleId(qSchedule);
+        setSelectedSchedule(qSchedule);
+      }
+    }, 0);
+    return () => clearTimeout(timer);
+  }, []);
 
   const fetchSessions = useCallback(async () => {
     if (!tenant) return;
@@ -115,14 +131,17 @@ export default function MarksEntryPage() {
     if (result.success) {
       setSchedules(result.data);
       if (result.data.length > 0) {
-        setSelectedSchedule((prev) =>
-          result.data.some((s) => s.id === prev) ? prev : result.data[0].id
-        );
+        setSelectedSchedule((prev) => {
+          if (requestedScheduleId && result.data.some((s) => s.id === requestedScheduleId)) {
+            return requestedScheduleId;
+          }
+          return result.data.some((s) => s.id === prev) ? prev : result.data[0].id;
+        });
       } else {
         setSelectedSchedule('');
       }
     }
-  }, [tenant, selectedSession]);
+  }, [tenant, selectedSession, requestedScheduleId]);
 
   const fetchMarksAndConfig = useCallback(async () => {
     if (!tenant || !selectedSchedule) return;
@@ -147,15 +166,24 @@ export default function MarksEntryPage() {
   }, [tenant, selectedSchedule]);
 
   useEffect(() => {
-    fetchSessions();
+    const timer = setTimeout(() => {
+      void fetchSessions();
+    }, 0);
+    return () => clearTimeout(timer);
   }, [fetchSessions]);
 
   useEffect(() => {
-    fetchSchedules();
+    const timer = setTimeout(() => {
+      void fetchSchedules();
+    }, 0);
+    return () => clearTimeout(timer);
   }, [fetchSchedules]);
 
   useEffect(() => {
-    fetchMarksAndConfig();
+    const timer = setTimeout(() => {
+      void fetchMarksAndConfig();
+    }, 0);
+    return () => clearTimeout(timer);
   }, [fetchMarksAndConfig]);
 
   const activeComponents = config?.components || [];

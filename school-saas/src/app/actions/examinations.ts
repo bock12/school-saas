@@ -19,6 +19,16 @@ export type {
   InvigilationRecord,
   ExamCategoryRecord,
   ExamCategoryPayload,
+  ExaminationDashboardOverview,
+  ExamGradebookRow,
+  StudentMeritRankingRow,
+  ExaminationAnalyticsData,
+  ReportCardSubjectLine,
+  CompiledStudentReportCard,
+  ReportCardsWorkspaceData,
+  TranscriptSubjectEntry,
+  StudentTranscriptRecord,
+  TranscriptsWorkspaceData,
 } from '@/lib/actions/examinations';
 
 import {
@@ -37,7 +47,9 @@ import {
   getExamPublications as getExamPublicationsAction,
   toggleExamPublication as toggleExamPublicationAction,
   getInvigilationAssignments as getInvigilationAssignmentsAction,
+  getInvigilationWorkspace as getInvigilationWorkspaceAction,
   assignInvigilator as assignInvigilatorAction,
+  removeInvigilationAssignment as removeInvigilationAssignmentAction,
   getScheduleAssessmentConfig as getScheduleAssessmentConfigAction,
   getExamMarks as getExamMarksAction,
   updateExamMark as updateExamMarkAction,
@@ -46,6 +58,16 @@ import {
   createExamCategory as createExamCategoryAction,
   updateExamCategory as updateExamCategoryAction,
   deleteExamCategory as deleteExamCategoryAction,
+  getExaminationDashboardOverview as getExaminationDashboardOverviewAction,
+  getExamGradebooks as getExamGradebooksAction,
+  getStudentMeritRankings as getStudentMeritRankingsAction,
+  getExaminationAnalytics as getExaminationAnalyticsAction,
+  getReportCardsWorkspace as getReportCardsWorkspaceAction,
+  activateDefaultGradingScheme as activateDefaultGradingSchemeAction,
+  getTranscriptsWorkspace as getTranscriptsWorkspaceAction,
+  issueStudentTranscript as issueStudentTranscriptAction,
+  resolveExamMalpractice as resolveExamMalpracticeAction,
+  createExamPublication as createExamPublicationAction,
 } from '@/lib/actions/examinations';
 
 // Next.js requires server-action exports to be locally declared async functions.
@@ -109,8 +131,18 @@ export async function getInvigilationAssignments(...args: Parameters<typeof getI
   return getInvigilationAssignmentsAction(...args);
 }
 
+export async function getInvigilationWorkspace(...args: Parameters<typeof getInvigilationWorkspaceAction>) {
+  return getInvigilationWorkspaceAction(...args);
+}
+
 export async function assignInvigilator(...args: Parameters<typeof assignInvigilatorAction>) {
   return assignInvigilatorAction(...args);
+}
+
+export async function removeInvigilationAssignment(
+  ...args: Parameters<typeof removeInvigilationAssignmentAction>
+) {
+  return removeInvigilationAssignmentAction(...args);
 }
 
 export async function getScheduleAssessmentConfig(
@@ -145,4 +177,48 @@ export async function updateExamCategory(...args: Parameters<typeof updateExamCa
 
 export async function deleteExamCategory(...args: Parameters<typeof deleteExamCategoryAction>) {
   return deleteExamCategoryAction(...args);
+}
+
+export async function getExaminationDashboardOverview(
+  ...args: Parameters<typeof getExaminationDashboardOverviewAction>
+) {
+  return getExaminationDashboardOverviewAction(...args);
+}
+
+export async function getExamGradebooks(...args: Parameters<typeof getExamGradebooksAction>) {
+  return getExamGradebooksAction(...args);
+}
+
+export async function getStudentMeritRankings(...args: Parameters<typeof getStudentMeritRankingsAction>) {
+  return getStudentMeritRankingsAction(...args);
+}
+
+export async function getExaminationAnalytics(...args: Parameters<typeof getExaminationAnalyticsAction>) {
+  return getExaminationAnalyticsAction(...args);
+}
+
+export async function getReportCardsWorkspace(...args: Parameters<typeof getReportCardsWorkspaceAction>) {
+  return getReportCardsWorkspaceAction(...args);
+}
+
+export async function activateDefaultGradingScheme(
+  ...args: Parameters<typeof activateDefaultGradingSchemeAction>
+) {
+  return activateDefaultGradingSchemeAction(...args);
+}
+
+export async function getTranscriptsWorkspace(...args: Parameters<typeof getTranscriptsWorkspaceAction>) {
+  return getTranscriptsWorkspaceAction(...args);
+}
+
+export async function issueStudentTranscript(...args: Parameters<typeof issueStudentTranscriptAction>) {
+  return issueStudentTranscriptAction(...args);
+}
+
+export async function resolveExamMalpractice(...args: Parameters<typeof resolveExamMalpracticeAction>) {
+  return resolveExamMalpracticeAction(...args);
+}
+
+export async function createExamPublication(...args: Parameters<typeof createExamPublicationAction>) {
+  return createExamPublicationAction(...args);
 }

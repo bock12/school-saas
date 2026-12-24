@@ -109,6 +109,7 @@ function revalidateAllocationPaths(tenantSlug: string): void {
   revalidatePath(`/${tenantSlug}/admin/students/allocation`);
   revalidatePath(`/${tenantSlug}/admin/students`);
   revalidatePath(`/${tenantSlug}/admin/classes`);
+  revalidatePath(`/${tenantSlug}/admin/academics/houses`);
 }
 
 async function appendLifecycleAuditSafe(
@@ -1128,6 +1129,11 @@ export async function upsertSchoolHouse(
   const name = payload.name.trim();
   if (!name) return { success: false, error: 'House name is required.' };
 
+  const safeColor =
+    payload.color && /^#[0-9a-f]{6}$/i.test(payload.color.trim())
+      ? payload.color.trim()
+      : '#6366f1';
+
   const pool = getPgPool();
   if (!pool) return { success: false, error: 'Database connection unavailable.' };
 
@@ -1139,7 +1145,7 @@ export async function upsertSchoolHouse(
           WHERE id = $5 AND tenant_id = $6`,
         [
           name,
-          payload.color || '#6366f1',
+          safeColor,
           payload.motto?.trim() || null,
           payload.capacity && payload.capacity > 0 ? Math.floor(payload.capacity) : null,
           payload.id,
@@ -1153,7 +1159,7 @@ export async function upsertSchoolHouse(
         [
           tenantId,
           name,
-          payload.color || '#6366f1',
+          safeColor,
           payload.motto?.trim() || null,
           payload.capacity && payload.capacity > 0 ? Math.floor(payload.capacity) : null,
         ],

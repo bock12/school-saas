@@ -3,10 +3,9 @@
  * Displays leave requests with real data from approval_requests table
  */
 
-import Link from 'next/link';
-import { Plus } from 'lucide-react';
 import { requireSchoolAdmin } from '@/lib/auth/guards';
 import { getPendingLeaveRequests } from '@/lib/actions/staff';
+import { getStaffDirectoryWorkspace } from '@/lib/actions/staff-hcm';
 import { HCMHeader } from '../_components/hcm-header';
 import { LeaveTableClient } from '../_components/leave-table-client';
 import type { PendingLeaveRequest } from '@/lib/types/staff';
@@ -26,8 +25,20 @@ export default async function LeaveManagementPage({
 
   const { school } = await requireSchoolAdmin(tenant);
 
-  // Fetch pending leave requests from server
-  const { requests, count: pendingCount } = await getPendingLeaveRequests(school.id, 20);
+  // Fetch pending leave requests and staff options from server
+  const [{ requests, count: pendingCount }, directoryRes] = await Promise.all([
+    getPendingLeaveRequests(school.id, 50),
+    getStaffDirectoryWorkspace(tenant),
+  ]);
+
+  const staffOptions = directoryRes.success
+    ? directoryRes.data.staff.map((s) => ({
+        id: s.id,
+        name: s.name,
+        position: s.position,
+        department: s.department,
+      }))
+    : [];
 
   return (
     <div className="space-y-6 max-w-[1600px] animate-fade-in pb-10">
@@ -36,15 +47,6 @@ export default async function LeaveManagementPage({
         title="Staff Leave & Absence Management"
         subtitle="Review leave applications, approve/reject requests, and track annual leave quotas."
         badge={`${pendingCount} Pending Approvals`}
-        actionButton={
-          <button
-            type="button"
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[hsl(var(--accent))] hover:opacity-90 text-white text-xs font-bold shadow-md shadow-[hsl(var(--accent)/0.2)] transition-all"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Apply Leave</span>
-          </button>
-        }
       />
 
       {/* Leave Table - passes data and action server to client */}
@@ -52,6 +54,7 @@ export default async function LeaveManagementPage({
         tenant={tenant}
         requests={requests as PendingLeaveRequest[]}
         pendingCount={pendingCount}
+        staffOptions={staffOptions}
       />
     </div>
   );

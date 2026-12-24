@@ -18,6 +18,7 @@ import {
   getExpiringContracts,
   getDailyAttendanceStats,
 } from '@/lib/actions/staff';
+import { getStaffDashboardExtras } from '@/lib/actions/staff-hcm';
 import { ActiveTabs } from './_components/hcm-modules-client';
 import { ActionCenterClient } from './_components/action-center-client';
 import { requireSchoolAdmin } from '@/lib/auth/guards';
@@ -44,11 +45,13 @@ export default async function StaffDashboardPage({
     leaveRequests,
     expiringContracts,
     attendance,
+    extrasRes,
   ] = await Promise.allSettled([
     getStaffDashboardStats(school.id),
     getPendingLeaveRequests(school.id, 5),
     getExpiringContracts(school.id, 30, 5),
     getDailyAttendanceStats(school.id),
+    getStaffDashboardExtras(tenant),
   ]);
 
   // Extract results, using defaults where data fetch failed
@@ -70,20 +73,27 @@ export default async function StaffDashboardPage({
     late: 0,
     overallRate: 0,
   };
+  const extras = extrasRes.status === 'fulfilled' ? extrasRes.value : {
+    totalHeadcount: dashboardStats.totalTeachers,
+    teachingCount: dashboardStats.totalTeachers,
+    supportCount: 0,
+    positionCount: 0,
+    attendanceRate: attendanceData.overallRate,
+    presentToday: attendanceData.present,
+    lateToday: attendanceData.late,
+    absentToday: attendanceData.absent,
+    onLeaveToday: attendanceData.onLeave,
+    currentUserStaffName: 'Staff Member',
+    currentUserStaffId: '',
+  };
 
-  // Calculate percentages for KPIs
-  const teachingCount = Math.round(dashboardStats.totalTeachers * 0.57);
-  const supportCount = dashboardStats.totalTeachers - teachingCount;
-  const teachingPct = Math.round((teachingCount / Math.max(dashboardStats.totalTeachers, 1)) * 100);
-  const supportPct = Math.round((supportCount / Math.max(dashboardStats.totalTeachers, 1)) * 100);
+  const totalHeadcount = extras.totalHeadcount || dashboardStats.totalTeachers;
+  const teachingCount = extras.teachingCount;
+  const supportCount = extras.supportCount;
+  const teachingPct = totalHeadcount > 0 ? Math.round((teachingCount / totalHeadcount) * 100) : 0;
+  const supportPct = totalHeadcount > 0 ? Math.max(0, 100 - teachingPct) : 0;
 
-  // Calculate attendance rate display
-  const attendanceRate = attendanceData.totalStaff > 0
-    ? Math.round(((attendanceData.present + attendanceData.onLeave + attendanceData.late) / attendanceData.totalStaff) * 100 * 10) / 10
-    : 0;
-
-  // Total pending actions
-  const totalPending = leaveData.requests.length + contractsData.contracts.length;
+  const attendanceRate = extras.attendanceRate;
 
   return (
     <div className="space-y-8 max-w-[1600px] animate-fade-in pb-10">
@@ -93,14 +103,14 @@ export default async function StaffDashboardPage({
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[hsl(var(--text-primary))]">
             Human Capital Management (HCM)
           </h1>
-          {dashboardStats.totalTeachers > 0 && (
-            <span className="flex items-center gap-1.5 text-xs px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-semibold mt-1">
+          {totalHeadcount > 0 && (
+            <span className="inline-flex items-center gap-1.5 text-xs px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-semibold mt-1">
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              {dashboardStats.totalTeachers} Active Staff
+              {totalHeadcount} Active Staff
             </span>
           )}
           <p className="text-xs sm:text-sm text-[hsl(var(--text-secondary))] mt-1">
-            Workforce directory, teacher allocations, real-time biometric attendance, and employment compliance.
+            Workforce directory, teacher allocations, real-time attendance, and employment compliance.
           </p>
         </div>
 
@@ -126,7 +136,7 @@ export default async function StaffDashboardPage({
       <ActiveTabs
         vacancyCount={dashboardStats.vacancyCount}
         pendingLeaveCount={leaveData.count}
-        employeesOnCampus={attendanceData.present}
+        employeesOnCampus={extras.presentToday}
       />
 
       {/* SECTION 1: High-Level Executive KPI Roster */}
@@ -136,7 +146,7 @@ export default async function StaffDashboardPage({
           <div className="flex items-start justify-between">
             <div>
               <p className="text-xs font-bold uppercase tracking-wider text-[hsl(var(--text-tertiary))]">Total Headcount</p>
-              <p className="text-3xl sm:text-4xl font-black text-[hsl(var(--text-primary))] mt-1">{dashboardStats.totalTeachers}</p>
+              <p className="text-3xl sm:text-4xl font-black text-[hsl(var(--text-primary))] mt-1">{totalHeadcount}</p>
             </div>
             <div className="p-3 rounded-2xl bg-blue-500/15 text-blue-400 border border-blue-500/20 shrink-0">
               <UsersRound className="w-5 h-5" />
@@ -170,8 +180,8 @@ export default async function StaffDashboardPage({
           </div>
           <div className="space-y-1.5 pt-2 border-t border-[hsl(var(--border))] text-xs text-[hsl(var(--text-secondary))]">
             <div className="flex items-center justify-between">
-              <span>{attendanceData.present} Present On Campus</span>
-              <span className="text-emerald-400 font-bold">{attendanceData.late} Late / {attendanceData.absent} Absent</span>
+              <span>{extras.presentToday} Present On Campus</span>
+              <span className="text-emerald-400 font-bold">{extras.lateToday} Late / {extras.absentToday} Absent</span>
             </div>
           </div>
         </div>
@@ -220,12 +230,14 @@ export default async function StaffDashboardPage({
       {/* SECTION 2: Functional Module Hub - Renders directly (data-driven) */}
       <ModuleHub
         tenant={tenant}
-        totalTeachers={dashboardStats.totalTeachers}
+        totalTeachers={totalHeadcount}
+        positionCount={extras.positionCount}
+        attendanceRate={attendanceRate}
         departmentBreakdown={dashboardStats.departmentBreakdown}
         vacancyCount={dashboardStats.vacancyCount}
         pendingLeaveCount={leaveData.count}
         expiringContractCount={contractsData.contracts.length}
-        employeesOnCampus={attendanceData.present}
+        employeesOnCampus={extras.presentToday}
       />
 
       {/* SECTION 3: Action Center - Client Component for interactive approvals */}
@@ -244,6 +256,8 @@ export default async function StaffDashboardPage({
 function ModuleHub({
   tenant,
   totalTeachers,
+  positionCount,
+  attendanceRate,
   departmentBreakdown,
   vacancyCount,
   pendingLeaveCount,
@@ -252,6 +266,8 @@ function ModuleHub({
 }: {
   tenant: string;
   totalTeachers: number;
+  positionCount: number;
+  attendanceRate: number;
   departmentBreakdown: StaffDashboardStats['departmentBreakdown'];
   vacancyCount: number;
   pendingLeaveCount: number;
@@ -282,7 +298,7 @@ function ModuleHub({
     },
     {
       title: 'Positions & Roles',
-      count: '14 Positions',
+      count: `${positionCount} Positions`,
       desc: 'Job architecture, structural titles and permission scope mapping',
       href: `/${tenant}/admin/staff/positions`,
       icon: BookOpen,
@@ -292,8 +308,8 @@ function ModuleHub({
     },
     {
       title: 'Live Attendance',
-      count: '95.2% Today',
-      desc: 'Real-time biometric gates, RFID turnstiles and geotagged check-ins',
+      count: `${attendanceRate}% Today`,
+      desc: 'Real-time check-ins, RFID terminals and campus attendance registers',
       href: `/${tenant}/admin/staff/attendance`,
       icon: CalendarCheck,
       color: 'from-emerald-500/15 to-emerald-600/5 text-emerald-400 border-emerald-500/20',

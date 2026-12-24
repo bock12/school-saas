@@ -65,9 +65,9 @@ export default function CallModal({ callState, currentUser, supabase, onClose }:
   const pcsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const remoteVideoRefs = useRef<Map<string, HTMLVideoElement>>(new Map());
   const localVideoRef = useRef<HTMLVideoElement>(null);
-  const signalChannelRef = useRef<any>(null);
+  const signalChannelRef = useRef<ReturnType<SupabaseClient['channel']> | null>(null);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
-  const ringtoneRef = useRef<any>(null);
+  const ringtoneRef = useRef<{ stop: () => void } | null>(null);
   const pendingCandidates = useRef<Map<string, RTCIceCandidate[]>>(new Map());
   const endCallRef = useRef<(sendSignal?: boolean) => void>(() => {});
   const ringTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -138,8 +138,9 @@ export default function CallModal({ callState, currentUser, supabase, onClose }:
       localStreamRef.current = stream;
       if (localVideoRef.current) localVideoRef.current.srcObject = stream;
       return true;
-    } catch (err: any) {
-      const msg = err?.name === 'NotAllowedError'
+    } catch (err: unknown) {
+      const errName = err instanceof Error ? err.name : '';
+      const msg = errName === 'NotAllowedError'
         ? 'Camera/Mic permission denied. Please allow access and try again.'
         : 'Could not access camera or microphone.';
       setMediaError(msg);
@@ -176,7 +177,21 @@ export default function CallModal({ callState, currentUser, supabase, onClose }:
         // Local preview
         if (localVideoRef.current) localVideoRef.current.srcObject = screen;
 
-        screenTrack.onended = () => toggleScreenShare();
+        screenTrack.onended = () => {
+          screenStreamRef.current?.getTracks().forEach(t => t.stop());
+          screenStreamRef.current = null;
+          const camTrack = localStreamRef.current?.getVideoTracks()[0];
+          if (camTrack) {
+            pcsRef.current.forEach(pc => {
+              const sender = pc.getSenders().find(s => s.track?.kind === 'video');
+              if (sender) sender.replaceTrack(camTrack);
+            });
+          }
+          if (localVideoRef.current && localStreamRef.current) {
+            localVideoRef.current.srcObject = localStreamRef.current;
+          }
+          setIsScreenSharing(false);
+        };
         setIsScreenSharing(true);
       } catch {
         // User cancelled or permission denied
@@ -247,15 +262,20 @@ export default function CallModal({ callState, currentUser, supabase, onClose }:
       .subscribe();
 
     // Outgoing call: start media and wait for peers to accept
+    let active = true;
     if (callState.direction === 'outgoing') {
-      startMedia();
+      void Promise.resolve().then(() => {
+        if (active) void startMedia();
+      });
       ringTimeoutRef.current = setTimeout(() => endCallRef.current(true), 30000);
     }
 
     // Incoming: ringtone
     if (callState.direction === 'incoming') {
       try {
-        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
         if (AudioCtx) {
           const ctx = new AudioCtx();
           const gainNode = ctx.createGain();
@@ -283,6 +303,7 @@ export default function CallModal({ callState, currentUser, supabase, onClose }:
     }
 
     return () => {
+      active = false;
       supabase.removeChannel(sigCh);
       ringtoneRef.current?.stop?.();
       if (ringTimeoutRef.current) clearTimeout(ringTimeoutRef.current);
