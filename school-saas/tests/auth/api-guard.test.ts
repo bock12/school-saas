@@ -211,6 +211,33 @@ test('T-04: Authenticated user with authorized role succeeds', async () => {
   }
 });
 
+test('T-04b: Exam-officer profile without a relational assignment is denied canonical exam permissions', async () => {
+  const req = createMockRequest();
+  const mockClient = createMockSupabaseClient({
+    user: { id: 'user-exam-officer' },
+    profile: {
+      id: 'user-exam-officer',
+      tenant_id: 'tenant-1',
+      role: 'exam_officer',
+      email: 'officer@school.com',
+      full_name: 'Exam Officer',
+      is_active: true,
+    },
+  });
+
+  const result = await authorizeApiRequest(req, {
+    permission: 'exams.results.enter',
+    supabaseClient: mockClient,
+  });
+
+  assert.equal(result.ok, false);
+  if (!result.ok) {
+    assert.equal(result.response.status, 403);
+    const body = await result.response.json();
+    assert.equal(body.code, 'INSUFFICIENT_ROLE');
+  }
+});
+
 test('T-05: Missing tenant membership on tenant-scoped route returns 403', async () => {
   const req = createMockRequest();
   const mockClient = createMockSupabaseClient({
