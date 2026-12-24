@@ -24,6 +24,7 @@ interface StaffRow {
   job_title: string | null;
   staff_id: string | null;
   phone: string | null;
+  avatar_url?: string | null;
   schoolName: string;
   schoolSlug: string;
   isOrgLevel: boolean;
@@ -316,14 +317,14 @@ export function OrgStaffClient({ tenant, orgId, orgSlug, orgName, allStaff, scho
       )}
       {idCardStaff && (
         <IdCardModal
-          staff={{ ...idCardStaff, avatar_url: (idCardStaff as any).avatar_url }}
+          staff={{ ...idCardStaff, avatar_url: idCardStaff.avatar_url }}
           orgName={orgName}
           onClose={() => setIdCardStaff(null)}
         />
       )}
       {editStaff && (
         <EditStaffModal
-          staff={editStaff as any}
+          staff={editStaff}
           orgId={orgId}
           schools={schools}
           onClose={() => setEditStaff(null)}

@@ -27,8 +27,14 @@ type AssignMode = 'existing' | 'new';
 export function AssignAdminModal({ schoolId, schoolName, schoolSlug, orgStaff, onClose }: AssignAdminModalProps) {
   const [mounted, setMounted] = useState(false);
   useEffect(() => {
-    setMounted(true);
-    return () => setMounted(false);
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) setMounted(true);
+    });
+    return () => {
+      active = false;
+      setMounted(false);
+    };
   }, []);
 
   const [assignMode, setAssignMode] = useState<AssignMode>('existing');
@@ -255,7 +261,7 @@ export function AssignAdminModal({ schoolId, schoolName, schoolSlug, orgStaff, o
 
                 {credMode === 'invite' && (
                   <p className="text-[11px] text-[hsl(var(--text-tertiary))] bg-[hsl(var(--bg-tertiary))] px-3 py-2.5 rounded-lg">
-                    An invitation link will be sent to the admin's email. They'll be redirected to set their own password before accessing the school dashboard.
+                    An invitation link will be sent to the admin&apos;s email. They&apos;ll be redirected to set their own password before accessing the school dashboard.
                   </p>
                 )}
               </div>

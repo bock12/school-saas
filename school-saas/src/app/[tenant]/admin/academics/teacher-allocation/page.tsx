@@ -370,8 +370,24 @@ export default function TeacherAllocationPage() {
     setLoading(false);
   }, [tenant, selectedYear]);
 
-  useEffect(() => { loadYears(); }, [loadYears]);
-  useEffect(() => { loadMatrix(); }, [loadMatrix]);
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadYears();
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadYears]);
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadMatrix();
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadMatrix]);
 
   const filteredRows = matrixRows.filter(row => {
     const matchSearch = !searchTeacher || row.teacher_name.toLowerCase().includes(searchTeacher.toLowerCase());

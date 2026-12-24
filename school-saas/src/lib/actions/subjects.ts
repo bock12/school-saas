@@ -9,6 +9,20 @@ import { getPgPool } from '@/lib/db/pg-fallback';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { revalidatePath } from 'next/cache';
 
+function getErrorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : 'Unexpected error occurred.';
+}
+
+function getErrorCode(err: unknown): string | undefined {
+  return typeof err === 'object' && err !== null && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+    ? (err as { code: string }).code
+    : undefined;
+}
+
+function sanitizePostgrestSearch(value: string): string {
+  return value.replace(/[,()%*\\]/g, '').trim().slice(0, 100);
+}
+
 // ─────────────────────────────────────────────────────────────
 // Types
 // ─────────────────────────────────────────────────────────────
@@ -242,7 +256,7 @@ function validateSelectionBounds(
 }
 
 async function hasSubjectGroupsTable(
-  db: { query: (text: string, values?: unknown[]) => Promise<{ rows: any[] }> }
+  db: { query: (text: string, values?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }> }
 ): Promise<boolean> {
   try {
     const res = await db.query(`SELECT to_regclass('public.subject_groups') IS NOT NULL AS exists`);
@@ -252,29 +266,43 @@ async function hasSubjectGroupsTable(
   }
 }
 
-function formatSubjectRow(s: any): SubjectRecord {
+function formatSubjectRow(s: Record<string, unknown>): SubjectRecord {
   return {
     ...s,
     created_at: s.created_at instanceof Date ? s.created_at.toISOString() : (s.created_at ? String(s.created_at) : ''),
     updated_at: s.updated_at instanceof Date ? s.updated_at.toISOString() : (s.updated_at ? String(s.updated_at) : ''),
-  };
+  } as SubjectRecord;
 }
 
-function normalizeSupabaseSubject(row: any): SubjectRecord {
+interface RawSubjectStreamLink {
+  is_core?: boolean;
+  curriculum_streams?: {
+    id?: string;
+    name?: string;
+    code?: string;
+  } | null;
+}
+
+function normalizeSupabaseSubject(row: Record<string, unknown>): SubjectRecord {
   const streams = Array.isArray(row.subject_streams)
-    ? row.subject_streams
-        .filter((ss: any) => ss?.curriculum_streams?.id)
-        .map((ss: any) => ({
+    ? (row.subject_streams as RawSubjectStreamLink[])
+        .filter((ss): ss is RawSubjectStreamLink & { curriculum_streams: { id: string; name?: string; code?: string } } =>
+          Boolean(ss?.curriculum_streams?.id)
+        )
+        .map((ss) => ({
           stream_id: ss.curriculum_streams.id,
-          stream_name: ss.curriculum_streams.name,
-          stream_code: ss.curriculum_streams.code,
+          stream_name: ss.curriculum_streams.name ?? '',
+          stream_code: ss.curriculum_streams.code ?? '',
           is_core: Boolean(ss.is_core),
         }))
     : [];
+  const dept = row.departments && typeof row.departments === 'object'
+    ? (row.departments as { name?: string })
+    : null;
   return {
     ...row,
     subject_type: row.subject_type_col || row.subject_type || 'academic',
-    department_name: row.departments?.name || row.department_name || undefined,
+    department_name: dept?.name || (typeof row.department_name === 'string' ? row.department_name : undefined),
     streams,
   } as SubjectRecord;
 }
@@ -398,7 +426,7 @@ export async function getSubjects(
         .eq('stream_id', filters.stream_id)
         .eq('curriculum_streams.tenant_id', tenantId);
       if (streamErr) throw streamErr;
-      streamSubjectIds = (streamLinks || []).map((r: any) => r.subject_id);
+      streamSubjectIds = (streamLinks || []).map((r: { subject_id: string }) => r.subject_id);
       if (streamSubjectIds.length === 0) {
         return { success: true, data: [], total: 0 };
       }
@@ -412,8 +440,10 @@ export async function getSubjects(
       .range(offset, offset + limit - 1);
 
     if (filters.search?.trim()) {
-      const term = filters.search.trim().replace(/[%,]/g, '');
-      query = query.or(`name.ilike.%${term}%,code.ilike.%${term}%,short_name.ilike.%${term}%`);
+      const term = sanitizePostgrestSearch(filters.search);
+      if (term) {
+        query = query.or(`name.ilike.%${term}%,code.ilike.%${term}%,short_name.ilike.%${term}%`);
+      }
     }
     if (filters.department_id) query = query.eq('department_id', filters.department_id);
     if (filters.category) query = query.eq('category', filters.category);
@@ -424,9 +454,9 @@ export async function getSubjects(
     const { data, count, error } = await query;
     if (error) throw error;
     return { success: true, data: (data || []).map(normalizeSupabaseSubject), total: count || 0 };
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('getSubjects error:', err);
-    return { success: false, data: [], total: 0, error: err.message };
+    return { success: false, data: [], total: 0, error: getErrorMessage(err) };
   }
 }
 
@@ -484,8 +514,8 @@ export async function getSubjectById(
       .single();
     if (error) throw error;
     return { success: true, data: normalizeSupabaseSubject(data) };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -573,12 +603,12 @@ export async function createSubject(
 
     revalidateAcademicPaths(tenantSlug, subject.id);
     return { success: true, subject: formatSubjectRow(subject) };
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('createSubject error:', err);
-    if (err.code === '23505') {
+    if (getErrorCode(err) === '23505') {
       return { success: false, error: `A subject with code "${payload.code || ''}" already exists in this school.` };
     }
-    return { success: false, error: err.message };
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -736,9 +766,9 @@ export async function updateSubject(
 
     revalidateAcademicPaths(tenantSlug, subjectId);
     return { success: true };
-  } catch (err: any) {
-    if (err.code === '23505') return { success: false, error: 'A subject with that code already exists.' };
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    if (getErrorCode(err) === '23505') return { success: false, error: 'A subject with that code already exists.' };
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -803,8 +833,8 @@ export async function archiveSubject(
 
     revalidateAcademicPaths(tenantSlug, subjectId);
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -847,8 +877,8 @@ export async function restoreSubject(
 
     revalidateAcademicPaths(tenantSlug, subjectId);
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -960,9 +990,9 @@ export async function bulkCreateSubjects(
 
         await client.query(`RELEASE SAVEPOINT ${savepoint}`);
         created++;
-      } catch (rowErr: any) {
+      } catch (rowErr: unknown) {
         await client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
-        errors.push({ row: i + 1, error: rowErr.message });
+        errors.push({ row: i + 1, error: getErrorMessage(rowErr) });
       }
     }
 
@@ -979,9 +1009,9 @@ export async function bulkCreateSubjects(
 
     revalidateAcademicPaths(tenantSlug);
     return { success: created > 0, created, errors };
-  } catch (err: any) {
+  } catch (err: unknown) {
     await client.query('ROLLBACK');
-    return { success: false, created: 0, errors: [{ row: 0, error: err.message }] };
+    return { success: false, created: 0, errors: [{ row: 0, error: getErrorMessage(err) }] };
   } finally {
     client.release();
   }
@@ -1025,11 +1055,11 @@ export async function getCurriculumStreams(
       );
       return {
         success: true,
-        data: res.rows.map((r: any) => ({
+        data: res.rows.map((r: Record<string, unknown>) => ({
           ...r,
-          subject_count: Math.max(parseInt(r.rule_subject_count || '0', 10), parseInt(r.linked_subject_count || '0', 10)),
-          student_count: parseInt(r.student_count || '0', 10),
-        })),
+          subject_count: Math.max(parseInt(String(r.rule_subject_count || '0'), 10), parseInt(String(r.linked_subject_count || '0'), 10)),
+          student_count: parseInt(String(r.student_count || '0'), 10),
+        })) as CurriculumStreamRecord[],
       };
     }
 
@@ -1040,9 +1070,9 @@ export async function getCurriculumStreams(
       .eq('is_active', true)
       .order('sort_order');
     if (error) throw error;
-    return { success: true, data: (data || []) as any };
-  } catch (err: any) {
-    return { success: false, data: [], error: err.message };
+    return { success: true, data: (data || []) as unknown as CurriculumStreamRecord[] };
+  } catch (err: unknown) {
+    return { success: false, data: [], error: getErrorMessage(err) };
   }
 }
 
@@ -1098,11 +1128,11 @@ export async function createCurriculumStream(
 
     revalidateAcademicPaths(tenantSlug);
     return { success: true, stream: res.rows[0] };
-  } catch (err: any) {
-    if (err.code === '23505') {
+  } catch (err: unknown) {
+    if (getErrorCode(err) === '23505') {
       return { success: false, error: `A stream with code "${payload.code}" already exists.` };
     }
-    return { success: false, error: err.message };
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -1163,9 +1193,9 @@ export async function updateCurriculumStream(
 
     revalidateAcademicPaths(tenantSlug);
     return { success: true };
-  } catch (err: any) {
-    if (err.code === '23505') return { success: false, error: 'A stream with that code already exists.' };
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    if (getErrorCode(err) === '23505') return { success: false, error: 'A stream with that code already exists.' };
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -1218,8 +1248,8 @@ export async function deleteCurriculumStream(
 
     revalidateAcademicPaths(tenantSlug);
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -1287,8 +1317,8 @@ export async function getStreamSubjectRules(
     );
 
     return { success: true, data: res.rows };
-  } catch (err: any) {
-    return { success: false, data: [], error: err.message };
+  } catch (err: unknown) {
+    return { success: false, data: [], error: getErrorMessage(err) };
   }
 }
 
@@ -1456,9 +1486,9 @@ export async function upsertStreamSubjectRule(
     await client.query('COMMIT');
     revalidateAcademicPaths(tenantSlug, payload.subject_id);
     return { success: true };
-  } catch (err: any) {
+  } catch (err: unknown) {
     await client.query('ROLLBACK');
-    return { success: false, error: err.message };
+    return { success: false, error: getErrorMessage(err) };
   } finally {
     client.release();
   }
@@ -1501,8 +1531,8 @@ export async function deleteStreamSubjectRule(
 
     revalidateAcademicPaths(tenantSlug, deleted.rows[0]?.subject_id);
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -1698,8 +1728,8 @@ export async function getSubjectGroups(
       data: Array.from(groupMap.values()),
       normalizedTableReady,
     };
-  } catch (err: any) {
-    return { success: false, data: [], normalizedTableReady: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, data: [], normalizedTableReady: false, error: getErrorMessage(err) };
   }
 }
 
@@ -1960,9 +1990,9 @@ export async function saveSubjectGroup(
     await client.query('COMMIT');
     revalidateAcademicPaths(tenantSlug);
     return { success: true };
-  } catch (err: any) {
+  } catch (err: unknown) {
     await client.query('ROLLBACK');
-    return { success: false, error: err.message };
+    return { success: false, error: getErrorMessage(err) };
   } finally {
     client.release();
   }
@@ -2043,9 +2073,9 @@ export async function deleteSubjectGroup(
     await client.query('COMMIT');
     revalidateAcademicPaths(tenantSlug);
     return { success: true };
-  } catch (err: any) {
+  } catch (err: unknown) {
     await client.query('ROLLBACK');
-    return { success: false, error: err.message };
+    return { success: false, error: getErrorMessage(err) };
   } finally {
     client.release();
   }
@@ -2110,14 +2140,14 @@ export async function getSubjectSelectionRules(
 
     return {
       success: true,
-      data: res.rows.map((r: any) => ({
+      data: res.rows.map((r: Record<string, unknown>) => ({
         ...r,
         created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at || ''),
         updated_at: r.updated_at instanceof Date ? r.updated_at.toISOString() : String(r.updated_at || ''),
-      })),
+      })) as unknown as SubjectSelectionRuleRecord[],
     };
-  } catch (err: any) {
-    return { success: false, data: [], error: err.message };
+  } catch (err: unknown) {
+    return { success: false, data: [], error: getErrorMessage(err) };
   }
 }
 
@@ -2217,8 +2247,8 @@ export async function upsertSubjectSelectionRule(
 
     revalidateAcademicPaths(tenantSlug);
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -2251,8 +2281,8 @@ export async function deleteSubjectSelectionRule(
 
     revalidateAcademicPaths(tenantSlug);
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -2295,8 +2325,8 @@ export async function getDepartments(
       .eq('tenant_id', tenantId)
       .order('name');
     if (error) throw error;
-    return { success: true, data: (data || []) as any };
-  } catch (err: any) {
-    return { success: false, data: [], error: err.message };
+    return { success: true, data: (data || []) as { id: string; name: string }[] };
+  } catch (err: unknown) {
+    return { success: false, data: [], error: getErrorMessage(err) };
   }
 }

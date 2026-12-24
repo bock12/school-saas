@@ -20,10 +20,25 @@ export default async function AdminAdmissionsPage({ params }: { params: Promise<
     .eq('tenant_id', tenantId)
     .order('name');
 
-  const classOptions = (classData || []).map((c: any) => ({
+  interface SectionRow { id: string; name: string }
+  interface ClassRow { id: string; name: string; sections?: SectionRow[] | null }
+  interface StudentRow {
+    id: string;
+    first_name: string;
+    last_name: string;
+    admission_number: string | null;
+    gender: string | null;
+    avatar_url: string | null;
+    admitted_at: string | null;
+    class_enrollments?: Array<{
+      sections?: { name?: string | null; classes?: { name?: string | null } | null } | null;
+    }> | null;
+  }
+
+  const classOptions = ((classData || []) as unknown as ClassRow[]).map((c) => ({
     id: c.id,
     name: c.name,
-    sections: (c.sections || []).map((s: any) => ({ id: s.id, name: s.name })),
+    sections: (c.sections || []).map((s) => ({ id: s.id, name: s.name })),
   }));
 
   // Fetch recently admitted students (last 30, ordered by newest)
@@ -40,7 +55,7 @@ export default async function AdminAdmissionsPage({ params }: { params: Promise<
     .order('admitted_at', { ascending: false })
     .limit(20);
 
-  const recentStudents = (recentData || []).map((s: any) => {
+  const recentStudents = ((recentData || []) as unknown as StudentRow[]).map((s) => {
     const enrollment = s.class_enrollments?.[0];
     const section = enrollment?.sections;
     const cls = section?.classes;
@@ -53,7 +68,7 @@ export default async function AdminAdmissionsPage({ params }: { params: Promise<
       className: cls?.name || 'Unassigned',
       sectionName: section?.name || '',
       guardian_name: null,
-      admitted_at: s.admitted_at,
+      admitted_at: s.admitted_at || '',
       avatar_url: s.avatar_url,
     };
   });

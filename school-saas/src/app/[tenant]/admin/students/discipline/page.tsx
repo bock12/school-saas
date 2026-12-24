@@ -190,7 +190,11 @@ export default function DisciplinePage() {
   );
 
   useEffect(() => {
-    void loadWorkspace();
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) void loadWorkspace();
+    });
+    return () => { active = false; };
   }, [loadWorkspace]);
 
   const incidents = workspace?.incidents ?? [];
@@ -395,12 +399,14 @@ export default function DisciplinePage() {
   }
 
   useEffect(() => {
-    if (activeIncident && workspace) {
-      const refreshed = workspace.incidents.find((i) => i.id === activeIncident.id);
-      if (refreshed) {
-        setActiveIncident(refreshed);
-      }
-    }
+    if (!activeIncident || !workspace) return;
+    const refreshed = workspace.incidents.find((i) => i.id === activeIncident.id);
+    if (!refreshed || refreshed === activeIncident) return;
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) setActiveIncident(refreshed);
+    });
+    return () => { active = false; };
   }, [workspace, activeIncident]);
 
   function handleExportCsv() {

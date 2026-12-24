@@ -176,7 +176,7 @@ export default function AIAssistantPage() {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div className="glass-card p-5 space-y-4 border border-blue-500/20 bg-blue-500/5 rounded-2xl shadow-lg">
           <h3 className="text-sm font-bold text-blue-400 flex items-center gap-2">
-            <Bot className="w-5 h-5" /> Today's Operations Summary
+            <Bot className="w-5 h-5" /> Today&apos;s Operations Summary
           </h3>
           <ul className="text-xs text-[hsl(var(--text-secondary))] space-y-2 leading-relaxed">
             <li>• Attendance Rate: <strong className="text-[hsl(var(--text-primary))]">96.4%</strong> (12 students absent today)</li>

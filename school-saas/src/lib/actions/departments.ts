@@ -9,6 +9,20 @@ import {
 } from '@/lib/academics/department-utils';
 import { revalidatePath } from 'next/cache';
 
+function getErrorMessage(err: unknown, fallback = 'Unexpected error occurred.'): string {
+  return err instanceof Error && err.message ? err.message : fallback;
+}
+
+function getErrorCode(err: unknown): string | undefined {
+  return typeof err === 'object' && err !== null && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+    ? (err as { code: string }).code
+    : undefined;
+}
+
+function sanitizePostgrestSearch(value: string): string {
+  return value.replace(/[,()%*\\]/g, '').trim().slice(0, 100);
+}
+
 // ─────────────────────────────────────────────────────────────
 // Types
 // ─────────────────────────────────────────────────────────────
@@ -113,14 +127,19 @@ async function getDepartmentSchemaFlags(
   }
 }
 
-function normalizeDepartmentRow(d: Record<string, any>): DepartmentRecord {
-  const teacherJoin = Array.isArray(d.teachers) ? d.teachers[0] : d.teachers;
-  const parentJoin = Array.isArray(d.departments) ? d.departments[0] : d.departments;
+function extractJoinObject(val: unknown): Record<string, unknown> | null {
+  const item = Array.isArray(val) ? val[0] : val;
+  return item && typeof item === 'object' ? (item as Record<string, unknown>) : null;
+}
+
+function normalizeDepartmentRow(d: Record<string, unknown>): DepartmentRecord {
+  const teacherJoin = extractJoinObject(d.teachers);
+  const parentJoin = extractJoinObject(d.departments);
 
   const headName =
-    d.head_teacher_name ??
+    (typeof d.head_teacher_name === 'string' ? d.head_teacher_name : null) ??
     (teacherJoin
-      ? `${teacherJoin.first_name ?? ''} ${teacherJoin.last_name ?? ''}`.trim() || null
+      ? `${String(teacherJoin.first_name ?? '')} ${String(teacherJoin.last_name ?? '')}`.trim() || null
       : null);
 
   return {
@@ -131,13 +150,15 @@ function normalizeDepartmentRow(d: Record<string, any>): DepartmentRecord {
     head_teacher_id: d.head_teacher_id ? String(d.head_teacher_id) : null,
     parent_id: d.parent_id ? String(d.parent_id) : null,
     description: d.description ? String(d.description) : null,
-    is_active: d.is_active ?? true,
+    is_active: typeof d.is_active === 'boolean' ? d.is_active : true,
     head_teacher_name: headName,
-    parent_name: d.parent_name ?? parentJoin?.name ?? null,
+    parent_name:
+      (typeof d.parent_name === 'string' ? d.parent_name : null) ??
+      (typeof parentJoin?.name === 'string' ? parentJoin.name : null),
     teacher_count: d.teacher_count !== undefined ? Number(d.teacher_count) : 0,
     subject_count: d.subject_count !== undefined ? Number(d.subject_count) : 0,
     child_count: d.child_count !== undefined ? Number(d.child_count) : 0,
-    subject_names: Array.isArray(d.subject_names) ? d.subject_names.filter(Boolean) : undefined,
+    subject_names: Array.isArray(d.subject_names) ? d.subject_names.filter(Boolean).map(String) : undefined,
     created_at:
       d.created_at instanceof Date
         ? d.created_at.toISOString()
@@ -309,9 +330,12 @@ export async function getDepartments(
         .order('name');
 
       if (filters.search) {
-        query = withExtendedColumns
-          ? query.or(`name.ilike.%${filters.search}%,code.ilike.%${filters.search}%`)
-          : query.ilike('name', `%${filters.search}%`);
+        const safeSearch = sanitizePostgrestSearch(filters.search);
+        if (safeSearch) {
+          query = withExtendedColumns
+            ? query.or(`name.ilike.%${safeSearch}%,code.ilike.%${safeSearch}%`)
+            : query.ilike('name', `%${safeSearch}%`);
+        }
       }
       if (filters.parent_id && withExtendedColumns) {
         query =
@@ -332,7 +356,7 @@ export async function getDepartments(
     }
     if (error) throw error;
 
-    const normalized = (data || []).map(normalizeDepartmentRow);
+    const normalized = ((data || []) as unknown as Record<string, unknown>[]).map(normalizeDepartmentRow);
 
     // Enrich with active teacher and subject counts
     const [teacherRows, subjectRows] = await Promise.all([
@@ -384,9 +408,9 @@ export async function getDepartments(
     }));
 
     return { success: true, data: enriched, total: count || enriched.length };
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('getDepartments error:', err);
-    return { success: false, data: [], total: 0, error: err?.message || 'Failed to load departments.' };
+    return { success: false, data: [], total: 0, error: getErrorMessage(err, 'Failed to load departments.') };
   }
 }
 
@@ -449,8 +473,8 @@ export async function getDepartmentById(
     if (error) throw error;
     if (!data) return { success: false, error: 'Department not found.' };
     return { success: true, data: normalizeDepartmentRow(data) };
-  } catch (err: any) {
-    return { success: false, error: err?.message || 'Failed to load department.' };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err, 'Failed to load department.') };
   }
 }
 
@@ -504,25 +528,25 @@ export async function getDepartmentDetail(
                 ORDER BY d.name ASC`,
               [tenantId, departmentId]
             )
-          : Promise.resolve({ rows: [] as Record<string, any>[] }),
+          : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
       ]);
 
-      const allTeachers: DepartmentMemberTeacher[] = teachersRes.rows.map((t: any) => ({
+      const allTeachers: DepartmentMemberTeacher[] = teachersRes.rows.map((t: Record<string, unknown>) => ({
         id: String(t.id),
-        name: `${t.first_name ?? ''} ${t.last_name ?? ''}`.trim(),
-        email: t.email ?? null,
-        employee_id: t.employee_id ?? null,
-        specialization: t.specialization ?? null,
-        department_id: t.department_id ?? null,
+        name: `${String(t.first_name ?? '')} ${String(t.last_name ?? '')}`.trim(),
+        email: typeof t.email === 'string' ? t.email : null,
+        employee_id: typeof t.employee_id === 'string' ? t.employee_id : null,
+        specialization: typeof t.specialization === 'string' ? t.specialization : null,
+        department_id: typeof t.department_id === 'string' ? t.department_id : null,
       }));
 
-      const allSubjects: DepartmentSubjectItem[] = subjectsRes.rows.map((s: any) => ({
+      const allSubjects: DepartmentSubjectItem[] = subjectsRes.rows.map((s: Record<string, unknown>) => ({
         id: String(s.id),
         name: String(s.name),
-        code: s.code ?? null,
-        category: s.category ?? null,
+        code: typeof s.code === 'string' ? s.code : null,
+        category: typeof s.category === 'string' ? s.category : null,
         is_active: Boolean(s.is_active ?? true),
-        department_id: s.department_id ?? null,
+        department_id: typeof s.department_id === 'string' ? s.department_id : null,
       }));
 
       return {
@@ -560,28 +584,28 @@ export async function getDepartmentDetail(
         .order('name'),
     ]);
 
-    const allTeachers: DepartmentMemberTeacher[] = ((teachersRes.data || []) as any[]).map((t) => ({
+    const allTeachers: DepartmentMemberTeacher[] = ((teachersRes.data || []) as Record<string, unknown>[]).map((t) => ({
       id: String(t.id),
-      name: `${t.first_name ?? ''} ${t.last_name ?? ''}`.trim(),
-      email: t.email ?? null,
-      employee_id: t.employee_id ?? null,
-      specialization: t.specialization ?? null,
-      department_id: t.department_id ?? null,
+      name: `${String(t.first_name ?? '')} ${String(t.last_name ?? '')}`.trim(),
+      email: typeof t.email === 'string' ? t.email : null,
+      employee_id: typeof t.employee_id === 'string' ? t.employee_id : null,
+      specialization: typeof t.specialization === 'string' ? t.specialization : null,
+      department_id: typeof t.department_id === 'string' ? t.department_id : null,
     }));
 
-    const allSubjects: DepartmentSubjectItem[] = ((subjectsRes.data || []) as any[]).map((s) => ({
+    const allSubjects: DepartmentSubjectItem[] = ((subjectsRes.data || []) as Record<string, unknown>[]).map((s) => ({
       id: String(s.id),
       name: String(s.name),
-      code: s.code ?? null,
-      category: s.category ?? null,
+      code: typeof s.code === 'string' ? s.code : null,
+      category: typeof s.category === 'string' ? s.category : null,
       is_active: Boolean(s.is_active ?? true),
-      department_id: s.department_id ?? null,
+      department_id: typeof s.department_id === 'string' ? s.department_id : null,
     }));
 
     const children =
       childrenRes.error && isMissingColumnError(childrenRes.error)
         ? []
-        : ((childrenRes.data || []) as any[]).map(normalizeDepartmentRow);
+        : ((childrenRes.data || []) as Record<string, unknown>[]).map(normalizeDepartmentRow);
 
     return {
       success: true,
@@ -594,8 +618,8 @@ export async function getDepartmentDetail(
         children,
       },
     };
-  } catch (err: any) {
-    return { success: false, error: err?.message || 'Failed to load department details.' };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err, 'Failed to load department details.') };
   }
 }
 
@@ -743,12 +767,12 @@ export async function createDepartment(
 
     revalidateDepartmentPaths(tenantSlug);
     return { success: true, department: normalizeDepartmentRow(data) };
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('createDepartment error:', err);
-    if (err.code === '23505') {
+    if (getErrorCode(err) === '23505') {
       return { success: false, error: 'A department with that name or code already exists in this school.' };
     }
-    return { success: false, error: err?.message || 'Failed to create department.' };
+    return { success: false, error: getErrorMessage(err, 'Failed to create department.') };
   }
 }
 
@@ -917,9 +941,9 @@ export async function updateDepartment(
 
     revalidateDepartmentPaths(tenantSlug);
     return { success: true };
-  } catch (err: any) {
-    if (err.code === '23505') return { success: false, error: 'A department with that name or code already exists.' };
-    return { success: false, error: err?.message || 'Failed to update department.' };
+  } catch (err: unknown) {
+    if (getErrorCode(err) === '23505') return { success: false, error: 'A department with that name or code already exists.' };
+    return { success: false, error: getErrorMessage(err, 'Failed to update department.') };
   }
 }
 
@@ -1009,8 +1033,8 @@ export async function assignTeacherToDepartment(
 
     revalidateDepartmentPaths(tenantSlug);
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err?.message || 'Failed to update teacher department assignment.' };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err, 'Failed to update teacher department assignment.') };
   }
 }
 
@@ -1088,8 +1112,8 @@ export async function assignSubjectToDepartment(
 
     revalidateDepartmentPaths(tenantSlug);
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err?.message || 'Failed to update subject department link.' };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err, 'Failed to update subject department link.') };
   }
 }
 
@@ -1208,8 +1232,8 @@ export async function deleteDepartment(
 
     revalidateDepartmentPaths(tenantSlug);
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err?.message || 'Failed to delete department.' };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err, 'Failed to delete department.') };
   }
 }
 
@@ -1236,10 +1260,10 @@ export async function getDepartmentTeachers(
          ORDER BY first_name, last_name`,
         [tenantId]
       );
-      const formatted = res.rows.map((t: any) => ({
-        id: t.id,
-        name: `${t.first_name} ${t.last_name}`.trim(),
-        email: t.email,
+      const formatted = res.rows.map((t: Record<string, unknown>) => ({
+        id: String(t.id),
+        name: `${String(t.first_name ?? '')} ${String(t.last_name ?? '')}`.trim(),
+        email: typeof t.email === 'string' ? t.email : '',
       }));
       return { success: true, data: formatted };
     }
@@ -1253,14 +1277,14 @@ export async function getDepartmentTeachers(
     if (error) throw error;
     return {
       success: true,
-      data: ((data || []) as any[]).map((t) => ({
-        id: t.id,
-        name: `${t.first_name} ${t.last_name}`.trim(),
-        email: t.email,
+      data: ((data || []) as Record<string, unknown>[]).map((t) => ({
+        id: String(t.id),
+        name: `${String(t.first_name ?? '')} ${String(t.last_name ?? '')}`.trim(),
+        email: typeof t.email === 'string' ? t.email : '',
       })),
     };
-  } catch (err: any) {
-    return { success: false, data: [], error: err?.message || 'Failed to load teachers.' };
+  } catch (err: unknown) {
+    return { success: false, data: [], error: getErrorMessage(err, 'Failed to load teachers.') };
   }
 }
 
@@ -1294,7 +1318,11 @@ export async function getParentDepartments(
       const res = await pool.query(query, params);
       return {
         success: true,
-        data: res.rows.map((r: any) => ({ id: r.id, name: r.name, code: r.code ?? '' })),
+        data: res.rows.map((r: Record<string, unknown>) => ({
+          id: String(r.id),
+          name: String(r.name ?? ''),
+          code: typeof r.code === 'string' ? r.code : '',
+        })),
       };
     }
 
@@ -1317,9 +1345,13 @@ export async function getParentDepartments(
     if (error) throw error;
     return {
       success: true,
-      data: ((data || []) as any[]).map((r) => ({ id: r.id, name: r.name, code: r.code ?? '' })),
+      data: ((data || []) as unknown as Record<string, unknown>[]).map((r) => ({
+        id: String(r.id),
+        name: String(r.name ?? ''),
+        code: typeof r.code === 'string' ? r.code : '',
+      })),
     };
-  } catch (err: any) {
-    return { success: false, data: [], error: err?.message || 'Failed to load parent departments.' };
+  } catch (err: unknown) {
+    return { success: false, data: [], error: getErrorMessage(err, 'Failed to load parent departments.') };
   }
 }

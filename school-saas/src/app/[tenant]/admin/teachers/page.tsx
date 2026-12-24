@@ -52,21 +52,45 @@ export default async function TeachersPage({ params }: { params: Promise<{ tenan
     .eq('tenant_id', tenantId)
     .order('name', { ascending: true });
 
-  const departments: Department[] = (departmentsRaw || []).map((d: any) => ({
+  interface RawDepartmentRow {
+    id: string;
+    name: string;
+  }
+
+  interface RawTeacherAssignment {
+    subjects: { name: string } | { name: string }[] | null;
+  }
+
+  interface RawTeacherRow {
+    id: string;
+    first_name: string;
+    last_name: string;
+    employee_id: string | null;
+    email: string | null;
+    phone: string | null;
+    qualification: string | null;
+    is_active: boolean;
+    date_of_joining: string | null;
+    departments: { name: string } | { name: string }[] | null;
+    teacher_assignments: RawTeacherAssignment[] | null;
+  }
+
+  const departments: Department[] = ((departmentsRaw || []) as RawDepartmentRow[]).map((d) => ({
     id: d.id,
     name: d.name,
   }));
 
   // 4. Format the data for the client component
-  const teachers: Teacher[] = (teachersData || []).map((t: any) => {
-    const departmentName = t.departments?.name || 'Unassigned';
-    
+  const teachers: Teacher[] = ((teachersData || []) as RawTeacherRow[]).map((t) => {
+    const dept = Array.isArray(t.departments) ? t.departments[0] : t.departments;
+    const departmentName = dept?.name || 'Unassigned';
+
     // Extract unique subjects assigned to the teacher
     const assignments = Array.isArray(t.teacher_assignments) ? t.teacher_assignments : [];
     const rawSubjects = assignments
-      .map((a: any) => Array.isArray(a.subjects) ? a.subjects[0]?.name : a.subjects?.name)
-      .filter(Boolean);
-    const subjects = [...new Set(rawSubjects)] as string[];
+      .map((a) => (Array.isArray(a.subjects) ? a.subjects[0]?.name : a.subjects?.name))
+      .filter((name): name is string => Boolean(name));
+    const subjects = [...new Set(rawSubjects)];
 
     return {
       id: t.id,

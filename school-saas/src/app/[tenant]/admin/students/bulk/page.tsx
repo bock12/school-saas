@@ -14,14 +14,14 @@ export default function BulkOperationsPage() {
       </div>
 
       <div className="glass-card p-1 flex gap-1 w-fit">
-        {[
+        {([
           { id: 'import', label: 'Bulk Import CSV' },
           { id: 'export', label: 'Export Batches' },
           { id: 'ids', label: 'Bulk ID Cards Generation' }
-        ].map((op) => (
+        ] as const).map((op) => (
           <button
             key={op.id}
-            onClick={() => setSelectedOperation(op.id as any)}
+            onClick={() => setSelectedOperation(op.id)}
             className={`px-4 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all ${
               selectedOperation === op.id
                 ? 'bg-[hsl(var(--accent)/0.12)] text-[hsl(var(--accent))] border border-[hsl(var(--accent)/0.1)]'
@@ -110,7 +110,7 @@ export default function BulkOperationsPage() {
               <ClipboardCheck className="w-4 h-4 text-emerald-400 flex-shrink-0" />
               <div>
                 <p className="font-semibold text-[hsl(var(--text-primary))]">Status Mapping</p>
-                <p className="text-[10px] text-[hsl(var(--text-tertiary))]">By default, imported candidates are placed into "Admission Application" status.</p>
+                <p className="text-[10px] text-[hsl(var(--text-tertiary))]">By default, imported candidates are placed into &quot;Admission Application&quot; status.</p>
               </div>
             </div>
           </div>

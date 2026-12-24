@@ -82,7 +82,13 @@ export default function GradingSystemsPage() {
   }, [tenant]);
 
   useEffect(() => {
-    loadData();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadData();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadData]);
 
   const activeScheme = schemes.find(s => s.id === activeId) || schemes[0] || null;

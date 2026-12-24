@@ -159,7 +159,13 @@ export default function AcademicTermsPage() {
   }, [tenant, selectedYearFilter]);
 
   useEffect(() => {
-    loadData();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadData();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadData]);
 
   const filteredTerms = useMemo(() => {

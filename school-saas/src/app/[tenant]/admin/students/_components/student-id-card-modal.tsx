@@ -105,6 +105,34 @@ export function StudentIdCardModal({
   const avatarBg = student.gender === 'female' ? '#6d1b7b' : '#0d3b6e';
 
   const handlePrint = () => {
+    const escapeHtml = (value: string | null | undefined): string =>
+      String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    const safeAvatarUrl =
+      student.avatar_url &&
+      (student.avatar_url.startsWith('https://') ||
+        student.avatar_url.startsWith('http://') ||
+        student.avatar_url.startsWith('data:image/') ||
+        student.avatar_url.startsWith('/'))
+        ? student.avatar_url
+        : null;
+
+    const safeFullName = escapeHtml(fullName);
+    const safeOrgName = escapeHtml(orgName);
+    const safeClassLabel = escapeHtml(classLabel);
+    const safeClassName = escapeHtml(student.className ?? 'Unassigned');
+    const safeAdmission = escapeHtml(student.admission_number ?? '—');
+    const safeGuardian = escapeHtml(student.guardian_name ?? '—');
+    const safeGuardianPhone = escapeHtml(student.guardian_phone ?? '—');
+    const safeEmail = escapeHtml(student.email ?? '—');
+    const safeInitials = escapeHtml(initials);
+    const safeAdmitted = escapeHtml(admittedDate);
+    const safeExpire = escapeHtml(expireDate);
+
     const printWindow = window.open('', '_blank', 'width=600,height=900');
     if (!printWindow) return;
 
@@ -112,7 +140,7 @@ export function StudentIdCardModal({
 <!DOCTYPE html>
 <html>
 <head>
-  <title>Student ID Card — ${fullName}</title>
+  <title>Student ID Card — ${safeFullName}</title>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&display=swap');
     @page { size: 85.6mm 54mm portrait; margin: 0; }
@@ -158,7 +186,7 @@ export function StudentIdCardModal({
   <!-- FRONT -->
   <div class="card front">
     <div class="front-top">
-      <div class="org-name">${orgName}</div>
+      <div class="org-name">${safeOrgName}</div>
       <div class="slogan">Student Identity Card</div>
     </div>
     <div class="wave-container">
@@ -171,19 +199,19 @@ export function StudentIdCardModal({
         <path d="M0,16 Q40,2 80,16 Q120,30 160,16 L160,20 Q120,34 80,20 Q40,6 0,20 Z" fill="url(#gw3)"/>
       </svg>
       <div class="avatar-ring">
-        ${student.avatar_url ? `<img src="${student.avatar_url}" alt="Photo" />` : initials}
+        ${safeAvatarUrl ? `<img src="${escapeHtml(safeAvatarUrl)}" alt="Photo" />` : safeInitials}
       </div>
     </div>
     <div class="front-bottom">
-      <div class="full-name">${fullName}</div>
-      <div class="designation">${classLabel}</div>
+      <div class="full-name">${safeFullName}</div>
+      <div class="designation">${safeClassLabel}</div>
       <div class="details-grid">
-        <div class="detail-row"><span class="detail-label">Adm No</span><span class="detail-value">: ${student.admission_number}</span></div>
-        <div class="detail-row"><span class="detail-label">Class</span><span class="detail-value">: ${student.className}</span></div>
-        <div class="detail-row"><span class="detail-label">Guardian</span><span class="detail-value">: ${student.guardian_name ?? '—'}</span></div>
-        <div class="detail-row"><span class="detail-label">Phone</span><span class="detail-value">: ${student.guardian_phone ?? '—'}</span></div>
-        <div class="detail-row"><span class="detail-label">Email</span><span class="detail-value">: ${student.email ?? '—'}</span></div>
-        <div class="detail-row"><span class="detail-label">Expire</span><span class="detail-value">: ${expireDate}</span></div>
+        <div class="detail-row"><span class="detail-label">Adm No</span><span class="detail-value">: ${safeAdmission}</span></div>
+        <div class="detail-row"><span class="detail-label">Class</span><span class="detail-value">: ${safeClassName}</span></div>
+        <div class="detail-row"><span class="detail-label">Guardian</span><span class="detail-value">: ${safeGuardian}</span></div>
+        <div class="detail-row"><span class="detail-label">Phone</span><span class="detail-value">: ${safeGuardianPhone}</span></div>
+        <div class="detail-row"><span class="detail-label">Email</span><span class="detail-value">: ${safeEmail}</span></div>
+        <div class="detail-row"><span class="detail-label">Expire</span><span class="detail-value">: ${safeExpire}</span></div>
       </div>
     </div>
   </div>
@@ -202,18 +230,18 @@ export function StudentIdCardModal({
       </svg>
     </div>
     <div class="back-content">
-      <div class="terms-text">This card is property of ${orgName}. If found, please return to school administration. This card must be worn visibly at all times on school premises.</div>
+      <div class="terms-text">This card is property of ${safeOrgName}. If found, please return to school administration. This card must be worn visibly at all times on school premises.</div>
       <div class="info-grid">
-        <span class="info-label">Admitted</span><span class="info-value">: ${admittedDate}</span>
-        <span class="info-label">Expire</span><span class="info-value">: ${expireDate}</span>
-        <span class="info-label">Guardian</span><span class="info-value">: ${student.guardian_name ?? '—'}</span>
-        <span class="info-label">Contact</span><span class="info-value">: ${student.guardian_phone ?? '—'}</span>
+        <span class="info-label">Admitted</span><span class="info-value">: ${safeAdmitted}</span>
+        <span class="info-label">Expire</span><span class="info-value">: ${safeExpire}</span>
+        <span class="info-label">Guardian</span><span class="info-value">: ${safeGuardian}</span>
+        <span class="info-label">Contact</span><span class="info-value">: ${safeGuardianPhone}</span>
       </div>
       <div class="back-signature">
         <div>
-          <div class="sig-text">${fullName}</div>
-          <div class="sig-name">${fullName}</div>
-          <div class="sig-title">Student — ${student.className}</div>
+          <div class="sig-text">${safeFullName}</div>
+          <div class="sig-name">${safeFullName}</div>
+          <div class="sig-title">Student — ${safeClassName}</div>
         </div>
         <div class="qr-block">
           <svg width="30" height="30" viewBox="0 0 7 7" xmlns="http://www.w3.org/2000/svg">
@@ -232,7 +260,7 @@ export function StudentIdCardModal({
       </div>
     </div>
     <div class="back-footer">
-      <div><div class="footer-org">${orgName}</div><div class="footer-slogan">Student Identity Card</div></div>
+      <div><div class="footer-org">${safeOrgName}</div><div class="footer-slogan">Student Identity Card</div></div>
     </div>
   </div>
 </div>

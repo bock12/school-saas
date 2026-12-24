@@ -24,10 +24,30 @@ export interface BursaryRecord {
   transactionId?: string;
 }
 
+export interface BursaryFeeItem {
+  id: string;
+  name: string;
+  amount: number;
+}
+
+export interface BursarySettings {
+  bankName?: string;
+  accountName?: string;
+  accountNumber?: string;
+  mobileProviders?: string;
+  merchantCode?: string;
+  mobileAccountName?: string;
+  ussdCode?: string;
+  cashBranch?: string;
+  currency?: string;
+  feeItems?: BursaryFeeItem[];
+  [key: string]: unknown;
+}
+
 interface BursaryClientProps {
   serverRecords: BursaryRecord[];
   tenantSlug: string;
-  bursarySettings?: any;
+  bursarySettings?: BursarySettings | null;
 }
 
 export default function BursaryClient({ serverRecords, tenantSlug, bursarySettings }: BursaryClientProps) {
@@ -76,7 +96,7 @@ export default function BursaryClient({ serverRecords, tenantSlug, bursarySettin
   const [isSavingSettings, setIsSavingSettings] = useState(false);
 
   // Dynamic Fee calculation helper
-  const feeAmount = (bursaryForm.feeItems || []).reduce((sum: number, item: any) => sum + (Number(item.amount) || 0), 0);
+  const feeAmount = (bursaryForm.feeItems || []).reduce((sum: number, item: BursaryFeeItem) => sum + (Number(item.amount) || 0), 0);
   const currency = bursaryForm.currency || 'SLE';
 
   // Statistics
@@ -539,7 +559,7 @@ export default function BursaryClient({ serverRecords, tenantSlug, bursarySettin
                   </div>
 
                   <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
-                    {(bursaryForm.feeItems || []).map((item: any, index: number) => (
+                    {(bursaryForm.feeItems || []).map((item: BursaryFeeItem, index: number) => (
                       <div key={item.id || index} className="flex items-center gap-3 p-2.5 rounded-lg bg-[hsl(var(--bg-primary))] border border-[hsl(var(--border))]">
                         <input
                           type="text"
@@ -569,7 +589,7 @@ export default function BursaryClient({ serverRecords, tenantSlug, bursarySettin
                         <button
                           type="button"
                           onClick={() => {
-                            const updated = (bursaryForm.feeItems || []).filter((_: any, i: number) => i !== index);
+                            const updated = (bursaryForm.feeItems || []).filter((_: BursaryFeeItem, i: number) => i !== index);
                             setBursaryForm({ ...bursaryForm, feeItems: updated });
                           }}
                           className="p-1.5 text-red-400 hover:text-red-300 hover:bg-red-500/10 rounded transition-colors"
@@ -821,7 +841,7 @@ export default function BursaryClient({ serverRecords, tenantSlug, bursarySettin
             <div className="space-y-2 text-xs">
               <h4 className="font-bold text-[hsl(var(--text-primary))] uppercase text-[11px]">Itemized Fee Settlement</h4>
               <div className="border border-[hsl(var(--border))] rounded-xl overflow-hidden divide-y divide-[hsl(var(--border))]">
-                {(bursaryForm.feeItems || defaultFeeItems).map((item: any, idx: number) => (
+                {(bursaryForm.feeItems || defaultFeeItems).map((item: BursaryFeeItem, idx: number) => (
                   <div key={idx} className="flex justify-between p-2.5 bg-[hsl(var(--bg-tertiary))]">
                     <span>{item.name}</span>
                     <span className="font-mono font-bold">{currency} {(Number(item.amount) || 0).toLocaleString()}</span>

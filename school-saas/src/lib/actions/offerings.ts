@@ -6,6 +6,16 @@ import { getPgPool } from '@/lib/db/pg-fallback';
 import { assertTenantOwnedRecords } from './tenant-owned-records';
 import { revalidatePath } from 'next/cache';
 
+function getErrorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : 'Unexpected error occurred.';
+}
+
+function getErrorCode(err: unknown): string | undefined {
+  return typeof err === 'object' && err !== null && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+    ? (err as { code: string }).code
+    : undefined;
+}
+
 // ─────────────────────────────────────────────────────────────
 // Types
 // ─────────────────────────────────────────────────────────────
@@ -214,9 +224,9 @@ export async function getSubjectOfferings(
 
     const { data, error } = await query;
     if (error) throw error;
-    return { success: true, data: (data || []) as any };
-  } catch (err: any) {
-    return { success: false, data: [], error: err.message };
+    return { success: true, data: (data || []) as unknown as SubjectOfferingRecord[] };
+  } catch (err: unknown) {
+    return { success: false, data: [], error: getErrorMessage(err) };
   }
     }
   );
@@ -372,11 +382,11 @@ export async function createSubjectOffering(
     revalidatePath(`/${tenantSlug}/admin/academics/subjects`);
     revalidatePath(`/${tenantSlug}/admin/academics/offerings`);
     return { success: true, overloaded: isOverloaded };
-  } catch (err: any) {
-    if (err.code === '23505') {
+  } catch (err: unknown) {
+    if (getErrorCode(err) === '23505') {
       return { success: false, error: 'This subject is already assigned to this class for the selected year/term.' };
     }
-    return { success: false, error: err.message };
+    return { success: false, error: getErrorMessage(err) };
   }
     }
   );
@@ -506,8 +516,8 @@ export async function updateSubjectOffering(
     revalidatePath(`/${tenantSlug}/admin/academics/teacher-allocation`);
     revalidatePath(`/${tenantSlug}/admin/academics/offerings`);
     return { success: true, overloaded: isOverloaded };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
     }
   );
@@ -555,8 +565,8 @@ export async function deleteSubjectOffering(
 
     revalidatePath(`/${tenantSlug}/admin/academics/teacher-allocation`);
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
     }
   );
@@ -605,8 +615,8 @@ export async function getTeacherWorkload(
         offering_count: parseInt(res.rows[0].offering_count),
       }
     };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
     }
   );
@@ -738,8 +748,8 @@ export async function getAllocationMatrix(
     });
 
     return { success: true, data: matrixRows, sections };
-  } catch (err: any) {
-    return { success: false, data: [], sections: [], error: err.message };
+  } catch (err: unknown) {
+    return { success: false, data: [], sections: [], error: getErrorMessage(err) };
   }
     }
   );
@@ -783,8 +793,8 @@ export async function getTeacherQualifications(
     );
 
     return { success: true, data: res.rows };
-  } catch (err: any) {
-    return { success: false, data: [], error: err.message };
+  } catch (err: unknown) {
+    return { success: false, data: [], error: getErrorMessage(err) };
   }
     }
   );
@@ -831,8 +841,8 @@ export async function upsertTeacherQualification(
     );
 
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
     }
   );
@@ -882,8 +892,8 @@ export async function getUnassignedSubjects(
     );
 
     return { success: true, data: res.rows };
-  } catch (err: any) {
-    return { success: false, data: [], error: err.message };
+  } catch (err: unknown) {
+    return { success: false, data: [], error: getErrorMessage(err) };
   }
     }
   );
@@ -955,8 +965,8 @@ export async function generateTermOfferingsFromYear(
 
     revalidatePath(`/${tenantSlug}/admin/academics/offerings`);
     return { success: true, count: res.rowCount ?? 0 };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
     }
   );
@@ -1030,8 +1040,8 @@ export async function getTermOfferings(
     );
 
     return { success: true, data: res.rows };
-  } catch (err: any) {
-    return { success: false, data: [], error: err.message };
+  } catch (err: unknown) {
+    return { success: false, data: [], error: getErrorMessage(err) };
   }
     }
   );
@@ -1159,8 +1169,8 @@ export async function updateTermOffering(
 
     revalidatePath(`/${tenantSlug}/admin/academics/offerings`);
     return { success: true, overloaded: isOverloaded };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
     }
   );
@@ -1219,8 +1229,8 @@ export async function getTeacherTermWorkloadDetailed(
         is_overloaded: row.is_overloaded ?? false,
       }
     };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
     }
   );

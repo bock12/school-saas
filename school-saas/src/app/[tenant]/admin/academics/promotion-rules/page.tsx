@@ -28,7 +28,13 @@ export default function PromotionRulesPage() {
   }, [tenantSlug]);
 
   useEffect(() => {
-    void loadPolicies();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadPolicies();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadPolicies]);
 
   return (

@@ -28,7 +28,13 @@ export default function ExamPromotionReadinessPage() {
   }, [tenantSlug]);
 
   useEffect(() => {
-    void loadApprovals();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadApprovals();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadApprovals]);
 
   const approvedCount = approvals.filter((a) => a.status === 'Approved').length;

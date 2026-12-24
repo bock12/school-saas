@@ -89,7 +89,7 @@ function OutcomeRow({
             />
           </div>
           <div className="col-span-2 space-y-1">
-            <label className="text-[10px] font-bold text-[hsl(var(--text-tertiary))] uppercase">Bloom's Level</label>
+            <label className="text-[10px] font-bold text-[hsl(var(--text-tertiary))] uppercase">Bloom&apos;s Level</label>
             <select
               value={form.cognitive_level}
               onChange={e => setForm(p => ({ ...p, cognitive_level: e.target.value }))}
@@ -193,7 +193,7 @@ function AddOutcomeForm({
           onChange={e => setForm(p => ({ ...p, cognitive_level: e.target.value }))}
           className="col-span-2 h-8 px-3 rounded-xl bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
         >
-          <option value="">Bloom's level (optional)</option>
+          <option value="">Bloom&apos;s level (optional)</option>
           {BLOOM_LEVELS.map(b => <option key={b.value} value={b.value}>{b.label}</option>)}
         </select>
       </div>
@@ -657,7 +657,15 @@ export default function CurriculumEditorPage() {
     setLoading(false);
   }, [tenant, versionId]);
 
-  useEffect(() => { loadData(); }, [loadData]);
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadData();
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadData]);
 
   const isLocked = version?.status === 'published' || version?.status === 'archived';
 
@@ -924,7 +932,7 @@ export default function CurriculumEditorPage() {
       {!isLocked && topics.length === 0 && (
         <div className="flex items-start gap-3 px-4 py-3.5 rounded-2xl bg-[hsl(var(--accent)/0.05)] border border-[hsl(var(--accent)/0.15)] text-xs text-[hsl(var(--text-secondary))]">
           <Lightbulb className="w-4 h-4 text-[hsl(var(--accent))] flex-shrink-0 mt-0.5" />
-          <span>Start by adding <strong className="text-[hsl(var(--text-primary))]">topics/chapters</strong> to structure your syllabus. Each topic can have subtopics and learning outcomes aligned to Bloom's taxonomy. Once published, AI lesson plans will draw from this structure.</span>
+          <span>Start by adding <strong className="text-[hsl(var(--text-primary))]">topics/chapters</strong> to structure your syllabus. Each topic can have subtopics and learning outcomes aligned to Bloom&apos;s taxonomy. Once published, AI lesson plans will draw from this structure.</span>
         </div>
       )}
 

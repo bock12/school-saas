@@ -96,7 +96,13 @@ export default function AcademicsDashboardPage() {
   }, [tenant]);
 
   useEffect(() => {
-    loadData();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadData();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadData]);
 
   // Keep unassigned count and hub stats synced when user changes academic session

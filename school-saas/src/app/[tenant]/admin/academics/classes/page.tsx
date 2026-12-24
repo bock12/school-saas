@@ -80,7 +80,13 @@ export default function ClassesPage() {
   }, [tenant]);
 
   useEffect(() => {
-    loadData();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadData();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadData]);
 
   const filtered = classes.filter(c => {

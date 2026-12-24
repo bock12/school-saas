@@ -148,7 +148,7 @@ export async function bursaryRejectPaymentReceipt(
 
 export async function updateBursarySettingsAction(
   tenantSlug: string,
-  settings: Record<string, any>
+  settings: Record<string, unknown>
 ) {
   const authorization = await requireServerActionAuthorization({
     permission: 'finance.invoices.manage',

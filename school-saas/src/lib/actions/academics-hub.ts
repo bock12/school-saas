@@ -1093,7 +1093,7 @@ export async function getAssessmentRules(
 
   try {
     let hasVersioningCols = true;
-    let rulesRows: Record<string, any>[] = [];
+    let rulesRows: Record<string, unknown>[] = [];
 
     try {
       const rulesRes = await pool.query(
@@ -1232,40 +1232,41 @@ export async function getAssessmentRules(
     return {
       success: true,
       data: rulesRows.map((r) => {
+        const ruleId = String(r.id);
         const baseRule = {
-          id: r.id,
-          name: r.name,
-          description: r.description || null,
-          academic_year_id: r.academic_year_id || null,
-          academic_year_name: r.academic_year_name || null,
-          term_id: r.term_id || null,
-          term_name: r.term_name || null,
+          id: ruleId,
+          name: String(r.name ?? ''),
+          description: r.description ? String(r.description) : null,
+          academic_year_id: r.academic_year_id ? String(r.academic_year_id) : null,
+          academic_year_name: r.academic_year_name ? String(r.academic_year_name) : null,
+          term_id: r.term_id ? String(r.term_id) : null,
+          term_name: r.term_name ? String(r.term_name) : null,
           assignments_weight: Number(r.assignments_weight) || 0,
           project_weight: Number(r.project_weight) || 0,
           ca_weight: Number(r.ca_weight) || 0,
           final_exam_weight: Number(r.final_exam_weight) || 0,
           pass_mark: Number(r.pass_mark) || 50,
           applicable_class_levels: Array.isArray(r.applicable_class_levels)
-            ? r.applicable_class_levels
+            ? r.applicable_class_levels.map(String)
             : [],
           applicable_subject_names: Array.isArray(r.applicable_subject_names)
-            ? r.applicable_subject_names
+            ? r.applicable_subject_names.map(String)
             : [],
           version: Number(r.version) || 1,
-          parent_rule_id: r.parent_rule_id || null,
+          parent_rule_id: r.parent_rule_id ? String(r.parent_rule_id) : null,
           is_locked: Boolean(r.is_locked),
-          recorded_marks_count: marksCountByRule.get(r.id) || 0,
+          recorded_marks_count: marksCountByRule.get(ruleId) || 0,
           is_default: Boolean(r.is_default),
           is_active: Boolean(r.is_active),
           updated_at:
             r.updated_at instanceof Date ? r.updated_at.toISOString() : String(r.updated_at),
         };
-        const ruleComponents = componentsByRule.get(r.id);
+        const ruleComponents = componentsByRule.get(ruleId);
         const finalComponents =
           ruleComponents && ruleComponents.length > 0
             ? ruleComponents
             : synthesizeComponentsFromLegacyRule(baseRule);
-        const cassMappings = mappingsByRule.get(r.id) || [];
+        const cassMappings = mappingsByRule.get(ruleId) || [];
         const cassCheck = validateCassMapping(finalComponents, cassMappings);
 
         return {

@@ -59,11 +59,23 @@ export default function ApprovalWorkflowPage() {
   };
 
   useEffect(() => {
-    fetchSessions();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void fetchSessions();
+    });
+    return () => {
+      active = false;
+    };
   }, [tenant]);
 
   useEffect(() => {
-    fetchApprovals();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void fetchApprovals();
+    });
+    return () => {
+      active = false;
+    };
   }, [selectedSession, tenant]);
 
   const handleApprove = async (id: string, role: 'hod' | 'principal') => {

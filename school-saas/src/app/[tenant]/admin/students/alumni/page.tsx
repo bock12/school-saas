@@ -72,8 +72,14 @@ export default function AlumniPage() {
     [tenantSlug],
   );
 
+  const [renderedAt] = useState(() => Date.now());
+
   useEffect(() => {
-    void loadOverview(false);
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) void loadOverview(false);
+    });
+    return () => { active = false; };
   }, [loadOverview]);
 
   const handleFeedback = useCallback((type: 'success' | 'error', message: string) => {
@@ -89,7 +95,7 @@ export default function AlumniPage() {
       if (ev.status === 'published') return true;
       if (ev.status === 'draft') {
         const starts = new Date(ev.starts_at).getTime();
-        return !Number.isNaN(starts) && starts >= Date.now();
+        return !Number.isNaN(starts) && starts >= renderedAt;
       }
       return false;
     }).length;
@@ -101,7 +107,7 @@ export default function AlumniPage() {
       publishedOrUpcomingEvents,
       donationsByCurrency,
     };
-  }, [data]);
+  }, [data, renderedAt]);
 
   const tabs: Array<{
     id: AlumniTab;

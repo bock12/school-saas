@@ -597,7 +597,7 @@ export async function createTransferRecord(
   try {
     await client.query('BEGIN');
 
-    let studentId = payload.studentId && UUID_PATTERN.test(payload.studentId) ? payload.studentId : null;
+    const studentId = payload.studentId && UUID_PATTERN.test(payload.studentId) ? payload.studentId : null;
     let studentName = payload.studentName?.trim() || '';
     let studentCode = payload.studentCode?.trim() || null;
     let gender = normalizeGender(payload.gender);

@@ -102,7 +102,13 @@ export default function SubjectOfferingsDirectoryPage() {
   }, [tenant, selectedYear, selectedTerm]);
 
   useEffect(() => {
-    loadOfferings();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadOfferings();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadOfferings]);
 
   // Handle batch generate term offerings
@@ -634,7 +640,7 @@ export default function SubjectOfferingsDirectoryPage() {
                 <label className="text-xs font-bold text-[hsl(var(--text-secondary))]">Timetable Execution Status</label>
                 <select
                   value={editingTermOffering.timetable_status}
-                  onChange={e => setEditingTermOffering(p => p ? { ...p, timetable_status: e.target.value as any } : null)}
+                  onChange={e => setEditingTermOffering(p => p ? { ...p, timetable_status: e.target.value as 'draft' | 'scheduled' | 'active' } : null)}
                   className="w-full h-10 px-3 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-primary))]"
                 >
                   <option value="scheduled">Scheduled (In Timetable)</option>

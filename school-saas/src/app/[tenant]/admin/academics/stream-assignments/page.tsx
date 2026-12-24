@@ -95,7 +95,7 @@ export default function StudentStreamAssignmentsPage() {
     const res = await getStudentStreamAssignments(tenant, {
       academic_year_id: selectedYear,
       stream_id: streamFilter || undefined,
-      elective_status: (electiveFilter as any) || undefined,
+      elective_status: (electiveFilter || undefined) as 'not_started' | 'submitted' | 'approved' | 'locked' | undefined,
       search: search || undefined,
     });
 
@@ -109,7 +109,13 @@ export default function StudentStreamAssignmentsPage() {
   }, [tenant, selectedYear, streamFilter, electiveFilter, search]);
 
   useEffect(() => {
-    loadAssignments();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadAssignments();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadAssignments]);
 
   // 3. Handle Single Assignment Save

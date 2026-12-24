@@ -110,15 +110,52 @@ export function IdCardModal({
   const joinDate = today.toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' });
   const expireDate = new Date(today.getFullYear() + 1, today.getMonth(), today.getDate()).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' });
 
+  const escapeHtml = (value: unknown): string =>
+    String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
+  const safeAvatarUrl = (url: string | null | undefined): string | null => {
+    if (!url) return null;
+    const trimmed = url.trim();
+    if (
+      trimmed.startsWith('https://') ||
+      trimmed.startsWith('http://') ||
+      trimmed.startsWith('data:image/') ||
+      trimmed.startsWith('/')
+    ) {
+      return escapeHtml(trimmed);
+    }
+    return null;
+  };
+
   const handlePrint = () => {
     const printWindow = window.open('', '_blank', 'width=600,height=900');
     if (!printWindow) return;
+
+    const safeOrgName = escapeHtml(orgName);
+    const safeFullName = escapeHtml(staff.full_name ?? 'Staff Member');
+    const safeSignatureName = escapeHtml(staff.full_name ?? '');
+    const safeJobTitle = escapeHtml(staff.job_title ?? staff.department ?? 'Staff');
+    const safeSigTitle = escapeHtml(staff.job_title ?? 'Staff');
+    const safeStaffId = escapeHtml(staff.staff_id ?? 'N/A');
+    const safeDept = escapeHtml(staff.department ?? '—');
+    const safePhone = escapeHtml(staff.phone ?? '—');
+    const safeEmail = escapeHtml(staff.email ?? '—');
+    const safeSchoolName = escapeHtml(staff.schoolName);
+    const safeJoinDate = escapeHtml(joinDate);
+    const safeExpireDate = escapeHtml(expireDate);
+    const safeInitials = escapeHtml(initials);
+    const safeAvatar = safeAvatarUrl(staff.avatar_url);
 
     printWindow.document.write(`
 <!DOCTYPE html>
 <html>
 <head>
-  <title>Staff ID Card — ${staff.full_name}</title>
+  <title>Staff ID Card — ${safeFullName}</title>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&display=swap');
     @page { size: 85.6mm 54mm portrait; margin: 0; }
@@ -170,7 +207,7 @@ export function IdCardModal({
   <!-- FRONT -->
   <div class="card front">
     <div class="front-top">
-      <div class="org-name">${orgName}</div>
+      <div class="org-name">${safeOrgName}</div>
       <div class="slogan">Student Excellence</div>
     </div>
     <div class="wave-container">
@@ -183,19 +220,19 @@ export function IdCardModal({
         <path d="M0,16 Q40,2 80,16 Q120,30 160,16 L160,20 Q120,34 80,20 Q40,6 0,20 Z" fill="url(#gw)"/>
       </svg>
       <div class="avatar-ring">
-        ${staff.avatar_url ? `<img src="${staff.avatar_url}" alt="Photo" />` : initials}
+        ${safeAvatar ? `<img src="${safeAvatar}" alt="Photo" />` : safeInitials}
       </div>
     </div>
     <div class="front-bottom">
-      <div class="full-name">${staff.full_name ?? 'Staff Member'}</div>
-      <div class="designation">${staff.job_title ?? staff.department ?? 'Staff'}</div>
+      <div class="full-name">${safeFullName}</div>
+      <div class="designation">${safeJobTitle}</div>
       <div class="details-grid">
-        <div class="detail-row"><span class="detail-label">ID No</span><span class="detail-value">: ${staff.staff_id ?? 'N/A'}</span></div>
-        <div class="detail-row"><span class="detail-label">Dept</span><span class="detail-value">: ${staff.department ?? '—'}</span></div>
-        <div class="detail-row"><span class="detail-label">Phone</span><span class="detail-value">: ${staff.phone ?? '—'}</span></div>
-        <div class="detail-row"><span class="detail-label">Email</span><span class="detail-value">: ${staff.email ?? '—'}</span></div>
-        <div class="detail-row"><span class="detail-label">School</span><span class="detail-value">: ${staff.schoolName}</span></div>
-        <div class="detail-row"><span class="detail-label">Join</span><span class="detail-value">: ${joinDate}</span></div>
+        <div class="detail-row"><span class="detail-label">ID No</span><span class="detail-value">: ${safeStaffId}</span></div>
+        <div class="detail-row"><span class="detail-label">Dept</span><span class="detail-value">: ${safeDept}</span></div>
+        <div class="detail-row"><span class="detail-label">Phone</span><span class="detail-value">: ${safePhone}</span></div>
+        <div class="detail-row"><span class="detail-label">Email</span><span class="detail-value">: ${safeEmail}</span></div>
+        <div class="detail-row"><span class="detail-label">School</span><span class="detail-value">: ${safeSchoolName}</span></div>
+        <div class="detail-row"><span class="detail-label">Join</span><span class="detail-value">: ${safeJoinDate}</span></div>
       </div>
     </div>
   </div>
@@ -215,18 +252,18 @@ export function IdCardModal({
     </div>
     <div class="back-content">
       <div class="terms-title">Terms and Conditions</div>
-      <div class="terms-text">This card is property of ${orgName}. If found, please return to the school administration. Misuse of this card may result in disciplinary action.</div>
+      <div class="terms-text">This card is property of ${safeOrgName}. If found, please return to the school administration. Misuse of this card may result in disciplinary action.</div>
       <div class="info-grid">
-        <span class="info-label">Joined</span><span class="info-value">: ${joinDate}</span>
-        <span class="info-label">Expire</span><span class="info-value">: ${expireDate}</span>
-        <span class="info-label">Phone</span><span class="info-value">: ${staff.phone ?? '—'}</span>
-        <span class="info-label">Mail</span><span class="info-value">: ${staff.email ?? '—'}</span>
+        <span class="info-label">Joined</span><span class="info-value">: ${safeJoinDate}</span>
+        <span class="info-label">Expire</span><span class="info-value">: ${safeExpireDate}</span>
+        <span class="info-label">Phone</span><span class="info-value">: ${safePhone}</span>
+        <span class="info-label">Mail</span><span class="info-value">: ${safeEmail}</span>
       </div>
       <div class="back-signature">
         <div class="sig-block">
-          <div class="sig-text">${staff.full_name ?? ''}</div>
-          <div class="sig-name">${staff.full_name ?? 'Staff Member'}</div>
-          <div class="sig-title">${staff.job_title ?? 'Staff'}</div>
+          <div class="sig-text">${safeSignatureName}</div>
+          <div class="sig-name">${safeFullName}</div>
+          <div class="sig-title">${safeSigTitle}</div>
         </div>
         <div class="qr-block">
           <svg width="30" height="30" viewBox="0 0 7 7" xmlns="http://www.w3.org/2000/svg">
@@ -245,7 +282,7 @@ export function IdCardModal({
       </div>
     </div>
     <div class="back-footer">
-      <div><div class="footer-org">${orgName}</div><div class="footer-slogan">Excellence in Education</div></div>
+      <div><div class="footer-org">${safeOrgName}</div><div class="footer-slogan">Excellence in Education</div></div>
     </div>
   </div>
 </div>

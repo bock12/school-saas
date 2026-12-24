@@ -79,7 +79,13 @@ export default function ExaminationsListPage() {
   }, [tenant]);
 
   useEffect(() => {
-    fetchData();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void fetchData();
+    });
+    return () => {
+      active = false;
+    };
   }, [fetchData]);
 
   const activeSchemes = schemes.filter((s) => s.is_active);

@@ -23,6 +23,21 @@ import {
 import { format } from 'date-fns';
 import { isSafeDocumentUrl } from '../../../students/applications/_components/pipeline-utils';
 
+interface ApplicantDocument {
+  name?: string;
+  type?: string;
+  url?: string;
+}
+
+interface SubjectEntry {
+  name?: string;
+  subject?: string;
+  grade?: string | number;
+  score?: string | number;
+  details?: string;
+  qualification?: string;
+}
+
 interface ApplicantData {
   id: string;
   first_name: string;
@@ -49,7 +64,7 @@ interface ApplicantData {
   assessment_details: unknown;
   status: string;
   rejection_reason: string | null;
-  documents: any[];
+  documents: ApplicantDocument[];
   interview_date: string | null;
   interview_location: string | null;
   assessment_date: string | null;
@@ -58,8 +73,8 @@ interface ApplicantData {
   accepted_at: string | null;
   parent_signature: string | null;
   offer_expiration_date: string | null;
-  fee_breakdown: any;
-  policy_agreements: any;
+  fee_breakdown: unknown;
+  policy_agreements: unknown;
   payment_cleared: boolean;
   receipt_number: string | null;
   payment_method: string | null;
@@ -78,9 +93,9 @@ interface ApplicantData {
   stream_auto_placed: boolean;
   stream_placed_at: string | null;
   bece_aggregate: number | null;
-  bece_subjects: any;
+  bece_subjects: unknown;
   wassce_credits: number | null;
-  wassce_subjects: any;
+  wassce_subjects: unknown;
   admission_letter_sent: boolean;
   admission_letter_sent_at: string | null;
   created_at: string;
@@ -508,7 +523,7 @@ export function ApplicantDetailClient({ applicant, tenant }: ApplicantDetailClie
               </div>
               {applicant.documents && applicant.documents.length > 0 ? (
                 <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-                  {applicant.documents.map((doc: any, index: number) => (
+                  {applicant.documents.map((doc: ApplicantDocument, index: number) => (
                     <div
                       key={index}
                       className="border rounded-lg p-4 hover:bg-[hsl(var(--bg-tertiary))/0.5] transition-colors"
@@ -814,8 +829,8 @@ function AssessmentDetailsView({ details }: { details: unknown }) {
   return null;
 }
 
-function SubjectTable({ subjects }: { subjects: any }) {
-  let normalized = subjects;
+function SubjectTable({ subjects }: { subjects: unknown }) {
+  let normalized: unknown = subjects;
   if (typeof subjects === 'string' && subjects.trim()) {
     try {
       normalized = JSON.parse(subjects);
@@ -823,10 +838,15 @@ function SubjectTable({ subjects }: { subjects: any }) {
       normalized = [];
     }
   }
-  const entries = Array.isArray(normalized)
-    ? normalized
+  const entries: SubjectEntry[] = Array.isArray(normalized)
+    ? (normalized as SubjectEntry[])
     : typeof normalized === 'object' && normalized !== null
-    ? Object.entries(normalized).map(([name, data]) => ({ name, ...(typeof data === 'object' ? data : { grade: data }) }))
+    ? Object.entries(normalized as Record<string, unknown>).map(([name, data]) => ({
+        name,
+        ...(typeof data === 'object' && data !== null
+          ? (data as Omit<SubjectEntry, 'name'>)
+          : { grade: typeof data === 'string' || typeof data === 'number' ? data : undefined }),
+      }))
     : [];
 
   if (entries.length === 0) {
@@ -844,7 +864,7 @@ function SubjectTable({ subjects }: { subjects: any }) {
           </tr>
         </thead>
         <tbody>
-          {entries.map((s: any, i: number) => (
+          {entries.map((s: SubjectEntry, i: number) => (
             <tr key={i} className="border-b border-[hsl(var(--border))] last:border-0">
               <td className="py-2 pr-4">{s.name || s.subject || '—'}</td>
               <td className="py-2 pr-4">{s.grade ?? s.score ?? '—'}</td>

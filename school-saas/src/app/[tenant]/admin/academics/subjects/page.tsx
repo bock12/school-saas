@@ -93,7 +93,13 @@ function SubjectFormModal({
   const [form, setForm] = useState<SubjectPayload>({ ...EMPTY_FORM, ...initialData });
 
   useEffect(() => {
-    setForm({ ...EMPTY_FORM, ...initialData });
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) setForm({ ...EMPTY_FORM, ...initialData });
+    });
+    return () => {
+      active = false;
+    };
   }, [initialData, isOpen]);
 
   if (!isOpen) return null;
@@ -416,7 +422,13 @@ export default function SubjectsPage() {
 
   // Reset pagination whenever filters change
   useEffect(() => {
-    setPage(0);
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) setPage(0);
+    });
+    return () => {
+      active = false;
+    };
   }, [search, deptFilter, categoryFilter, examinableFilter, streamFilter, showArchived]);
 
   const loadData = useCallback(async () => {
@@ -442,7 +454,15 @@ export default function SubjectsPage() {
     setLoading(false);
   }, [tenant, search, deptFilter, categoryFilter, examinableFilter, streamFilter, showArchived, page]);
 
-  useEffect(() => { loadData(); }, [loadData]);
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadData();
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadData]);
 
   const parseBulkCsv = (text: string): SubjectPayload[] => {
     const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);

@@ -97,7 +97,13 @@ export default function AcademicYearsPage() {
   }, [tenant]);
 
   useEffect(() => {
-    loadSessions();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadSessions();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadSessions]);
 
   const openAddModal = () => {

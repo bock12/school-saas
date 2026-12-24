@@ -6,9 +6,15 @@ import {
   ClipboardList, CheckCircle2, XCircle, Clock, UserPlus, GraduationCap, DollarSign,
   CalendarCheck, Edit2, FileText, ChevronRight, Play, AlertOctagon, HelpCircle, Save,
   Search, Shield, Users, Layers, Brain, Zap, Link2, Download, History, Sparkles, Menu, Plus, Loader2,
-  User, ExternalLink
+  User, ExternalLink, type LucideIcon
 } from 'lucide-react';
-import { resolveApprovalRequest, createApprovalRequest, getApprovalRequests } from '@/app/actions/approvals';
+import {
+  resolveApprovalRequest,
+  createApprovalRequest,
+  getApprovalRequests,
+  type ApprovalRequest,
+  type ApprovalType,
+} from '@/app/actions/approvals';
 
 type WorkflowTab =
   | 'overview'
@@ -56,26 +62,26 @@ export default function ApprovalsPage() {
   ];
 
   // Real data from DB — loaded lazily when the pending tab is active
-  const [dbRequests, setDbRequests] = useState<any[]>([]);
+  const [dbRequests, setDbRequests] = useState<ApprovalRequest[]>([]);
   const [loadingRequests, setLoadingRequests] = useState(false);
   const [newReqTitle, setNewReqTitle] = useState('');
-  const [newReqType, setNewReqType] = useState('admission');
+  const [newReqType, setNewReqType] = useState<ApprovalType>('admission');
   const [showNewForm, setShowNewForm] = useState(false);
   const [newReqSubmitting, setNewReqSubmitting] = useState(false);
 
   // Transform approval request for display
-  const transformRequestForDisplay = (req: any) => ({
+  const transformRequestForDisplay = (req: ApprovalRequest) => ({
     id: req.id,
     title: req.title,
     details: req.description || req.title,
     type: req.type,
     priority: req.priority,
-    stage: req.current_stage || req.stage,
+    stage: req.current_stage || undefined,
     status: req.status,
     date: req.created_at ? new Date(req.created_at).toLocaleDateString() : '-',
     due: req.due_at ? new Date(req.due_at).toLocaleDateString() : 'No deadline',
     requester: req.requester_name || 'System',
-    applicantId: (req.metadata as any)?.application_id,
+    applicantId: typeof req.metadata?.application_id === 'string' ? req.metadata.application_id : undefined,
     tenant_id: req.tenant_id,
   });
 
@@ -91,7 +97,13 @@ export default function ApprovalsPage() {
 
   useEffect(() => {
     if (activeTab === 'pending' || activeTab === 'my-requests' || activeTab === 'overview') {
-      loadRequests();
+      let active = true;
+      void Promise.resolve().then(() => {
+        if (active) void loadRequests();
+      });
+      return () => {
+        active = false;
+      };
     }
   }, [activeTab, loadRequests]);
 
@@ -100,7 +112,7 @@ export default function ApprovalsPage() {
     setNewReqSubmitting(true);
     await createApprovalRequest(tenant, {
       title: newReqTitle.trim(),
-      type: newReqType as any,
+      type: newReqType,
       priority: 'medium',
     });
     setNewReqTitle('');
@@ -139,7 +151,7 @@ export default function ApprovalsPage() {
     { id: 'settings', label: 'Workflow General Settings', icon: Save }
   ];
 
-  const typeConfig: Record<string, { icon: any; color: string; bg: string; label: string }> = {
+  const typeConfig: Record<string, { icon: LucideIcon; color: string; bg: string; label: string }> = {
     admission: { icon: UserPlus, color: 'text-blue-400', bg: 'bg-blue-500/10', label: 'Admissions' },
     grade_change: { icon: Edit2, color: 'text-purple-400', bg: 'bg-purple-500/10', label: 'Academics' },
     leave: { icon: CalendarCheck, color: 'text-amber-400', bg: 'bg-amber-500/10', label: 'Staff HR' },

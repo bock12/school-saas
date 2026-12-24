@@ -263,7 +263,7 @@ export function MergedStudentsClient({
     });
   };
 
-  const TABS: { id: Tab; label: string; shortLabel: string; icon: any; count: number; color: string }[] = [
+  const TABS: { id: Tab; label: string; shortLabel: string; icon: typeof Users; count: number; color: string }[] = [
     { id: 'active', label: 'Active Students', shortLabel: 'Active', icon: Users, count: counts.active, color: 'text-emerald-400' },
     { id: 'enrolled', label: 'Enrolled (Current Year)', shortLabel: 'Enrolled', icon: GraduationCap, count: counts.enrolled, color: 'text-blue-400' },
     { id: 'inactive', label: 'Inactive / Alumni', shortLabel: 'Inactive', icon: UserX, count: counts.inactive, color: 'text-gray-400' },

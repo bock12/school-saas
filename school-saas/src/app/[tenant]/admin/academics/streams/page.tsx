@@ -94,7 +94,13 @@ export default function StreamsManagementPage() {
   }, [tenant]);
 
   useEffect(() => {
-    loadData();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadData();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadData]);
 
   // Load rules when a stream is selected for rules
@@ -110,9 +116,14 @@ export default function StreamsManagementPage() {
   }, [tenant]);
 
   useEffect(() => {
-    if (selectedStreamForRules) {
-      loadRulesForStream(selectedStreamForRules.id);
-    }
+    if (!selectedStreamForRules) return;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadRulesForStream(selectedStreamForRules.id);
+    });
+    return () => {
+      active = false;
+    };
   }, [selectedStreamForRules, loadRulesForStream]);
 
   // Save Stream (Create or Update)
@@ -587,7 +598,7 @@ export default function StreamsManagementPage() {
                     <label className="text-[11px] font-bold text-[hsl(var(--text-secondary))]">Requirement Type</label>
                     <select
                       value={newRuleForm.rule_type}
-                      onChange={e => setNewRuleForm(p => ({ ...p, rule_type: e.target.value as any }))}
+                      onChange={e => setNewRuleForm(p => ({ ...p, rule_type: e.target.value as 'core' | 'elective' }))}
                       className="w-full h-10 px-3 rounded-xl bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-primary))]"
                     >
                       <option value="core">Core (Mandatory)</option>

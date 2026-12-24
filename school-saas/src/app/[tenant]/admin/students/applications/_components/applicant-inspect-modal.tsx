@@ -210,55 +210,75 @@ export function ApplicantInspectModal({
 
   // Clear inline feedback only when opening a different applicant
   useEffect(() => {
-    setFeedback(null);
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) setFeedback(null);
+    });
+    return () => { active = false; };
   }, [applicant.id]);
 
   // Reset modal workspace inputs when switching to another applicant or stage
   useEffect(() => {
-    setActiveTab('step');
-    setViewedStage(currentStage);
-    setStepComment('');
-    setInterviewDateInput(toDateTimeLocalValue(applicant.interviewDate));
-    setInterviewLocationInput(applicant.interviewLocation || DEFAULT_INTERVIEW_LOCATION);
-    setInterviewNotesInput(extractLatestScheduleNote(applicant.history, 'interview') || '');
-    setInterviewScoreInput(
-      applicant.interviewScore !== null && applicant.interviewScore !== undefined
-        ? String(applicant.interviewScore)
-        : ''
-    );
-    setExamDateInput(toDateTimeLocalValue(applicant.assessmentDate));
-    setExamLocationInput(applicant.assessmentLocation || DEFAULT_ASSESSMENT_LOCATION);
-    setExamNotesInput(extractLatestScheduleNote(applicant.history, 'assessment') || '');
-    setMathInput(
-      applicant.assessmentDetails?.mathScore != null
-        ? String(applicant.assessmentDetails.mathScore)
-        : ''
-    );
-    setEnglishInput(
-      applicant.assessmentDetails?.englishScore != null
-        ? String(applicant.assessmentDetails.englishScore)
-        : ''
-    );
-    setScienceInput(
-      applicant.assessmentDetails?.scienceScore != null
-        ? String(applicant.assessmentDetails.scienceScore)
-        : ''
-    );
-    setReceiptInput(applicant.receiptNumber || '');
-    setPaymentMethodInput(applicant.paymentMethod || 'Bank Transfer');
-    setClassArmInput(applicant.classArm || '');
-    setStudentIdInput(applicant.studentIdNumber || '');
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (!active) return;
+      setActiveTab('step');
+      setViewedStage(currentStage);
+      setStepComment('');
+      setInterviewDateInput(toDateTimeLocalValue(applicant.interviewDate));
+      setInterviewLocationInput(applicant.interviewLocation || DEFAULT_INTERVIEW_LOCATION);
+      setInterviewNotesInput(extractLatestScheduleNote(applicant.history, 'interview') || '');
+      setInterviewScoreInput(
+        applicant.interviewScore !== null && applicant.interviewScore !== undefined
+          ? String(applicant.interviewScore)
+          : ''
+      );
+      setExamDateInput(toDateTimeLocalValue(applicant.assessmentDate));
+      setExamLocationInput(applicant.assessmentLocation || DEFAULT_ASSESSMENT_LOCATION);
+      setExamNotesInput(extractLatestScheduleNote(applicant.history, 'assessment') || '');
+      setMathInput(
+        applicant.assessmentDetails?.mathScore != null
+          ? String(applicant.assessmentDetails.mathScore)
+          : ''
+      );
+      setEnglishInput(
+        applicant.assessmentDetails?.englishScore != null
+          ? String(applicant.assessmentDetails.englishScore)
+          : ''
+      );
+      setScienceInput(
+        applicant.assessmentDetails?.scienceScore != null
+          ? String(applicant.assessmentDetails.scienceScore)
+          : ''
+      );
+      setReceiptInput(applicant.receiptNumber || '');
+      setPaymentMethodInput(applicant.paymentMethod || 'Bank Transfer');
+      setClassArmInput(applicant.classArm || '');
+      setStudentIdInput(applicant.studentIdNumber || '');
+    });
+    return () => { active = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [applicant.id, currentStage]);
 
   // Keep schedule inputs synced if updated externally (e.g. from row modal or refresh)
   useEffect(() => {
-    setInterviewDateInput(toDateTimeLocalValue(applicant.interviewDate));
-    setInterviewLocationInput(applicant.interviewLocation || DEFAULT_INTERVIEW_LOCATION);
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (!active) return;
+      setInterviewDateInput(toDateTimeLocalValue(applicant.interviewDate));
+      setInterviewLocationInput(applicant.interviewLocation || DEFAULT_INTERVIEW_LOCATION);
+    });
+    return () => { active = false; };
   }, [applicant.interviewDate, applicant.interviewLocation]);
 
   useEffect(() => {
-    setExamDateInput(toDateTimeLocalValue(applicant.assessmentDate));
-    setExamLocationInput(applicant.assessmentLocation || DEFAULT_ASSESSMENT_LOCATION);
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (!active) return;
+      setExamDateInput(toDateTimeLocalValue(applicant.assessmentDate));
+      setExamLocationInput(applicant.assessmentLocation || DEFAULT_ASSESSMENT_LOCATION);
+    });
+    return () => { active = false; };
   }, [applicant.assessmentDate, applicant.assessmentLocation]);
 
   // Escape key dismissal

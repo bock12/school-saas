@@ -134,15 +134,21 @@ export default function SubjectGroupsPage() {
       if (streamsRes.success) setStreams(streamsRes.data);
       if (subjectsRes.success) setSubjects(subjectsRes.data);
       if (yearsRes) setAcademicYears(yearsRes);
-    } catch (err: any) {
-      showNotification('error', err.message || 'Failed to load subject groups.');
+    } catch (err: unknown) {
+      showNotification('error', err instanceof Error ? err.message : 'Failed to load subject groups.');
     } finally {
       setLoading(false);
     }
   }, [tenant, streamFilter, yearFilter, typeFilter]);
 
   useEffect(() => {
-    loadData();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadData();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadData]);
 
   // Open Create Group Modal
@@ -558,7 +564,7 @@ export default function SubjectGroupsPage() {
             <>
               <select
                 value={typeFilter}
-                onChange={e => setTypeFilter(e.target.value as any)}
+                onChange={e => setTypeFilter(e.target.value as '' | 'core' | 'elective')}
                 className="h-11 px-4 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))] focus:outline-none min-w-[140px]"
               >
                 <option value="">All Types</option>

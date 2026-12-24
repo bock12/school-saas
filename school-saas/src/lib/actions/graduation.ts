@@ -23,6 +23,10 @@ import { emitStudentLifecycleNotification } from '@/lib/lifecycle/notifications'
 import { revalidatePath } from 'next/cache';
 import crypto from 'node:crypto';
 
+function getErrorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : 'Unexpected error occurred.';
+}
+
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface LifecyclePolicyRecord {
@@ -242,8 +246,8 @@ export async function getLifecyclePolicies(
     const { data, error } = await query;
     if (error) throw error;
     return { success: true, data: (data || []) as LifecyclePolicyRecord[] };
-  } catch (err: any) {
-    return { success: false, data: [], error: err.message };
+  } catch (err: unknown) {
+    return { success: false, data: [], error: getErrorMessage(err) };
   }
 }
 
@@ -301,8 +305,8 @@ export async function createLifecyclePolicy(
     revalidatePath(`/${tenantSlug}/admin/academics/promotion-rules`);
     revalidatePath(`/${tenantSlug}/admin/graduation/rules`);
     return { success: true, policy: res.rows[0] as LifecyclePolicyRecord };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -358,8 +362,8 @@ export async function updateLifecyclePolicy(
     revalidatePath('/' + tenantSlug + '/admin/academics/promotion-rules');
     revalidatePath('/' + tenantSlug + '/admin/graduation/rules');
     return { success: true, policy: data as LifecyclePolicyRecord };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -395,8 +399,8 @@ export async function deleteLifecyclePolicy(
     revalidatePath('/' + tenantSlug + '/admin/academics/promotion-rules');
     revalidatePath('/' + tenantSlug + '/admin/graduation/rules');
     return { success: true };
-  } catch (err: any) {
-    const message = String(err?.message || '');
+  } catch (err: unknown) {
+    const message = getErrorMessage(err);
     if (message.includes('foreign key') || message.includes('lifecycle_policies')) {
       return { success: false, error: 'This policy is already used by graduation records and cannot be deleted.' };
     }
@@ -441,8 +445,8 @@ export async function getGraduationSessions(
       .order('created_at', { ascending: false });
     if (error) throw error;
     return { success: true, data: (data || []) as GraduationSessionRecord[] };
-  } catch (err: any) {
-    return { success: false, data: [], error: err.message };
+  } catch (err: unknown) {
+    return { success: false, data: [], error: getErrorMessage(err) };
   }
 }
 
@@ -511,8 +515,8 @@ export async function createGraduationSession(
 
     revalidatePath(`/${tenantSlug}/admin/students/graduation`);
     return { success: true, session: res.rows[0] as GraduationSessionRecord };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -569,8 +573,8 @@ export async function transitionGraduationSessionStatus(
 
     revalidatePath(`/${tenantSlug}/admin/students/graduation`);
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -630,8 +634,8 @@ export async function getGraduationCandidates(
     const { data, error } = await query;
     if (error) throw error;
     return { success: true, data: (data || []) as GraduationCandidateRecord[] };
-  } catch (err: any) {
-    return { success: false, data: [], error: err.message };
+  } catch (err: unknown) {
+    return { success: false, data: [], error: getErrorMessage(err) };
   }
 }
 
@@ -698,8 +702,8 @@ export async function verifyGraduationCandidate(
 
     revalidatePath(`/${tenantSlug}/admin/students/graduation`);
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -796,8 +800,8 @@ export async function updateGraduationClearance(
 
     revalidatePath(`/${tenantSlug}/admin/students/graduation`);
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -914,8 +918,8 @@ export async function finalizeGraduationCandidate(
     } finally {
       client.release();
     }
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -965,8 +969,8 @@ export async function getAcademicCycleCompletions(
       .order('created_at', { ascending: false });
     if (error) throw error;
     return { success: true, data: (data || []) as CycleCompletionRecord[] };
-  } catch (err: any) {
-    return { success: false, data: [], error: err.message };
+  } catch (err: unknown) {
+    return { success: false, data: [], error: getErrorMessage(err) };
   }
 }
 
@@ -1045,8 +1049,8 @@ export async function finalizeAcademicCycleCompletion(
 
     revalidatePath(`/${tenantSlug}/admin/students/graduation`);
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -1095,8 +1099,8 @@ export async function getGraduationCertificates(
       .order('issued_at', { ascending: false });
     if (error) throw error;
     return { success: true, data: (data || []) as GraduationCertificateRecord[] };
-  } catch (err: any) {
-    return { success: false, data: [], error: err.message };
+  } catch (err: unknown) {
+    return { success: false, data: [], error: getErrorMessage(err) };
   }
 }
 
@@ -1189,8 +1193,8 @@ export async function issueGraduationCertificate(
 
     revalidatePath(`/${tenantSlug}/admin/students/graduation`);
     return { success: true, certificate: issuedCert };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 

@@ -86,15 +86,21 @@ export default function SubjectDetailsPage() {
       if (offRes.success) setOfferings(offRes.data);
       if (deptRes.success) setDepartments(deptRes.data);
       if (strRes.success) setStreams(strRes.data);
-    } catch (err: any) {
-      setError(err.message || 'Failed to load subject dossier.');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to load subject dossier.');
     } finally {
       setLoading(false);
     }
   }, [tenant, subjectId]);
 
   useEffect(() => {
-    loadData();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadData();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadData]);
 
   const handleSave = async (e: React.FormEvent) => {

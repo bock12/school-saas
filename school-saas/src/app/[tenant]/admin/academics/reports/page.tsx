@@ -13,6 +13,7 @@ import {
   AlertCircle,
   BookOpen,
 } from 'lucide-react';
+import { csvCell } from '@/lib/academics/assessment-scoring';
 import {
   getAcademicReportsData,
   type AcademicReportsData,
@@ -50,13 +51,19 @@ export default function AcademicReportsPage() {
   );
 
   useEffect(() => {
-    loadReports(selectedYearId || undefined);
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadReports(selectedYearId || undefined);
+    });
+    return () => {
+      active = false;
+    };
   }, [loadReports, selectedYearId]);
 
   const handleExportCsv = () => {
     if (!data) return;
     let rows: string[][] = [];
-    let filename = `academic_${activeReport}_report.csv`;
+    const filename = `academic_${activeReport}_report.csv`;
 
     if (activeReport === 'workload') {
       rows = [
@@ -91,7 +98,7 @@ export default function AcademicReportsPage() {
     }
 
     const csv = rows
-      .map(r => r.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(','))
+      .map(r => r.map(csvCell).join(','))
       .join('\n');
 
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });

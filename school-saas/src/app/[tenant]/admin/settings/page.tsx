@@ -181,7 +181,17 @@ export default function AdminSettingsPage() {
   const [aiWritingStyle, setAiWritingStyle] = useState<'formal' | 'academic' | 'encouraging' | 'simple'>('encouraging');
 
   // ── Approvals & Petitions State ──────────────────────────────────────────
-  const [workflowRequests, setWorkflowRequests] = useState<any[]>([
+  interface WorkflowRequestItem {
+    id: string;
+    type: string;
+    teacherName: string;
+    details: string;
+    justification: string;
+    status: string;
+    createdAt: string;
+    adminComments: string;
+  }
+  const [workflowRequests, setWorkflowRequests] = useState<WorkflowRequestItem[]>([
     {
       id: 'req-1',
       type: 'department_transfer',
@@ -412,7 +422,7 @@ export default function AdminSettingsPage() {
 
       setSaved(true);
       setTimeout(() => setSaved(false), 3500);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error saving settings:', err);
       setErrorMsg(err instanceof Error ? err.message : 'Failed to save school settings.');
     } finally {
@@ -573,7 +583,7 @@ export default function AdminSettingsPage() {
                       </div>
                       <div className="flex justify-between">
                         <span className="text-[hsl(var(--text-tertiary))]">SSL Status:</span>
-                        <span className="text-emerald-400 font-bold">Active (Let's Encrypt)</span>
+                        <span className="text-emerald-400 font-bold">Active (Let&apos;s Encrypt)</span>
                       </div>
                     </div>
                   </div>
@@ -1418,7 +1428,7 @@ export default function AdminSettingsPage() {
                   <label className="text-[10px] font-black uppercase tracking-widest text-[hsl(var(--text-tertiary))] block mb-1">Display Density</label>
                   <select
                     value={fontSize}
-                    onChange={e => setFontSize(e.target.value as any)}
+                    onChange={e => setFontSize(e.target.value as 'sm' | 'base' | 'lg' | 'xl')}
                     className="w-full bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] rounded-xl p-3 text-xs font-bold text-[hsl(var(--text-primary))] focus:outline-none"
                   >
                     <option value="sm">High Density (Compact)</option>
@@ -1489,7 +1499,7 @@ export default function AdminSettingsPage() {
                 <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
                   {frequentlyUsedComments.map((c, idx) => (
                     <div key={idx} className="flex items-center justify-between p-3 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-primary))]">
-                      <span>"{c}"</span>
+                      <span>&ldquo;{c}&rdquo;</span>
                       <button
                         type="button"
                         onClick={() => setFrequentlyUsedComments(prev => prev.filter((_, i) => i !== idx))}
@@ -1611,7 +1621,7 @@ export default function AdminSettingsPage() {
                         </span>
                       </div>
                       <p className="text-xs text-[hsl(var(--text-secondary))]">{req.details}</p>
-                      <p className="text-[11px] italic text-[hsl(var(--text-tertiary))]">"{req.justification}"</p>
+                      <p className="text-[11px] italic text-[hsl(var(--text-tertiary))]">&ldquo;{req.justification}&rdquo;</p>
                       {req.adminComments && (
                         <div className="p-2.5 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[11px] text-[hsl(var(--accent))]">
                           <strong>Admin:</strong> {req.adminComments}

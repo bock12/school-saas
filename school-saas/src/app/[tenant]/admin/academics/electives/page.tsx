@@ -82,7 +82,7 @@ export default function AdminElectivesApprovalsPage() {
     const res = await getAdminElectiveSubmissions(tenant, {
       academic_year_id: selectedYear,
       stream_id: streamFilter || undefined,
-      status: (statusFilter as any) || undefined,
+      status: (statusFilter || undefined) as 'pending' | 'approved' | 'rejected' | 'all' | 'locked' | 'not_submitted' | undefined,
       search: search || undefined
     });
 
@@ -98,7 +98,13 @@ export default function AdminElectivesApprovalsPage() {
   }, [tenant, selectedYear, streamFilter, statusFilter, search]);
 
   useEffect(() => {
-    loadSubmissions();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadSubmissions();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadSubmissions]);
 
   // 3. Single Review Action (Approve / Reject)

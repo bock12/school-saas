@@ -73,7 +73,22 @@ function normalizeGender(gender: string | null | undefined): 'Male' | 'Female' |
   return null;
 }
 
-function normalizeStudentRecord(row: any): StudentRecord {
+type RawStudentRow = Omit<StudentRecord, 'created_at' | 'updated_at' | 'date_of_birth' | 'admitted_at'> & {
+  created_at: Date | string | null;
+  updated_at: Date | string | null;
+  date_of_birth: Date | string | null;
+  admitted_at: Date | string | null;
+};
+
+function getErrorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : 'An unexpected error occurred.';
+}
+
+function sanitizePostgrestSearch(raw: string): string {
+  return raw.replace(/[,()%*\\]/g, ' ').trim().slice(0, 100);
+}
+
+function normalizeStudentRecord(row: RawStudentRow): StudentRecord {
   return {
     ...row,
     created_at: row.created_at instanceof Date ? row.created_at.toISOString() : (row.created_at ? String(row.created_at) : ''),
@@ -120,14 +135,14 @@ export async function getStudents(
       }
 
       const where = conditions.join(' AND ');
-      const limit = filters.limit ?? 50;
-      const offset = filters.offset ?? 0;
+      const limit = Math.min(Math.max(1, Math.floor(filters.limit ?? 50)), 500);
+      const offset = Math.max(0, Math.floor(filters.offset ?? 0));
 
       const countRes = await pool.query(
         `SELECT COUNT(*) FROM students s WHERE ${where}`,
         params
       );
-      const total = parseInt(countRes.rows[0].count);
+      const total = parseInt(String(countRes.rows[0].count), 10);
 
       const dataRes = await pool.query(
         `SELECT * FROM students s
@@ -136,7 +151,7 @@ export async function getStudents(
           LIMIT $${pIdx} OFFSET $${pIdx + 1}`,
         [...params, limit, offset]
       );
-      const formatted = dataRes.rows.map((s: any) => normalizeStudentRecord(s));
+      const formatted = dataRes.rows.map((s: RawStudentRow) => normalizeStudentRecord(s));
 
       return { success: true, data: formatted, total };
     }
@@ -147,16 +162,21 @@ export async function getStudents(
       .eq('tenant_id', tenantId)
       .order('last_name');
 
-    if (filters.search) query = query.or(`first_name.ilike.%${filters.search}%,last_name.ilike.%${filters.search}%,admission_number.ilike.%${filters.search}%`);
+    if (filters.search) {
+      const safeSearch = sanitizePostgrestSearch(filters.search);
+      if (safeSearch) {
+        query = query.or(`first_name.ilike.%${safeSearch}%,last_name.ilike.%${safeSearch}%,admission_number.ilike.%${safeSearch}%`);
+      }
+    }
     if (filters.is_active !== undefined) query = query.eq('is_active', filters.is_active);
-    if (filters.limit) query = query.limit(filters.limit);
+    query = query.limit(Math.min(Math.max(1, Math.floor(filters.limit ?? 50)), 500));
 
     const { data, count, error } = await query;
     if (error) throw error;
-    return { success: true, data: (data || []) as any, total: count || 0 };
-  } catch (err: any) {
+    return { success: true, data: ((data || []) as RawStudentRow[]).map(normalizeStudentRecord), total: count || 0 };
+  } catch (err: unknown) {
     console.error('getStudents error:', err);
-    return { success: false, data: [], total: 0, error: err.message };
+    return { success: false, data: [], total: 0, error: getErrorMessage(err) };
   }
 }
 
@@ -204,9 +224,9 @@ export async function getStudentById(
       .eq('tenant_id', tenantId)
       .single();
     if (error) throw error;
-    return { success: true, data: data as any };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+    return { success: true, data: normalizeStudentRecord(data as RawStudentRow) };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -373,9 +393,9 @@ export async function addStudent(
     revalidatePath(`/${tenantSlug}/admin/students/admissions`);
 
     return { success: true, student: normalizeStudentRecord(student) };
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('addStudent error:', err);
-    return { success: false, error: err.message };
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -391,6 +411,10 @@ export async function updateStudent(
   });
 
   const tenantId = authorization.target.tenantId;
+
+  if (!studentId || !UUID_REGEX.test(studentId)) {
+    return { success: false, error: 'Invalid student identifier.' };
+  }
 
   // Check for duplicate email or phone (excluding current student)
   if (payload.email !== undefined || payload.phone !== undefined) {
@@ -523,9 +547,9 @@ export async function updateStudent(
     revalidatePath(`/${tenantSlug}/admin/students`);
     revalidatePath(`/${tenantSlug}/admin/students/${studentId}`);
     return { success: true };
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('updateStudent error:', err);
-    return { success: false, error: err.message };
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -539,6 +563,10 @@ export async function deleteStudent(
   });
 
   const tenantId = authorization.target.tenantId;
+
+  if (!studentId || !UUID_REGEX.test(studentId)) {
+    return { success: false, error: 'Invalid student identifier.' };
+  }
 
   try {
     const admin = createAdminClient();
@@ -559,9 +587,9 @@ export async function deleteStudent(
 
     revalidatePath(`/${tenantSlug}/admin/students`);
     return { success: true };
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('deleteStudent error:', err);
-    return { success: false, error: err.message };
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -576,6 +604,10 @@ export async function toggleStudentActive(
   });
 
   const tenantId = authorization.target.tenantId;
+
+  if (!studentId || !UUID_REGEX.test(studentId)) {
+    return { success: false, error: 'Invalid student identifier.' };
+  }
 
   try {
     const admin = createAdminClient();
@@ -602,8 +634,8 @@ export async function toggleStudentActive(
     revalidatePath(`/${tenantSlug}/admin/students`);
     revalidatePath(`/${tenantSlug}/admin/students/${studentId}`);
     return { success: true };
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('toggleStudentActive error:', err);
-    return { success: false, error: err.message };
+    return { success: false, error: getErrorMessage(err) };
   }
 }

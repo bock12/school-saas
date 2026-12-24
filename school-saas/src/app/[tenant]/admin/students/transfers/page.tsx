@@ -154,7 +154,11 @@ export default function TransfersPage() {
   }, [tenantSlug, certTransferId]);
 
   useEffect(() => {
-    loadData();
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) void loadData();
+    });
+    return () => { active = false; };
   }, [loadData]);
 
   useEffect(() => {

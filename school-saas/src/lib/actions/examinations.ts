@@ -17,6 +17,10 @@ import {
   synthesizeComponentsFromLegacyRule,
 } from '@/lib/academics/assessment-scoring';
 
+function getErrorMessage(err: unknown, fallback = 'Unexpected error occurred.'): string {
+  return err instanceof Error && err.message ? err.message : fallback;
+}
+
 export type { AssessmentComponentRecord, ExamMarkComponentInput, ExamMarkComponentRecord };
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -220,7 +224,7 @@ export async function getExamSessions(
         params
       );
 
-      const formatted = dataRes.rows.map((row: any) => ({
+      const formatted = dataRes.rows.map((row: Record<string, unknown>) => ({
         ...row,
         start_date: row.start_date instanceof Date ? row.start_date.toISOString().split('T')[0] : row.start_date,
         end_date: row.end_date instanceof Date ? row.end_date.toISOString().split('T')[0] : row.end_date,
@@ -228,7 +232,7 @@ export async function getExamSessions(
         approved_at: row.approved_at instanceof Date ? row.approved_at.toISOString() : row.approved_at,
         created_at: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at,
         updated_at: row.updated_at instanceof Date ? row.updated_at.toISOString() : row.updated_at,
-      }));
+      })) as ExamSessionRecord[];
 
       return { success: true, data: formatted, total };
     }
@@ -239,17 +243,17 @@ export async function getExamSessions(
       .eq('tenant_id', tenantId)
       .order('created_at', { ascending: false });
 
-    if (filters.search) query = query.ilike('name', `%${filters.search}%`);
+    if (filters.search) query = query.ilike('name', `%${filters.search.replace(/[,()%*\\]/g, '').trim().slice(0, 100)}%`);
     if (filters.status) query = query.eq('status', filters.status);
     if (filters.academic_year) query = query.eq('academic_year', filters.academic_year);
     if (filters.term) query = query.eq('term', filters.term);
 
     const { data, count, error } = await query;
     if (error) throw error;
-    return { success: true, data: (data || []) as any, total: count || 0 };
-  } catch (err: any) {
+    return { success: true, data: (data || []) as unknown as ExamSessionRecord[], total: count || 0 };
+  } catch (err: unknown) {
     console.error('getExamSessions error:', err);
-    return { success: false, data: [], total: 0, error: err.message };
+    return { success: false, data: [], total: 0, error: getErrorMessage(err) };
   }
 }
 
@@ -353,9 +357,9 @@ export async function createExamSession(
     revalidatePath(`/${tenantSlug}/admin/academics/examinations/list`);
 
     return { success: true, session };
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('createExamSession error:', err);
-    return { success: false, error: err.message };
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -423,8 +427,8 @@ export async function updateExamSession(
     revalidatePath(`/${tenantSlug}/admin/academics/examinations/list`);
 
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -452,8 +456,8 @@ export async function deleteExamSession(
     revalidatePath(`/${tenantSlug}/admin/academics/examinations/list`);
 
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -503,9 +507,9 @@ export async function getExamSchedules(
 
     const { data, error } = await query;
     if (error) throw error;
-    return { success: true, data: (data || []) as any };
-  } catch (err: any) {
-    return { success: false, data: [], error: err.message };
+    return { success: true, data: (data || []) as unknown as ExamScheduleRecord[] };
+  } catch (err: unknown) {
+    return { success: false, data: [], error: getErrorMessage(err) };
   }
 }
 
@@ -556,8 +560,8 @@ export async function createExamSchedule(
     revalidatePath(`/${tenantSlug}/admin/academics/examinations/timetable`);
 
     return { success: true, schedule: res.rows[0] };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -607,9 +611,9 @@ export async function getExamApprovals(
 
     const { data, error } = await query;
     if (error) throw error;
-    return { success: true, data: (data || []) as any };
-  } catch (err: any) {
-    return { success: false, data: [], error: err.message };
+    return { success: true, data: (data || []) as unknown as ExamApprovalRecord[] };
+  } catch (err: unknown) {
+    return { success: false, data: [], error: getErrorMessage(err) };
   }
 }
 
@@ -659,8 +663,8 @@ export async function approveExamResult(
     revalidatePath(`/${tenantSlug}/admin/academics/examinations/moderation`);
 
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -710,9 +714,9 @@ export async function getExamMalpractices(
 
     const { data, error } = await query;
     if (error) throw error;
-    return { success: true, data: (data || []) as any };
-  } catch (err: any) {
-    return { success: false, data: [], error: err.message };
+    return { success: true, data: (data || []) as unknown as ExamMalpracticeRecord[] };
+  } catch (err: unknown) {
+    return { success: false, data: [], error: getErrorMessage(err) };
   }
 }
 
@@ -754,9 +758,9 @@ export async function getExamAppeals(
       .order('created_at', { ascending: false });
 
     if (error) throw error;
-    return { success: true, data: (data || []) as any };
-  } catch (err: any) {
-    return { success: false, data: [], error: err.message };
+    return { success: true, data: (data || []) as unknown as ExamAppealRecord[] };
+  } catch (err: unknown) {
+    return { success: false, data: [], error: getErrorMessage(err) };
   }
 }
 
@@ -806,8 +810,8 @@ export async function updateExamSchedule(
     revalidatePath(`/${tenantSlug}/admin/academics/examinations/timetable`);
 
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -834,8 +838,8 @@ export async function deleteExamSchedule(
     revalidatePath(`/${tenantSlug}/admin/academics/examinations/timetable`);
 
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -933,9 +937,9 @@ export async function getExamPublications(
       .order('created_at', { ascending: false });
 
     if (error) throw error;
-    return { success: true, data: (data || []) as any };
-  } catch (err: any) {
-    return { success: false, data: [], error: err.message };
+    return { success: true, data: (data || []) as unknown as ExamPublishRecord[] };
+  } catch (err: unknown) {
+    return { success: false, data: [], error: getErrorMessage(err) };
   }
 }
 
@@ -966,8 +970,8 @@ export async function toggleExamPublication(
     revalidatePath(`/${tenantSlug}/admin/academics/examinations/publish`);
 
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -1047,8 +1051,8 @@ export async function getInvigilationAssignments(
     }
 
     return { success: true, data: [] };
-  } catch (err: any) {
-    return { success: false, data: [], error: err.message };
+  } catch (err: unknown) {
+    return { success: false, data: [], error: getErrorMessage(err) };
   }
 }
 
@@ -1259,8 +1263,8 @@ export async function assignInvigilator(
     revalidatePath(`/${tenantSlug}/admin/academics/examinations/timetable`);
 
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -1290,8 +1294,8 @@ export async function removeInvigilationAssignment(
 
     revalidatePath(`/${tenantSlug}/admin/academics/examinations/invigilation`);
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message || 'Failed to remove invigilation assignment.' };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err, 'Failed to remove invigilation assignment.') };
   }
 }
 
@@ -1587,8 +1591,8 @@ export async function getScheduleAssessmentConfig(
         migrationNotice,
       },
     };
-  } catch (err: any) {
-    return { success: false, data: null, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, data: null, error: getErrorMessage(err) };
   }
 }
 
@@ -1683,9 +1687,9 @@ export async function getExamMarks(
       .order('student_name', { ascending: true });
 
     if (error) throw error;
-    return { success: true, data: (data || []) as any };
-  } catch (err: any) {
-    return { success: false, data: [], error: err.message };
+    return { success: true, data: (data || []) as unknown as ExamMarkRecord[] };
+  } catch (err: unknown) {
+    return { success: false, data: [], error: getErrorMessage(err) };
   }
 }
 
@@ -1731,7 +1735,7 @@ export async function updateExamMark(
             ORDER BY sort_order ASC, code ASC`,
           [tenantId, ruleId]
         );
-        const configuredComponents: AssessmentComponentRecord[] = configuredRes.rows.map((component: any) => ({
+        const configuredComponents: AssessmentComponentRecord[] = configuredRes.rows.map((component: Record<string, unknown>) => ({
           id: String(component.id),
           rule_id: String(component.rule_id),
           code: String(component.code),
@@ -1919,8 +1923,8 @@ export async function updateExamMark(
     revalidatePath(`/${tenantSlug}/admin/academics/examinations/marks`);
 
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -2024,7 +2028,7 @@ export async function createExamMark(
           ORDER BY sort_order ASC, code ASC`,
         [tenantId, assessmentRuleId]
       );
-      const configuredComponents: AssessmentComponentRecord[] = configuredRes.rows.map((component: any) => ({
+      const configuredComponents: AssessmentComponentRecord[] = configuredRes.rows.map((component: Record<string, unknown>) => ({
         id: String(component.id),
         rule_id: String(component.rule_id),
         code: String(component.code),
@@ -2133,7 +2137,7 @@ export async function createExamMark(
     await client.query('COMMIT');
     revalidatePath(`/${tenantSlug}/admin/academics/examinations/marks`);
     return { success: true, mark: createdMark };
-  } catch (err: any) {
+  } catch (err: unknown) {
     await client.query('ROLLBACK').catch(() => {});
     if (isMissingSchemaError(err)) {
       return {
@@ -2141,7 +2145,7 @@ export async function createExamMark(
         error: 'Run migration 065_customizable_assessment_components.sql before saving component-based marks.',
       };
     }
-    return { success: false, error: err.message };
+    return { success: false, error: getErrorMessage(err) };
   } finally {
     client.release();
   }
@@ -2209,9 +2213,9 @@ export async function getExamCategories(
       .order('name', { ascending: true });
 
     if (error) throw error;
-    return { success: true, data: (data || []) as any };
-  } catch (err: any) {
-    return { success: false, data: [], error: err.message };
+    return { success: true, data: (data || []) as unknown as ExamCategoryRecord[] };
+  } catch (err: unknown) {
+    return { success: false, data: [], error: getErrorMessage(err) };
   }
 }
 
@@ -2252,9 +2256,9 @@ export async function createExamCategory(
     revalidatePath(`/${tenantSlug}/admin/academics/examinations`);
 
     return { success: true, category };
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('createExamCategory error:', err);
-    return { success: false, error: err.message };
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -2296,8 +2300,8 @@ export async function updateExamCategory(
     revalidatePath(`/${tenantSlug}/admin/academics/examinations/categories`);
 
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -2324,8 +2328,8 @@ export async function deleteExamCategory(
     revalidatePath(`/${tenantSlug}/admin/academics/examinations/categories`);
 
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 

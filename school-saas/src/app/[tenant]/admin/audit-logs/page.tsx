@@ -484,7 +484,7 @@ export default function AuditAndCompliancePage() {
                   <div key={idx} className="p-4 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-tertiary)/0.3)] space-y-3 text-xs">
                     <div>
                       <span className="text-[9px] text-indigo-400 font-bold uppercase tracking-wider block mb-1">User Prompt</span>
-                      <p className="text-[hsl(var(--text-secondary))] italic">"{ai.prompt}"</p>
+                      <p className="text-[hsl(var(--text-secondary))] italic">&ldquo;{ai.prompt}&rdquo;</p>
                     </div>
                     <div className="p-3 bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-lg">
                       <span className="text-[9px] text-emerald-400 font-bold uppercase tracking-wider block mb-1">AI Recommendation &amp; Actions</span>

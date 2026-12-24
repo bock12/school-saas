@@ -362,7 +362,11 @@ export default function GraduationPage() {
   }, [tenantSlug, selectedSessionId]);
 
   useEffect(() => {
-    void loadData();
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) void loadData();
+    });
+    return () => { active = false; };
   }, [loadData]);
 
   const alumniSet = useMemo(() => new Set(meta.alumniStudentIds), [meta.alumniStudentIds]);

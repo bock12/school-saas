@@ -37,14 +37,44 @@ export default async function StudentsPage({ params }: { params: Promise<{ tenan
     .eq('tenant_id', tenantId)
     .order('name');
 
-  const classOptions = (classData || []).map((c: any) => ({
+  interface SectionRow { id: string; name: string }
+  interface ClassRow { id: string; name: string; sections?: SectionRow[] | null }
+  interface EnrollmentRow {
+    id: string;
+    academic_year_id: string;
+    sections?: { id: string; name: string; classes?: { id: string; name: string } | null } | null;
+    academic_years?: { is_current?: boolean | null; name?: string | null } | null;
+  }
+  interface StudentRow {
+    id: string;
+    first_name: string;
+    last_name: string;
+    admission_number: string | null;
+    email: string | null;
+    phone: string | null;
+    gender: string | null;
+    date_of_birth: string | null;
+    guardian_name: string | null;
+    guardian_phone: string | null;
+    guardian_email: string | null;
+    guardian_relationship: string | null;
+    address: string | null;
+    blood_group: string | null;
+    medical_notes: string | null;
+    is_active: boolean;
+    admitted_at: string | null;
+    avatar_url: string | null;
+    class_enrollments?: EnrollmentRow[] | null;
+  }
+
+  const classOptions = ((classData || []) as unknown as ClassRow[]).map((c) => ({
     id: c.id,
     name: c.name,
-    sections: (c.sections || []).map((s: any) => ({ id: s.id, name: s.name })),
+    sections: (c.sections || []).map((s) => ({ id: s.id, name: s.name })),
   }));
 
-  const students = (studentsData || []).map((s: any) => {
-    const currentEnrollment = s.class_enrollments?.find((e: any) => e.academic_years?.is_current);
+  const students = ((studentsData || []) as unknown as StudentRow[]).map((s) => {
+    const currentEnrollment = s.class_enrollments?.find((e) => e.academic_years?.is_current);
     const anyEnrollment = currentEnrollment || s.class_enrollments?.[0];
     const section = anyEnrollment?.sections;
     const cls = section?.classes;
@@ -65,7 +95,7 @@ export default async function StudentsPage({ params }: { params: Promise<{ tenan
       blood_group: s.blood_group,
       medical_notes: s.medical_notes,
       is_active: s.is_active,
-      admitted_at: s.admitted_at,
+      admitted_at: s.admitted_at || '',
       avatar_url: s.avatar_url,
       className: cls?.name || '',
       sectionName: section?.name || '',

@@ -230,7 +230,11 @@ export default function PromotionsPage() {
   );
 
   useEffect(() => {
-    void loadWorkspace();
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) void loadWorkspace();
+    });
+    return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenantSlug]);
 

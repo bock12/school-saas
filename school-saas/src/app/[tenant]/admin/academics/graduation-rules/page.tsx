@@ -150,7 +150,13 @@ export default function GraduationRulesPage() {
   }, [tenantSlug, activeType]);
 
   useEffect(() => {
-    void loadPolicies();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadPolicies();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadPolicies]);
 
   const handleSubmit = async (e: React.FormEvent) => {

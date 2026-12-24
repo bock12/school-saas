@@ -168,7 +168,11 @@ export default function ClassAllocationPage() {
   );
 
   useEffect(() => {
-    loadData();
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) void loadData();
+    });
+    return () => { active = false; };
   }, [loadData]);
 
   // Derived student lookup

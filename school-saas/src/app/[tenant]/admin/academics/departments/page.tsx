@@ -97,7 +97,13 @@ function DepartmentFormModal({
   const [form, setForm] = useState<DepartmentPayload>({ ...EMPTY_FORM, ...initialData });
 
   useEffect(() => {
-    setForm({ ...EMPTY_FORM, ...initialData });
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) setForm({ ...EMPTY_FORM, ...initialData });
+    });
+    return () => {
+      active = false;
+    };
   }, [initialData, isOpen]);
 
   if (!isOpen) return null;
@@ -326,10 +332,17 @@ function DepartmentDetailDrawer({
   }, [tenantSlug, departmentId, notify]);
 
   useEffect(() => {
-    setSelectedTeacherId('');
-    setSelectedSubjectId('');
-    setActiveTab('teachers');
-    fetchDetail();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      setSelectedTeacherId('');
+      setSelectedSubjectId('');
+      setActiveTab('teachers');
+      void fetchDetail();
+    });
+    return () => {
+      active = false;
+    };
   }, [fetchDetail]);
 
   if (!departmentId) return null;
@@ -1076,7 +1089,13 @@ export default function DepartmentsPage() {
   }, [tenant, showNotification]);
 
   useEffect(() => {
-    loadData();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadData();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadData]);
 
   const filteredDepartments = useMemo(() => {

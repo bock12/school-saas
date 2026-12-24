@@ -49,7 +49,7 @@ export default function AdminCurriculumCoveragePage() {
 
   // Selected Offering Detail
   const [offeringDetail, setOfferingDetail] = useState<{
-    offeringInfo?: any;
+    offeringInfo?: Record<string, unknown>;
     topics: TopicWithCoverage[];
   } | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
@@ -107,7 +107,13 @@ export default function AdminCurriculumCoveragePage() {
   }, [tenant, selectedYear, search, selectedOfferingId]);
 
   useEffect(() => {
-    loadOfferings();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadOfferings();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadOfferings]);
 
   // 3. Load Detail for Selected Offering
@@ -130,9 +136,14 @@ export default function AdminCurriculumCoveragePage() {
   }, [tenant, activeTermTab]);
 
   useEffect(() => {
-    if (selectedOfferingId) {
-      loadDetail(selectedOfferingId);
-    }
+    if (!selectedOfferingId) return;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadDetail(selectedOfferingId);
+    });
+    return () => {
+      active = false;
+    };
   }, [selectedOfferingId, loadDetail]);
 
   // 4. Quick Status Change on Topic

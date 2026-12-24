@@ -281,16 +281,28 @@ export default function AdmissionsPage() {
   };
 
   const handleExportCSV = () => {
-    let csv = 'ID,Applicant Name,Level,Grade,Exam Type,Score / Passes,Stream,Parent Name,Phone,Email,Status\n';
-    filtered.forEach(a => {
-      const score = a.npseScore ? `${a.npseScore}/300` : a.becePasses ? `${a.becePasses} Passes` : a.wassceCredits ? `${a.wassceCredits} Credits` : 'N/A';
-      csv += `"${a.id}","${a.name}","${a.level}","${a.grade}","${a.examType || 'N/A'}","${score}","${a.beceStream || 'N/A'}","${a.parentName}","${a.parentPhone}","${a.parentEmail}","${a.status}"\n`;
-    });
+    const csvCell = (val: unknown): string => {
+      const s = val === null || val === undefined ? '' : String(val);
+      const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
+    const headers = ['ID', 'Applicant Name', 'Level', 'Grade', 'Exam Type', 'Score / Passes', 'Stream', 'Parent Name', 'Phone', 'Email', 'Status'];
+    const lines = [
+      headers.map(csvCell).join(','),
+      ...filtered.map(a => {
+        const score = a.npseScore ? `${a.npseScore}/300` : a.becePasses ? `${a.becePasses} Passes` : a.wassceCredits ? `${a.wassceCredits} Credits` : 'N/A';
+        return [a.id, a.name, a.level, a.grade, a.examType || 'N/A', score, a.beceStream || 'N/A', a.parentName, a.parentPhone, a.parentEmail, a.status]
+          .map(csvCell)
+          .join(',');
+      }),
+    ];
 
+    const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' }));
     const link = document.createElement('a');
-    link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    link.href = url;
     link.download = `admissions_mbsse_registry_${Date.now()}.csv`;
     link.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -612,7 +624,7 @@ export default function AdmissionsPage() {
                     </label>
                     <select
                       value={selectedApplicant.beceStream || 'Science'}
-                      onChange={e => handleUpdateStream(selectedApplicant.id, e.target.value as any)}
+                      onChange={e => handleUpdateStream(selectedApplicant.id, e.target.value as Applicant['beceStream'])}
                       className="w-full h-10 px-3 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-black text-[hsl(var(--accent))] focus:outline-none"
                     >
                       <option value="Science">🧪 Pure Science (Physics, Chem, Bio, Further Maths)</option>
@@ -740,7 +752,7 @@ export default function AdmissionsPage() {
                   <label className="block text-xs font-bold text-[hsl(var(--text-tertiary))] uppercase tracking-wider mb-1">Level Tier</label>
                   <select
                     value={newAppForm.level}
-                    onChange={e => setNewAppForm(p => ({ ...p, level: e.target.value as any, grade: e.target.value === 'JSS' ? 'JSS 1' : e.target.value === 'SSS' ? 'SSS 1' : 'Class 1' }))}
+                    onChange={e => setNewAppForm(p => ({ ...p, level: e.target.value as Applicant['level'], grade: e.target.value === 'JSS' ? 'JSS 1' : e.target.value === 'SSS' ? 'SSS 1' : 'Class 1' }))}
                     className="w-full h-10 px-3 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-primary))] focus:outline-none"
                   >
                     <option value="Pre-Primary">Pre-Primary (KG)</option>
@@ -780,7 +792,7 @@ export default function AdmissionsPage() {
                   <label className="block text-xs font-bold text-[hsl(var(--text-tertiary))] uppercase tracking-wider mb-1">Senior Secondary Stream</label>
                   <select
                     value={newAppForm.beceStream}
-                    onChange={e => setNewAppForm(p => ({ ...p, beceStream: e.target.value as any }))}
+                    onChange={e => setNewAppForm(p => ({ ...p, beceStream: e.target.value as Applicant['beceStream'] }))}
                     className="w-full h-10 px-3 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-primary))] focus:outline-none"
                   >
                     <option value="Science">Pure Science</option>

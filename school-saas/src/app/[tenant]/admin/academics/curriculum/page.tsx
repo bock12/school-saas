@@ -381,7 +381,15 @@ export default function CurriculumLibraryPage() {
     setLoading(false);
   }, [tenant, subjectFilter, statusFilter]);
 
-  useEffect(() => { loadData(); }, [loadData]);
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadData();
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadData]);
 
   const handleCreate = async (payload: { subject_id: string; academic_year_id: string; grade_level: string; notes?: string }) => {
     setSaving(true);

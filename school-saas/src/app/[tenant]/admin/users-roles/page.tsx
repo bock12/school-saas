@@ -11,13 +11,32 @@ export default async function UsersRolesPage({
   const { profile, school } = await requireTenantUser(tenant);
   const supabase = await createClient();
 
+  interface SchoolSummary {
+    id: string;
+    name: string;
+    slug: string;
+  }
+
+  interface UserRoleProfile {
+    id: string;
+    full_name: string;
+    email: string;
+    role: string;
+    job_title: string | null;
+    is_active: boolean;
+    last_login_at: string | null;
+    schoolName: string;
+    schoolSlug: string;
+    isOrgLevel: boolean;
+  }
+
   let orgId = school.id;
-  let isOrgLevel = school.type === 'organization' || profile.role === 'org_admin';
+  const isOrgLevel = school.type === 'organization' || profile.role === 'org_admin';
 
   // If the user is an org admin, they can see all users in the org and child schools.
   // If they are a school admin, they only see users in their school.
-  let allProfiles: any[] = [];
-  let schoolsMap: Record<string, any> = {};
+  let allProfiles: UserRoleProfile[] = [];
+  const schoolsMap: Record<string, SchoolSummary> = {};
 
   if (isOrgLevel) {
     // Determine the actual org ID if the tenant itself is a school but the user is org_admin

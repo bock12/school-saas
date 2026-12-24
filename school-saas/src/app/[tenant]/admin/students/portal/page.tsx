@@ -43,6 +43,97 @@ type StudentTab =
   | 'support'
   | 'settings';
 
+type SchoolLevel = 'primary' | 'junior' | 'senior';
+type StudentLeadershipRole = 'head_prefect' | 'library_prefect' | 'sports_captain' | 'standard';
+type AcademicSection = 'subjects' | 'grades' | 'assignments' | 'resources';
+type AnalyticsSubTab = 'overview' | 'subjects' | 'gpa_trend' | 'attendance_trend' | 'assignments' | 'exam_comp';
+type ExamSubTab = 'timetable' | 'upcoming' | 'results' | 'history';
+type Weekday = 'Monday' | 'Tuesday' | 'Wednesday' | 'Thursday' | 'Friday';
+type ChatFilter = 'all' | 'unread' | 'groups' | 'starred';
+type NotificationFilter = 'all' | 'unread' | 'assignment' | 'result' | 'announcement' | 'message' | 'finance' | 'attendance';
+type LibrarySubTab = 'dashboard' | 'search' | 'borrowed' | 'reservations' | 'history' | 'fines';
+type AssignmentFilter = 'all' | 'pending' | 'submitted' | 'late' | 'marked';
+type LmsSubTab = 'materials' | 'videos' | 'quizzes' | 'discussions';
+type ClubsSubTab = 'my_clubs' | 'browse' | 'schedules' | 'events' | 'participation' | 'achievements';
+type DisciplineSubTab = 'overview' | 'commendations' | 'warnings' | 'records' | 'merits' | 'demerits' | 'health';
+type DocumentsCategory = 'all' | 'reports' | 'admission' | 'id_card' | 'certificates' | 'receipts' | 'timetable' | 'transcript';
+type PaymentMethod = 'card' | 'momo' | 'bank';
+type AiSubTab = 'explain' | 'quiz' | 'summarize' | 'study_plan' | 'qa' | 'weak_topics';
+type SupportSubTab = 'faqs' | 'tickets' | 'ict_contact' | 'report_issue';
+type PortalLanguage = 'en' | 'fr' | 'es' | 'ha' | 'yo' | 'ig';
+type DisplayTheme = 'dark' | 'light' | 'system';
+
+interface StudentProfileSummary {
+  fullName: string;
+  studentId: string;
+  className: string;
+  house: string;
+  gpa: string;
+  attendanceRate: string;
+  pendingHomework: number;
+  overallAverage: string;
+}
+
+interface ChatMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  text: string;
+  time: string;
+  date: string;
+  status: string;
+  reactions: Record<string, number>;
+}
+
+interface ChatChannel {
+  id: string;
+  name: string;
+  type: string;
+  avatar: string;
+  role: string;
+  online: boolean;
+  status: string;
+  unread: number;
+  isPinned: boolean;
+  messages: ChatMessage[];
+}
+
+interface TimetableCell {
+  sub: string;
+  teacher: string;
+  room: string;
+}
+
+interface AiQuizQuestion {
+  id: string;
+  question: string;
+  options: string[];
+  correctAnswer: number;
+  selectedAnswer: number | null;
+  explanation: string;
+}
+
+interface AiNoteSummaryResult {
+  summary: string[];
+  flashcards: Array<{ front: string; back: string }>;
+}
+
+interface AiStudyPlanItem {
+  day: string;
+  subject: string;
+  activity: string;
+  focus: string;
+}
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export default function StudentPortalPage() {
   const params = useParams();
   const searchParams = useSearchParams();
@@ -57,10 +148,17 @@ export default function StudentPortalPage() {
   const [activeTab, setActiveTab] = useState<StudentTab>('dashboard');
 
   useEffect(() => {
-    setMounted(true);
-    if (tabParam) {
-      setActiveTab(tabParam);
-    }
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      setMounted(true);
+      if (tabParam) {
+        setActiveTab(tabParam);
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, [tabParam]);
 
   // States for interactive actions
@@ -68,7 +166,7 @@ export default function StudentPortalPage() {
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
 
   // Real DB state (fallback to demo defaults)
-  const [studentData, setStudentData] = useState<any>({
+  const [studentData, setStudentData] = useState<StudentProfileSummary>({
     fullName: 'Emeka Obi',
     studentId: 'STU-2026-9081',
     className: 'SS2 Blue (Grade 10)',
@@ -130,7 +228,7 @@ export default function StudentPortalPage() {
   const [userStatusMessage, setUserStatusMessage] = useState('Available 👋');
   const [activeChatChannelId, setActiveChatChannelId] = useState('c1');
   const [chatInputText, setChatInputText] = useState('');
-  const [replyingToMsg, setReplyingToMsg] = useState<any | null>(null);
+  const [replyingToMsg, setReplyingToMsg] = useState<ChatMessage | null>(null);
   const [showCallModal, setShowCallModal] = useState<{ type: 'voice' | 'video'; name: string } | null>(null);
   const [showNewDmModal, setShowNewDmModal] = useState(false);
   const [newDmRecipient, setNewDmRecipient] = useState('Mr. Kwame Darko (Math Teacher)');
@@ -142,7 +240,7 @@ export default function StudentPortalPage() {
   const [libraryCategoryFilter, setLibraryCategoryFilter] = useState('all');
   const [libraryToast, setLibraryToast] = useState<string | null>(null);
 
-  const [borrowedBooksData, setBorrowedBooksData] = useState<any[]>([
+  const [borrowedBooksData, setBorrowedBooksData] = useState([
     {
       id: 'b1',
       title: 'Fundamentals of Physics 11th Edition',
@@ -171,7 +269,7 @@ export default function StudentPortalPage() {
     }
   ]);
 
-  const [reservedBooksData, setReservedBooksData] = useState<any[]>([
+  const [reservedBooksData, setReservedBooksData] = useState([
     {
       id: 'r1',
       title: 'Introduction to Algorithms 3rd Edition',
@@ -186,7 +284,7 @@ export default function StudentPortalPage() {
     }
   ]);
 
-  const [readingHistoryData, setReadingHistoryData] = useState<any[]>([
+  const [readingHistoryData, setReadingHistoryData] = useState([
     {
       id: 'h1',
       title: 'Macbeth (Folger Shakespeare Library)',
@@ -207,7 +305,7 @@ export default function StudentPortalPage() {
     }
   ]);
 
-  const [libraryCatalogData, setLibraryCatalogData] = useState<any[]>([
+  const [libraryCatalogData, setLibraryCatalogData] = useState([
     {
       id: 'cat1',
       title: 'Pure Mathematics 5th Edition',
@@ -279,7 +377,7 @@ export default function StudentPortalPage() {
   const [disciplineSubTab, setDisciplineSubTab] = useState<'overview' | 'commendations' | 'warnings' | 'records' | 'merits' | 'demerits' | 'health'>('overview');
   const [conductStandingTier, setConductStandingTier] = useState<string>('Good Standing');
 
-  const [commendationsData, setCommendationsData] = useState<any[]>([
+  const [commendationsData, setCommendationsData] = useState([
     {
       id: 'com1',
       title: 'Science Fair Peer Tutoring Excellence Citation',
@@ -309,7 +407,7 @@ export default function StudentPortalPage() {
     }
   ]);
 
-  const [warningsData, setWarningsData] = useState<any[]>([
+  const [warningsData, setWarningsData] = useState([
     {
       id: 'warn1',
       title: 'Morning Assembly Late Arrival Advisory',
@@ -330,7 +428,7 @@ export default function StudentPortalPage() {
     }
   ]);
 
-  const [disciplineRecordsData, setDisciplineRecordsData] = useState<any[]>([
+  const [disciplineRecordsData, setDisciplineRecordsData] = useState([
     {
       id: 'rec1',
       incident: 'Unexcused Assembly Delay',
@@ -355,7 +453,7 @@ export default function StudentPortalPage() {
     }
   ]);
 
-  const [meritsData, setMeritsData] = useState<any[]>([
+  const [meritsData, setMeritsData] = useState([
     { id: 'm1', date: 'July 20, 2026', title: 'STEM Peer Tutoring', points: '+25', category: 'Academic Excellence' },
     { id: 'm2', date: 'June 14, 2026', title: 'Punctuality Honor Roll', points: '+15', category: 'Punctuality' },
     { id: 'm3', date: 'May 08, 2026', title: 'Inter-House Sportsmanship', points: '+20', category: 'Sportsmanship' },
@@ -363,7 +461,7 @@ export default function StudentPortalPage() {
     { id: 'm5', date: 'March 10, 2026', title: 'Math Olympiad Representative', points: '+10', category: 'Academic Excellence' }
   ]);
 
-  const [demeritsData, setDemeritsData] = useState<any[]>([
+  const [demeritsData, setDemeritsData] = useState([
     { id: 'd1', date: 'July 05, 2026', title: 'Morning Assembly Late Arrival', points: '-5', category: 'Punctuality' },
     { id: 'd2', date: 'June 02, 2026', title: 'Lab Attire Non-Compliance', points: '-5', category: 'Safety Rules' }
   ]);
@@ -372,7 +470,7 @@ export default function StudentPortalPage() {
   const [clubsSubTab, setClubsSubTab] = useState<'my_clubs' | 'browse' | 'schedules' | 'events' | 'participation' | 'achievements'>('my_clubs');
   const [clubsToast, setClubsToast] = useState<string | null>(null);
 
-  const [clubsData, setClubsData] = useState<any[]>([
+  const [clubsData, setClubsData] = useState([
     {
       id: 'club1',
       name: 'Robotics & AI Innovation Club',
@@ -465,7 +563,7 @@ export default function StudentPortalPage() {
     }
   ]);
 
-  const [clubEventsData, setClubEventsData] = useState<any[]>([
+  const [clubEventsData, setClubEventsData] = useState([
     {
       id: 'ev1',
       title: 'Annual National Secondary Robotics Hackathon 2026',
@@ -508,7 +606,7 @@ export default function StudentPortalPage() {
     }
   ]);
 
-  const [achievementsData, setAchievementsData] = useState<any[]>([
+  const [achievementsData, setAchievementsData] = useState([
     {
       id: 'ach1',
       title: '1st Place Gold Medal — Regional Physics Olympiad 2026',
@@ -625,7 +723,7 @@ export default function StudentPortalPage() {
   const [documentsCategory, setDocumentsCategory] = useState<'all' | 'reports' | 'admission' | 'id_card' | 'certificates' | 'receipts' | 'timetable' | 'transcript'>('all');
   const [documentsToast, setDocumentsToast] = useState<string | null>(null);
 
-  const [studentDocumentsData] = useState<any[]>([
+  const [studentDocumentsData] = useState([
     {
       id: 'doc1',
       title: 'Official Term Report Card — Term 1 2026/2027',
@@ -773,7 +871,7 @@ export default function StudentPortalPage() {
     guardianSmsPhone: '+234-803-333-4455'
   });
 
-  const [notificationsData, setNotificationsData] = useState<any[]>([
+  const [notificationsData, setNotificationsData] = useState([
     {
       id: 'notif1',
       title: 'Assignment Due Reminder',
@@ -878,7 +976,7 @@ export default function StudentPortalPage() {
   const [analyticsSubTab, setAnalyticsSubTab] = useState<'overview' | 'subjects' | 'gpa_trend' | 'attendance_trend' | 'assignments' | 'exam_comp'>('overview');
   const [analyticsToast, setAnalyticsToast] = useState<string | null>(null);
 
-  const [subjectPerformanceData] = useState<any[]>([
+  const [subjectPerformanceData] = useState([
     { subject: 'Mathematics (MATH-101)', score: 92, grade: 'A+', target: 95, icon: '📐', barColor: 'from-blue-600 to-indigo-600', status: 'Mastery Level' },
     { subject: 'English Literature (ENG-301)', score: 90, grade: 'A', target: 92, icon: '📖', barColor: 'from-purple-600 to-pink-600', status: 'Mastery Level' },
     { subject: 'Organic Chemistry (CHEM-202)', score: 88, grade: 'A', target: 90, icon: '🧪', barColor: 'from-emerald-600 to-teal-600', status: 'Strong' },
@@ -886,7 +984,7 @@ export default function StudentPortalPage() {
     { subject: 'World History (HIST-102)', score: 78, grade: 'B+', target: 85, icon: '📜', barColor: 'from-rose-600 to-red-600', status: 'Focus Area' }
   ]);
 
-  const [gpaTrendData] = useState<any[]>([
+  const [gpaTrendData] = useState([
     { term: 'Term 1 (2024/2025)', gpa: 3.65, status: 'First Year Baseline' },
     { term: 'Term 2 (2024/2025)', gpa: 3.72, status: 'Steady Improvement' },
     { term: 'Term 3 (2024/2025)', gpa: 3.78, status: 'Honor Roll' },
@@ -895,7 +993,7 @@ export default function StudentPortalPage() {
     { term: 'Term 3 Target', gpa: 3.92, status: 'Projected Target' }
   ]);
 
-  const [attendanceTrendData] = useState<any[]>([
+  const [attendanceTrendData] = useState([
     { month: 'January', rate: 94, status: '18 / 19 Days' },
     { month: 'February', rate: 96, status: '19 / 20 Days' },
     { month: 'March', rate: 98, status: '21 / 22 Days' },
@@ -904,7 +1002,7 @@ export default function StudentPortalPage() {
     { month: 'June', rate: 96, status: '19 / 20 Days' }
   ]);
 
-  const [examComparisonData] = useState<any[]>([
+  const [examComparisonData] = useState([
     { subject: 'Mathematics', midterm: 88, final: 94, diff: '+6%', trend: 'up' },
     { subject: 'Organic Chemistry', midterm: 82, final: 88, diff: '+6%', trend: 'up' },
     { subject: 'Modern Physics', midterm: 80, final: 85, diff: '+5%', trend: 'up' },
@@ -924,7 +1022,7 @@ export default function StudentPortalPage() {
 
   // Practice Quiz State
   const [aiQuizSubject, setAiQuizSubject] = useState('Mathematics (Algebra & Proofs)');
-  const [aiQuizQuestions, setAiQuizQuestions] = useState<any[] | null>([
+  const [aiQuizQuestions, setAiQuizQuestions] = useState<AiQuizQuestion[] | null>([
     {
       id: 'q1',
       question: 'In the quadratic equation ax² + bx + c = 0, what does the discriminant (b² - 4ac) determine?',
@@ -946,11 +1044,11 @@ export default function StudentPortalPage() {
 
   // Note Summarizer State
   const [aiNoteText, setAiNoteText] = useState('Photosynthesis takes place in chloroplasts. Chlorophyll absorbs solar radiation to drive the light-dependent reaction, generating ATP and NADPH. In the Calvin Cycle (light-independent), carbon dioxide is fixed by RuBisCO to synthesize glucose (C6H12O6).');
-  const [aiNoteSummaryResult, setAiNoteSummaryResult] = useState<any | null>(null);
+  const [aiNoteSummaryResult, setAiNoteSummaryResult] = useState<AiNoteSummaryResult | null>(null);
 
   // Recommended Study Plan State
   const [aiStudyPlanTarget, setAiStudyPlanTarget] = useState('Target GPA 3.90 for Term 3 Finals');
-  const [aiGeneratedStudyPlan, setAiGeneratedStudyPlan] = useState<any[] | null>([
+  const [aiGeneratedStudyPlan, setAiGeneratedStudyPlan] = useState<AiStudyPlanItem[] | null>([
     { day: 'Monday (04:30 PM - 06:00 PM)', subject: 'Organic Chemistry (CHEM-202)', activity: 'Practice Electrophilic Addition reaction mechanisms & mechanism diagrams.', focus: 'Weak Topic (+5% boost needed)' },
     { day: 'Wednesday (05:00 PM - 06:30 PM)', subject: 'World History (HIST-102)', activity: 'Draft 3 essay thesis statements with chronological citations.', focus: 'Essay Formatting Boost' },
     { day: 'Friday (04:00 PM - 05:30 PM)', subject: 'Mathematics (MATH-101)', activity: 'Solve past exam questions on polynomial derivations.', focus: 'Mastery Consolidation' }
@@ -961,7 +1059,7 @@ export default function StudentPortalPage() {
   const [aiQaResponse, setAiQaResponse] = useState<string | null>(null);
 
   // Identified Weak Topics Data
-  const [weakTopicsData] = useState<any[]>([
+  const [weakTopicsData] = useState([
     {
       id: 'w1',
       subject: 'Organic Chemistry (CHEM-202)',
@@ -996,7 +1094,7 @@ export default function StudentPortalPage() {
   const [idCardToast, setIdCardToast] = useState<string | null>(null);
   const [qrToken, setQrToken] = useState('SCH-QR-8842-9901-SEC');
 
-  const [idCardUseLogs] = useState<any[]>([
+  const [idCardUseLogs] = useState([
     {
       id: 'ul1',
       system: 'Attendance RFID Scanner',
@@ -1067,7 +1165,7 @@ export default function StudentPortalPage() {
   ]);
 
   // Active Sessions Data
-  const [activeLoginSessions, setActiveLoginSessions] = useState<any[]>([
+  const [activeLoginSessions, setActiveLoginSessions] = useState([
     { id: 's1', device: 'Chrome on Windows 11 (This Device)', location: 'Lagos, Nigeria', ip: '102.89.44.12', time: 'Active Now', current: true },
     { id: 's2', device: 'Safari on iPhone 15 Pro', location: 'Lagos, Nigeria', ip: '102.89.44.89', time: 'Today at 02:15 PM', current: false },
     { id: 's3', device: 'EduPage Android App v4.2', location: 'Abuja, Nigeria', ip: '197.210.8.55', time: 'Yesterday at 09:30 AM', current: false }
@@ -1087,7 +1185,7 @@ export default function StudentPortalPage() {
   const [ticketDescription, setTicketDescription] = useState('');
 
   // Active Support Tickets List
-  const [supportTickets, setSupportTickets] = useState<any[]>([
+  const [supportTickets, setSupportTickets] = useState([
     {
       id: 'TICK-8842-01',
       category: 'ICT & Portal Login',
@@ -1124,7 +1222,7 @@ export default function StudentPortalPage() {
   ]);
 
   // Frequently Asked Questions (FAQs) Knowledge Base Data
-  const [faqList] = useState<any[]>([
+  const [faqList] = useState([
     {
       id: 'f1',
       category: 'Portal & Passwords',
@@ -1167,7 +1265,7 @@ export default function StudentPortalPage() {
 
   // 3. Offline-First & Sync Engine State
   const [isOnline, setIsOnline] = useState(true);
-  const [pendingSyncQueue, setPendingSyncQueue] = useState<any[]>([
+  const [pendingSyncQueue, setPendingSyncQueue] = useState([
     { id: 'sq1', type: 'Offline Note Draft', detail: 'Organic Chemistry Calvin Cycle Notes', timestamp: '10 mins ago' },
     { id: 'sq2', type: 'Assignment Submission Draft', detail: 'Physics Homework PDF', timestamp: '5 mins ago' }
   ]);
@@ -1175,7 +1273,7 @@ export default function StudentPortalPage() {
 
   // 4. Real-Time WebSocket Channel State
   const [webSocketStatus, setWebSocketStatus] = useState<'connected' | 'reconnecting'>('connected');
-  const [liveSocketEvents] = useState<any[]>([
+  const [liveSocketEvents] = useState([
     { id: 'se1', text: '🔔 New Math Assignment Posted: Homework #5 due Friday', time: 'Just now' },
     { id: 'se2', text: '🗓️ Gate RFID Attendance Check-in Verified (07:42 AM)', time: '2 mins ago' }
   ]);
@@ -1189,21 +1287,21 @@ export default function StudentPortalPage() {
   const [isHighContrast, setIsHighContrast] = useState(false);
 
   // 7. Student Career Portfolio Showcase Data
-  const [portfolioProjects] = useState<any[]>([
+  const [portfolioProjects] = useState([
     { id: 'p1', title: 'Solar Powered Hydroponics Farming Kit', category: 'STEM Research Project', date: 'May 2026', grade: 'Grade A+ (Distinction)', desc: 'Engineered a micro-controller automated nutrient feeding system for indoor school greenhouse.' },
     { id: 'p2', title: 'Comparative Analysis of African Post-Colonial Literature', category: 'Literature Essay', date: 'March 2026', grade: 'Published in School Journal', desc: 'Critical breakdown of narrative structures in Chinua Achebe and Wole Soyinka works.' }
   ]);
-  const [portfolioCertificates] = useState<any[]>([
+  const [portfolioCertificates] = useState([
     { id: 'cert1', title: 'WAEC Senior STEM Excellence Certification', issuer: 'West African Examinations Council', year: '2026', badge: '📜 Verified Credential' },
     { id: 'cert2', title: 'National Mathematics Olympiad Finalist', issuer: 'National Mathematical Centre', year: '2025', badge: '🥇 Gold Medalist' },
     { id: 'cert3', title: 'Red Cross First Aid & CPR Certification', issuer: 'Nigerian Red Cross Society', year: '2024', badge: '🏥 Active Certified' }
   ]);
-  const [portfolioExtracurriculars] = useState<any[]>([
+  const [portfolioExtracurriculars] = useState([
     { id: 'ex1', role: 'President & Founder', club: 'Debate & Public Speaking Society', period: '2025 — Present', impact: 'Led 12-member team to National High School Debate Finals victory.' },
     { id: 'ex2', role: 'Team Captain', club: 'Mandela House First Eleven Football Squad', period: '2024 — 2026', impact: 'Captained House to Inter-House Sports Championship Trophy.' }
   ]);
 
-  const [chatChannels, setChatChannels] = useState<any[]>([
+  const [chatChannels, setChatChannels] = useState<ChatChannel[]>([
     {
       id: 'c1',
       name: 'Mr. Kwame Darko (Math Teacher)',
@@ -1400,7 +1498,7 @@ export default function StudentPortalPage() {
       <!DOCTYPE html>
       <html>
         <head>
-          <title>Weekly Timetable - ${studentData.fullName}</title>
+          <title>Weekly Timetable - ${escapeHtml(studentData.fullName)}</title>
           <meta charset="utf-8" />
           <script src="https://cdn.tailwindcss.com"></script>
           <style>
@@ -1421,7 +1519,7 @@ export default function StudentPortalPage() {
           <div class="mb-4 pb-2 border-b-2 border-slate-800 flex justify-between items-center">
             <div>
               <h1 class="text-xl font-black uppercase">Albert Academy — Official Student Timetable</h1>
-              <p class="text-xs text-slate-600">Student: ${studentData.fullName} | ID: STU-2026-9081 | Class: ${studentData.className} | Term: 2026/2027 First Term</p>
+              <p class="text-xs text-slate-600">Student: ${escapeHtml(studentData.fullName)} | ID: ${escapeHtml(studentData.studentId)} | Class: ${escapeHtml(studentData.className)} | Term: 2026/2027 First Term</p>
             </div>
           </div>
           ${timetableElement.outerHTML}
@@ -1457,7 +1555,7 @@ export default function StudentPortalPage() {
       <!DOCTYPE html>
       <html>
         <head>
-          <title>Report Card - ${studentData.fullName}</title>
+          <title>Report Card - ${escapeHtml(studentData.fullName)}</title>
           <meta charset="utf-8" />
           <script src="https://cdn.tailwindcss.com"></script>
           <style>
@@ -1516,7 +1614,7 @@ export default function StudentPortalPage() {
             .single();
 
           if (profile) {
-            setStudentData((prev: any) => ({
+            setStudentData((prev) => ({
               ...prev,
               fullName: profile.full_name || prev.fullName,
               studentId: profile.staff_id || `STU-${user.id.substring(0, 6).toUpperCase()}`,
@@ -1714,7 +1812,7 @@ export default function StudentPortalPage() {
                 <button
                   key={lvl.id}
                   onClick={() => {
-                    setSchoolLevel(lvl.id as any);
+                    setSchoolLevel(lvl.id as SchoolLevel);
                     if (lvl.id === 'primary') setViewMode('simple');
                     else setViewMode('advanced');
                   }}
@@ -1735,7 +1833,7 @@ export default function StudentPortalPage() {
               <select
                 value={studentLeadershipRole}
                 onChange={e => {
-                  setStudentLeadershipRole(e.target.value as any);
+                  setStudentLeadershipRole(e.target.value as StudentLeadershipRole);
                   setPrefectToast(`Switched active role tools to: ${e.target.value.replace('_', ' ').toUpperCase()}`);
                   setTimeout(() => setPrefectToast(null), 3000);
                 }}
@@ -2080,7 +2178,7 @@ export default function StudentPortalPage() {
                         <button
                           key={qa.id}
                           onClick={() => {
-                            if (qa.tab) setActiveTab(qa.tab as any);
+                            if (qa.tab) setActiveTab(qa.tab as StudentTab);
                             else if (qa.action) handleAction(qa.action);
                           }}
                           className={`p-3.5 rounded-2xl border text-center transition-all duration-300 flex flex-col items-center justify-center gap-2 cursor-pointer shadow-md hover:-translate-y-1 ${qa.color}`}
@@ -3364,7 +3462,7 @@ export default function StudentPortalPage() {
                     ].map(sub => (
                       <button
                         key={sub.id}
-                        onClick={() => setAcademicSection(sub.id as any)}
+                        onClick={() => setAcademicSection(sub.id as AcademicSection)}
                         className={`px-4 py-2 rounded-2xl text-xs font-bold transition-all ${
                           academicSection === sub.id
                             ? 'bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white shadow-md'
@@ -4262,7 +4360,7 @@ export default function StudentPortalPage() {
                     ].map(st => (
                       <button
                         key={st.id}
-                        onClick={() => setAnalyticsSubTab(st.id as any)}
+                        onClick={() => setAnalyticsSubTab(st.id as AnalyticsSubTab)}
                         className={`px-4 py-2 rounded-2xl text-xs font-bold transition-all ${
                           analyticsSubTab === st.id
                             ? 'bg-indigo-600 text-white shadow-md'
@@ -4505,7 +4603,7 @@ export default function StudentPortalPage() {
                     ].map(sub => (
                       <button
                         key={sub.id}
-                        onClick={() => setExamSubTab(sub.id as any)}
+                        onClick={() => setExamSubTab(sub.id as ExamSubTab)}
                         className={`px-4 py-2 rounded-2xl text-xs font-bold transition-all ${
                           examSubTab === sub.id
                             ? 'bg-rose-600 text-white shadow-md'
@@ -4572,7 +4670,7 @@ export default function StudentPortalPage() {
                           {['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'].map(day => (
                             <button
                               key={day}
-                              onClick={() => setSelectedDay(day as any)}
+                              onClick={() => setSelectedDay(day as Weekday)}
                               className={`px-5 py-2.5 rounded-2xl text-xs font-bold transition-all ${
                                 selectedDay === day
                                   ? 'bg-amber-500 text-white shadow-md'
@@ -4740,7 +4838,7 @@ export default function StudentPortalPage() {
                                   <td className="py-2.5 px-3 text-left font-bold border-r border-[hsl(var(--border))] text-[10px] text-[hsl(var(--text-tertiary))]">
                                     {row.period}
                                   </td>
-                                  {[row.mon, row.tue, row.wed, row.thu, row.fri].map((cell: any, cIdx) => (
+                                  {[row.mon, row.tue, row.wed, row.thu, row.fri].filter((c): c is TimetableCell => Boolean(c)).map((cell, cIdx) => (
                                     <td key={cIdx} className="py-2 px-2 border-r border-[hsl(var(--border)/0.5)] last:border-none">
                                       <p className="font-extrabold text-[11px] text-[hsl(var(--text-primary))]">{cell.sub}</p>
                                       <p className="text-[9px] text-[hsl(var(--text-secondary))]">{cell.teacher}</p>
@@ -5051,7 +5149,7 @@ export default function StudentPortalPage() {
                         ].map(f => (
                           <button
                             key={f.id}
-                            onClick={() => setChatFilter(f.id as any)}
+                            onClick={() => setChatFilter(f.id as ChatFilter)}
                             className={`px-3 py-1.5 rounded-xl text-[11px] font-bold whitespace-nowrap transition-all ${
                               chatFilter === f.id
                                 ? 'bg-indigo-600 text-white shadow-md'
@@ -5182,7 +5280,7 @@ export default function StudentPortalPage() {
                               ─── Today ───
                             </div>
 
-                            {activeCh.messages.map((msg: any) => {
+                            {activeCh.messages.map((msg) => {
                               const isMe = msg.senderName.includes('Emeka') || msg.senderId === 'me';
                               return (
                                 <div key={msg.id} className={`flex flex-col space-y-1 ${isMe ? 'items-end' : 'items-start'}`}>
@@ -5201,7 +5299,7 @@ export default function StudentPortalPage() {
 
                                     {/* Emoji Reaction Bar */}
                                     <div className="flex items-center gap-1 pt-1">
-                                      {Object.entries(msg.reactions || {}).map(([emoji, count]: any) => (
+                                      {Object.entries(msg.reactions || {}).map(([emoji, count]) => (
                                         <span key={emoji} className="px-2 py-0.5 rounded-full bg-black/20 text-[10px] font-bold">
                                           {emoji} {count}
                                         </span>
@@ -5215,9 +5313,9 @@ export default function StudentPortalPage() {
                                             onClick={() => {
                                               setChatChannels(prev => prev.map(c => c.id === activeCh.id ? {
                                                 ...c,
-                                                messages: c.messages.map((m: any) => m.id === msg.id ? {
+                                                messages: c.messages.map((m) => m.id === msg.id ? {
                                                   ...m,
-                                                  reactions: { ...m.reactions, [emoji]: ((m.reactions as any)?.[emoji] || 0) + 1 }
+                                                  reactions: { ...m.reactions, [emoji]: (m.reactions[emoji] || 0) + 1 }
                                                 } : m)
                                               } : c));
                                             }}
@@ -5532,7 +5630,7 @@ export default function StudentPortalPage() {
                         ].map(st => (
                           <button
                             key={st.id}
-                            onClick={() => setNotificationsFilter(st.id as any)}
+                            onClick={() => setNotificationsFilter(st.id as NotificationFilter)}
                             className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
                               notificationsFilter === st.id
                                 ? 'bg-amber-500 text-slate-950 shadow-md font-black'
@@ -5614,7 +5712,7 @@ export default function StudentPortalPage() {
                               <button
                                 onClick={() => {
                                   setNotificationsData(prev => prev.map(n => n.id === notif.id ? { ...n, read: true } : n));
-                                  setActiveTab(notif.actionTab as any);
+                                  setActiveTab(notif.actionTab as StudentTab);
                                 }}
                                 className="px-3.5 py-1.5 rounded-xl bg-amber-500 text-slate-950 font-black text-xs hover:bg-amber-400 transition-all flex items-center gap-1 shadow-md"
                               >
@@ -5687,7 +5785,7 @@ export default function StudentPortalPage() {
                     ].map(st => (
                       <button
                         key={st.id}
-                        onClick={() => setLibrarySubTab(st.id as any)}
+                        onClick={() => setLibrarySubTab(st.id as LibrarySubTab)}
                         className={`px-4 py-2 rounded-2xl text-xs font-bold transition-all ${
                           librarySubTab === st.id
                             ? 'bg-amber-600 text-white shadow-md'
@@ -6021,7 +6119,7 @@ export default function StudentPortalPage() {
                           <div>
                             <h4 className="font-extrabold text-[hsl(var(--text-primary))] text-sm">{hist.title}</h4>
                             <p className="text-[11px] text-[hsl(var(--text-tertiary))]">Author: {hist.author} &bull; Category: {hist.category}</p>
-                            <p className="text-[11px] text-amber-400 font-semibold mt-1">"{hist.reviewNote}"</p>
+                            <p className="text-[11px] text-amber-400 font-semibold mt-1">&ldquo;{hist.reviewNote}&rdquo;</p>
                           </div>
 
                           <div className="text-right flex-shrink-0">
@@ -6105,7 +6203,7 @@ export default function StudentPortalPage() {
                     ].map(filter => (
                       <button
                         key={filter.id}
-                        onClick={() => setAssignmentFilter(filter.id as any)}
+                        onClick={() => setAssignmentFilter(filter.id as AssignmentFilter)}
                         className={`px-4 py-2 rounded-2xl text-xs font-bold transition-all ${
                           assignmentFilter === filter.id
                             ? 'bg-[hsl(var(--accent))] text-white shadow-md'
@@ -6364,7 +6462,7 @@ export default function StudentPortalPage() {
                     ].map(sub => (
                       <button
                         key={sub.id}
-                        onClick={() => setLmsSubTab(sub.id as any)}
+                        onClick={() => setLmsSubTab(sub.id as LmsSubTab)}
                         className={`px-4 py-2 rounded-2xl text-xs font-bold transition-all ${
                           lmsSubTab === sub.id
                             ? 'bg-purple-600 text-white shadow-md'
@@ -6729,7 +6827,7 @@ export default function StudentPortalPage() {
                     ].map(st => (
                       <button
                         key={st.id}
-                        onClick={() => setClubsSubTab(st.id as any)}
+                        onClick={() => setClubsSubTab(st.id as ClubsSubTab)}
                         className={`px-4 py-2 rounded-2xl text-xs font-bold transition-all ${
                           clubsSubTab === st.id
                             ? 'bg-purple-600 text-white shadow-md'
@@ -7035,7 +7133,7 @@ export default function StudentPortalPage() {
                         ].map(st => (
                           <button
                             key={st.id}
-                            onClick={() => setDisciplineSubTab(st.id as any)}
+                            onClick={() => setDisciplineSubTab(st.id as DisciplineSubTab)}
                             className={`px-4 py-2 rounded-2xl text-xs font-bold transition-all tabular-nums ${
                               disciplineSubTab === st.id
                                 ? 'bg-emerald-600 text-white shadow-md'
@@ -7777,7 +7875,7 @@ export default function StudentPortalPage() {
                     ].map(tab => (
                       <button
                         key={tab.id}
-                        onClick={() => setDocumentsCategory(tab.id as any)}
+                        onClick={() => setDocumentsCategory(tab.id as DocumentsCategory)}
                         className={`px-4 py-2 rounded-2xl text-xs font-bold transition-all ${
                           documentsCategory === tab.id
                             ? 'bg-blue-600 text-white shadow-md'
@@ -8112,7 +8210,7 @@ export default function StudentPortalPage() {
                               <button
                                 key={m.id}
                                 type="button"
-                                onClick={() => setSelectedPayMethod(m.id as any)}
+                                onClick={() => setSelectedPayMethod(m.id as PaymentMethod)}
                                 className={`p-3 rounded-xl border font-bold text-center transition-all ${
                                   selectedPayMethod === m.id
                                     ? 'border-emerald-500 bg-emerald-500/10 text-emerald-400 shadow-md'
@@ -8255,7 +8353,7 @@ export default function StudentPortalPage() {
                       ].map(st => (
                         <button
                           key={st.id}
-                          onClick={() => setAiSubTab(st.id as any)}
+                          onClick={() => setAiSubTab(st.id as AiSubTab)}
                           className={`px-4 py-2 rounded-2xl text-xs font-bold transition-all ${
                             aiSubTab === st.id
                               ? 'bg-indigo-600 text-white shadow-md'
@@ -8571,7 +8669,7 @@ export default function StudentPortalPage() {
                               <div className="pt-3 border-t border-purple-500/20 space-y-2">
                                 <span className="text-[10px] font-mono text-purple-300 uppercase font-bold">REVISION FLASHCARDS DECK</span>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                  {aiNoteSummaryResult.flashcards.map((fc: any, fcIdx: number) => (
+                                  {aiNoteSummaryResult.flashcards.map((fc, fcIdx) => (
                                     <div key={fcIdx} className="p-4 rounded-xl border border-purple-500/20 bg-[hsl(var(--bg-secondary))] space-y-1 text-xs">
                                       <p className="font-bold text-[hsl(var(--text-primary))]">Q: {fc.front}</p>
                                       <p className="text-[11px] text-purple-300 font-mono">A: {fc.back}</p>
@@ -8817,7 +8915,7 @@ export default function StudentPortalPage() {
                     ].map(st => (
                       <button
                         key={st.id}
-                        onClick={() => setSupportSubTab(st.id as any)}
+                        onClick={() => setSupportSubTab(st.id as SupportSubTab)}
                         className={`px-4 py-2 rounded-2xl text-xs font-bold transition-all ${
                           supportSubTab === st.id
                             ? 'bg-blue-600 text-white shadow-md'
@@ -9264,7 +9362,7 @@ export default function StudentPortalPage() {
                             ].map(t => (
                               <button
                                 key={t.id}
-                                onClick={() => setSelectedTheme(t.id as any)}
+                                onClick={() => setSelectedTheme(t.id as DisplayTheme)}
                                 className={`p-2.5 rounded-xl border text-center font-bold transition-all text-xs ${
                                   selectedTheme === t.id
                                     ? 'border-indigo-500 bg-indigo-500/20 text-indigo-300 shadow-md'
@@ -9282,7 +9380,7 @@ export default function StudentPortalPage() {
                           <label className="block text-[10px] text-[hsl(var(--text-tertiary))] uppercase font-bold mb-2">Portal Language</label>
                           <select
                             value={selectedLanguage}
-                            onChange={e => setSelectedLanguage(e.target.value as any)}
+                            onChange={e => setSelectedLanguage(e.target.value as PortalLanguage)}
                             className="w-full bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] rounded-xl p-2.5 text-xs text-[hsl(var(--text-primary))] font-bold"
                           >
                             <option value="en">🇬🇧 English (Default)</option>

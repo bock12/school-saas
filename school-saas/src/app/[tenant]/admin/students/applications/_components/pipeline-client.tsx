@@ -121,7 +121,11 @@ export function ApplicationsPipeline({
 
   // Sync with fresh server props ONLY when serverApplicants actually changes
   useEffect(() => {
-    setApplicants(serverApplicants);
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) setApplicants(serverApplicants);
+    });
+    return () => { active = false; };
   }, [serverApplicants]);
 
   // Auto-dismiss toast notifications

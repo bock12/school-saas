@@ -79,7 +79,13 @@ export default function HealthCenterPage() {
   );
 
   useEffect(() => {
-    void loadOverview(false);
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) void loadOverview(false);
+    });
+    return () => {
+      active = false;
+    };
   }, [loadOverview]);
 
   const handleFeedback = useCallback((type: 'success' | 'error', message: string) => {
