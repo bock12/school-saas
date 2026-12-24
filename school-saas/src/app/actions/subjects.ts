@@ -4,10 +4,15 @@
 export type {
   SubjectCategory,
   SubjectTypeVal,
+  SelectionRuleType,
   SubjectRecord,
   SubjectPayload,
   CurriculumStreamRecord,
   SubjectFilters,
+  SubjectGroupMember,
+  SubjectGroupRecord,
+  SaveSubjectGroupPayload,
+  SubjectSelectionRuleRecord,
 } from '@/lib/actions/subjects';
 
 import {
@@ -25,6 +30,12 @@ import {
   getStreamSubjectRules as getStreamSubjectRulesAction,
   upsertStreamSubjectRule as upsertStreamSubjectRuleAction,
   deleteStreamSubjectRule as deleteStreamSubjectRuleAction,
+  getSubjectGroups as getSubjectGroupsAction,
+  saveSubjectGroup as saveSubjectGroupAction,
+  deleteSubjectGroup as deleteSubjectGroupAction,
+  getSubjectSelectionRules as getSubjectSelectionRulesAction,
+  upsertSubjectSelectionRule as upsertSubjectSelectionRuleAction,
+  deleteSubjectSelectionRule as deleteSubjectSelectionRuleAction,
   getDepartments as getDepartmentsAction,
 } from '@/lib/actions/subjects';
 
@@ -83,6 +94,30 @@ export async function upsertStreamSubjectRule(...args: Parameters<typeof upsertS
 
 export async function deleteStreamSubjectRule(...args: Parameters<typeof deleteStreamSubjectRuleAction>) {
   return deleteStreamSubjectRuleAction(...args);
+}
+
+export async function getSubjectGroups(...args: Parameters<typeof getSubjectGroupsAction>) {
+  return getSubjectGroupsAction(...args);
+}
+
+export async function saveSubjectGroup(...args: Parameters<typeof saveSubjectGroupAction>) {
+  return saveSubjectGroupAction(...args);
+}
+
+export async function deleteSubjectGroup(...args: Parameters<typeof deleteSubjectGroupAction>) {
+  return deleteSubjectGroupAction(...args);
+}
+
+export async function getSubjectSelectionRules(...args: Parameters<typeof getSubjectSelectionRulesAction>) {
+  return getSubjectSelectionRulesAction(...args);
+}
+
+export async function upsertSubjectSelectionRule(...args: Parameters<typeof upsertSubjectSelectionRuleAction>) {
+  return upsertSubjectSelectionRuleAction(...args);
+}
+
+export async function deleteSubjectSelectionRule(...args: Parameters<typeof deleteSubjectSelectionRuleAction>) {
+  return deleteSubjectSelectionRuleAction(...args);
 }
 
 export async function getDepartments(...args: Parameters<typeof getDepartmentsAction>) {

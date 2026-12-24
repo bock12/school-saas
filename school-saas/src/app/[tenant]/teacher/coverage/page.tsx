@@ -48,9 +48,13 @@ export default function TeacherCoverageLoggerPage() {
     if (!tenant) return;
     setLoading(true);
     getCohortCoverageSummaries(tenant).then(res => {
-      if (res.success && res.data.length > 0) {
+      if (res.success) {
         setOfferings(res.data);
-        setSelectedOfferingId(res.data[0].offering_id);
+        if (res.data.length > 0) {
+          setSelectedOfferingId(res.data[0].offering_id);
+        }
+      } else if (res.error) {
+        showNotification('error', res.error);
       }
       setLoading(false);
     });

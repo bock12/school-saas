@@ -10,8 +10,7 @@ import {
 } from 'lucide-react';
 import {
   getStudentElectivePackage,
-  submitStudentElectives,
-  ensureElectiveRulesAndOfferingsSeeded
+  submitStudentElectives
 } from '@/app/actions/elective-selections';
 import { getStudentStreamAssignments } from '@/app/actions/stream-assignments';
 import {
@@ -27,9 +26,8 @@ export default function StudentElectiveSelectionPage() {
   const [studentPkg, setStudentPkg] = useState<StudentElectivePackage | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [seeding, setSeeding] = useState(false);
 
-  // Student selector for demo/testing across different students
+  // Student selector shown only when staff can preview multiple students
   const [cohortStudents, setCohortStudents] = useState<Array<{ student_id: string; student_name: string; class_name?: string }>>([]);
   const [selectedStudentId, setSelectedStudentId] = useState<string>('');
 
@@ -184,19 +182,6 @@ export default function StudentElectiveSelectionPage() {
     }
   };
 
-  // 6. Seed Elective Offerings Helper
-  const handleSeedElectives = async () => {
-    setSeeding(true);
-    const res = await ensureElectiveRulesAndOfferingsSeeded(tenant);
-    setSeeding(false);
-    if (res.success) {
-      showNotification('success', res.message);
-      loadPackage();
-    } else {
-      showNotification('error', res.error || 'Failed to initialize electives.');
-    }
-  };
-
   const validationState = validateForm();
 
   return (
@@ -234,8 +219,8 @@ export default function StudentElectiveSelectionPage() {
           </p>
         </div>
 
-        {/* Demo Student Switcher */}
-        {cohortStudents.length > 0 && (
+        {/* Staff Student Preview Switcher */}
+        {cohortStudents.length > 1 && (
           <div className="flex items-center gap-2.5">
             <span className="text-xs font-bold text-[hsl(var(--text-tertiary))] hidden sm:inline">
               Student View:
@@ -390,17 +375,6 @@ export default function StudentElectiveSelectionPage() {
                   Choose your optional subjects adhering to the credit limits for each faculty group
                 </p>
               </div>
-
-              {studentPkg.elective_groups.length === 0 && (
-                <button
-                  onClick={handleSeedElectives}
-                  disabled={seeding}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-2xl bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-xs font-black hover:opacity-90 disabled:opacity-50"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  {seeding ? 'Initializing…' : 'Initialize Elective Offerings (Demo)'}
-                </button>
-              )}
             </div>
 
             {studentPkg.elective_groups.length === 0 ? (
@@ -408,7 +382,7 @@ export default function StudentElectiveSelectionPage() {
                 <BookOpen className="w-8 h-8 text-[hsl(var(--text-tertiary))] mx-auto" />
                 <h4 className="text-xs font-bold text-[hsl(var(--text-primary))]">No Elective Groups Configured</h4>
                 <p className="text-[11px] text-[hsl(var(--text-secondary))] max-w-sm mx-auto">
-                  There are currently no elective subject rules set up for this stream. Click the button above to seed standard WAEC/Sierra Leone elective tracks.
+                  Elective subject groups for this stream have not been published yet. Please check back later or contact your school administrator.
                 </p>
               </div>
             ) : (

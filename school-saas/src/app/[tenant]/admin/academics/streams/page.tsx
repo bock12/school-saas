@@ -7,7 +7,7 @@ import {
   Layers, Plus, Search, BookOpen, Users, ArrowLeft,
   Pencil, Trash2, CheckCircle2, AlertCircle, X,
   Shield, Check, AlertTriangle, Settings2, Sliders,
-  HelpCircle, ChevronRight, GraduationCap, Tag
+  HelpCircle, ChevronRight, GraduationCap, Tag, LayoutGrid
 } from 'lucide-react';
 import {
   getCurriculumStreams, createCurriculumStream,
@@ -72,6 +72,7 @@ export default function StreamsManagementPage() {
   });
 
   const [saving, setSaving] = useState(false);
+  const [deletingStream, setDeletingStream] = useState<CurriculumStreamRecord | null>(null);
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
   const showNotification = (type: 'success' | 'error', msg: string) => {
@@ -84,7 +85,7 @@ export default function StreamsManagementPage() {
     setLoading(true);
     const [streamsRes, subjectsRes] = await Promise.all([
       getCurriculumStreams(tenant),
-      getSubjects(tenant, { is_active: true, limit: 100 }),
+      getSubjects(tenant, { is_active: true, limit: 500 }),
     ]);
 
     if (streamsRes.success) setStreams(streamsRes.data);
@@ -144,13 +145,14 @@ export default function StreamsManagementPage() {
   };
 
   // Delete Stream
-  const handleDeleteStream = async (stream: CurriculumStreamRecord) => {
-    if (!confirm(`Are you sure you want to deactivate stream "${stream.name}"?`)) return;
+  const handleConfirmDeleteStream = async () => {
+    if (!deletingStream) return;
     setSaving(true);
-    const res = await deleteCurriculumStream(tenant, stream.id);
+    const res = await deleteCurriculumStream(tenant, deletingStream.id);
     setSaving(false);
     if (res.success) {
-      showNotification('success', `Stream "${stream.name}" deactivated.`);
+      showNotification('success', `Stream "${deletingStream.name}" deactivated.`);
+      setDeletingStream(null);
       loadData();
     } else {
       showNotification('error', res.error || 'Failed to delete stream.');
@@ -249,6 +251,12 @@ export default function StreamsManagementPage() {
 
         <div className="flex items-center gap-2.5 flex-wrap">
           <Link
+            href={`/${tenant}/admin/academics/subject-groups`}
+            className="flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))] hover:border-[hsl(var(--accent))] hover:text-[hsl(var(--accent))] transition-colors"
+          >
+            <LayoutGrid className="w-3.5 h-3.5" /> Subject Groups
+          </Link>
+          <Link
             href={`/${tenant}/admin/academics/stream-assignments`}
             className="flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))] hover:border-[hsl(var(--accent))] hover:text-[hsl(var(--accent))] transition-colors"
           >
@@ -336,7 +344,7 @@ export default function StreamsManagementPage() {
                     </h3>
                   </div>
 
-                  <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                  <div className="flex items-center gap-1">
                     <button
                       onClick={() => {
                         setEditingStream(stream);
@@ -349,15 +357,17 @@ export default function StreamsManagementPage() {
                         });
                         setStreamModalOpen(true);
                       }}
-                      className="p-1.5 rounded-xl hover:bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-primary))] transition-colors"
+                      className="p-2 rounded-xl hover:bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-primary))] transition-colors"
                       title="Edit Stream"
+                      aria-label={`Edit ${stream.name}`}
                     >
                       <Pencil className="w-3.5 h-3.5" />
                     </button>
                     <button
-                      onClick={() => handleDeleteStream(stream)}
-                      className="p-1.5 rounded-xl hover:bg-red-500/10 text-[hsl(var(--text-tertiary))] hover:text-red-400 transition-colors"
-                      title="Delete Stream"
+                      onClick={() => setDeletingStream(stream)}
+                      className="p-2 rounded-xl hover:bg-red-500/10 text-[hsl(var(--text-tertiary))] hover:text-red-400 transition-colors"
+                      title="Deactivate Stream"
+                      aria-label={`Deactivate ${stream.name}`}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -505,12 +515,21 @@ export default function StreamsManagementPage() {
                   </p>
                 </div>
               </div>
-              <button
-                onClick={() => setSelectedStreamForRules(null)}
-                className="p-2 rounded-xl hover:bg-[hsl(var(--bg-tertiary))]"
-              >
-                <X className="w-4 h-4 text-[hsl(var(--text-tertiary))]" />
-              </button>
+              <div className="flex items-center gap-2">
+                <Link
+                  href={`/${tenant}/admin/academics/subject-groups?stream=${selectedStreamForRules.id}`}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[11px] font-bold text-[hsl(var(--text-secondary))] hover:border-[hsl(var(--accent))] hover:text-[hsl(var(--accent))] transition-colors"
+                >
+                  <LayoutGrid className="w-3 h-3" /> Manage Groups
+                </Link>
+                <button
+                  onClick={() => setSelectedStreamForRules(null)}
+                  className="p-2 rounded-xl hover:bg-[hsl(var(--bg-tertiary))]"
+                  aria-label="Close subject rules modal"
+                >
+                  <X className="w-4 h-4 text-[hsl(var(--text-tertiary))]" />
+                </button>
+              </div>
             </div>
 
             <div className="p-6 space-y-6 flex-1">
@@ -707,6 +726,42 @@ export default function StreamsManagementPage() {
                   })}
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Deactivate Stream Confirm Modal */}
+      {deletingStream && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-3xl shadow-2xl p-6 space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-red-500/10">
+                <AlertTriangle className="w-5 h-5 text-red-400" />
+              </div>
+              <h3 className="text-base font-black text-[hsl(var(--text-primary))]">Deactivate Stream</h3>
+            </div>
+            <p className="text-sm text-[hsl(var(--text-secondary))]">
+              Are you sure you want to deactivate stream{' '}
+              <strong className="text-[hsl(var(--text-primary))]">{deletingStream.name}</strong>?
+              Historical assignments and records will be preserved.
+            </p>
+            <div className="flex gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setDeletingStream(null)}
+                className="flex-1 h-11 rounded-2xl border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleConfirmDeleteStream}
+                className="flex-1 h-11 rounded-2xl bg-red-500/15 border border-red-500/30 text-red-400 text-xs font-bold hover:bg-red-500/25 transition-colors disabled:opacity-50"
+              >
+                {saving ? 'Deactivating…' : 'Deactivate Stream'}
+              </button>
             </div>
           </div>
         </div>

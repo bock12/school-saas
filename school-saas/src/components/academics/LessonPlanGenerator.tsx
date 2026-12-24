@@ -38,8 +38,16 @@ interface LessonPlan {
   teacher_notes: string;
 }
 
+interface OfferingOption {
+  id: string;
+  label: string;
+  duration_minutes?: number;
+}
+
 interface LessonPlanGeneratorProps {
   offeringId: string;
+  offerings?: OfferingOption[];
+  tenantSlug?: string;
   topicId: string;
   topicTitle: string;
   subjectName: string;
@@ -145,14 +153,21 @@ function PhaseCard({ phase, index }: { phase: LessonPhase; index: number }) {
 
 export default function LessonPlanGenerator({
   offeringId,
+  offerings = [],
+  tenantSlug,
   topicId,
   topicTitle,
   subjectName,
   durationMinutes = 40,
   onClose,
 }: LessonPlanGeneratorProps) {
+  const [selectedOfferingId, setSelectedOfferingId] = useState(
+    offeringId || offerings[0]?.id || ''
+  );
   const [style, setStyle] = useState<'standard' | 'inquiry' | 'project' | 'direct'>('standard');
-  const [duration, setDuration] = useState(durationMinutes);
+  const [duration, setDuration] = useState(
+    offerings.find(o => o.id === (offeringId || offerings[0]?.id))?.duration_minutes || durationMinutes
+  );
   const [loading, setLoading] = useState(false);
   const [lessonPlan, setLessonPlan] = useState<LessonPlan | null>(null);
   const [error, setError] = useState('');
@@ -165,7 +180,14 @@ export default function LessonPlanGenerator({
     { id: 'direct', label: 'Direct (I/We/You)', icon: GraduationCap, desc: 'Explicit instruction with scaffolding' },
   ] as const;
 
+  const activeOfferingId = selectedOfferingId || offeringId;
+
   const handleGenerate = async () => {
+    if (!activeOfferingId) {
+      setError('Select or create a class subject offering first before generating a lesson plan.');
+      return;
+    }
+
     setLoading(true);
     setError('');
     setLessonPlan(null);
@@ -174,7 +196,13 @@ export default function LessonPlanGenerator({
       const res = await fetch('/api/academics/ai/lesson-plan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ offering_id: offeringId, topic_id: topicId, duration_minutes: duration, style }),
+        body: JSON.stringify({
+          offering_id: activeOfferingId,
+          topic_id: topicId,
+          duration_minutes: duration,
+          style,
+          ...(tenantSlug ? { tenantSlug } : {}),
+        }),
       });
 
       const data = await res.json();
@@ -246,6 +274,32 @@ export default function LessonPlanGenerator({
               </div>
             </div>
 
+            {/* Class / Offering selector when launched from Curriculum Builder */}
+            {offerings.length > 0 ? (
+              <div className="space-y-2">
+                <label className="text-xs font-black text-[hsl(var(--text-secondary))] uppercase tracking-wider">Class Offering</label>
+                <select
+                  value={activeOfferingId}
+                  onChange={e => {
+                    const nextId = e.target.value;
+                    setSelectedOfferingId(nextId);
+                    const matched = offerings.find(o => o.id === nextId);
+                    if (matched?.duration_minutes) setDuration(matched.duration_minutes);
+                  }}
+                  className="w-full h-11 px-4 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm font-semibold text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
+                >
+                  {offerings.map(o => (
+                    <option key={o.id} value={o.id}>{o.label}</option>
+                  ))}
+                </select>
+              </div>
+            ) : !activeOfferingId ? (
+              <div className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-400">
+                <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                <span>No active class offering is linked to this subject and academic year yet. Assign this subject to a class section in Teacher Allocation first to generate a class-specific lesson plan.</span>
+              </div>
+            ) : null}
+
             {/* Duration */}
             <div className="space-y-2">
               <label className="text-xs font-black text-[hsl(var(--text-secondary))] uppercase tracking-wider">Lesson Duration</label>
@@ -307,7 +361,7 @@ export default function LessonPlanGenerator({
             {/* Generate button */}
             <button
               onClick={handleGenerate}
-              disabled={loading}
+              disabled={loading || !activeOfferingId}
               className="w-full h-12 rounded-2xl bg-gradient-to-r from-violet-500 via-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white font-black text-sm flex items-center justify-center gap-2.5 hover:opacity-90 transition-opacity disabled:opacity-60 shadow-lg shadow-[hsl(var(--accent)/0.2)]"
             >
               {loading ? (

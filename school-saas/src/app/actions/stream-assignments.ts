@@ -4,6 +4,11 @@ import { revalidatePath } from 'next/cache';
 import { getPgPool } from '@/lib/db/pg-fallback';
 import { createClient } from '@/lib/supabase/server';
 import {
+  authorizeServerAction,
+  requireServerActionAuthorization,
+} from '@/lib/auth/server-action-guard';
+import { assertTenantOwnedRecords } from '@/lib/actions/tenant-owned-records';
+import {
   StudentStreamAssignmentRecord,
   AssignStudentStreamPayload,
   BatchAssignStreamPayload,
@@ -11,28 +16,80 @@ import {
   StudentEnrolledSubjectDetail
 } from '@/lib/types/curriculum';
 
-async function resolveTenantId(slugOrId: string): Promise<string | null> {
-  // Fail closed - require valid tenant identifier
+async function resolveAuthenticatedStudentScope(
+  slugOrId: string
+): Promise<{ tenantId: string; userId: string } | null> {
   if (!slugOrId || slugOrId === 'undefined' || slugOrId === 'null') {
     return null;
   }
 
-  const pool = getPgPool();
-  if (!pool) return null;
-  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(slugOrId);
-  if (isUuid) return slugOrId;
-  const res = await pool.query('SELECT id FROM tenants WHERE slug = $1 LIMIT 1', [slugOrId.toLowerCase().trim()]);
-  return res.rows[0]?.id || null;
-}
-
-async function resolveUserId(): Promise<string | null> {
   try {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
-    return user?.id || null;
+    if (!user?.id) return null;
+
+    const pool = getPgPool();
+    if (!pool) return null;
+
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(slugOrId);
+    const tenantRes = isUuid
+      ? await pool.query('SELECT id FROM tenants WHERE id = $1 LIMIT 1', [slugOrId])
+      : await pool.query('SELECT id FROM tenants WHERE slug = $1 LIMIT 1', [slugOrId.toLowerCase().trim()]);
+    const tenantId = tenantRes.rows[0]?.id as string | undefined;
+    if (!tenantId) return null;
+
+    const profileRes = await pool.query(
+      'SELECT tenant_id, is_active FROM profiles WHERE id = $1 LIMIT 1',
+      [user.id]
+    );
+    const profile = profileRes.rows[0];
+    if (!profile || profile.is_active === false || profile.tenant_id !== tenantId) {
+      return null;
+    }
+
+    return { tenantId, userId: user.id };
   } catch {
     return null;
   }
+}
+
+async function authorizeStreamAssignmentRead(tenantSlug: string): Promise<{
+  ok: boolean;
+  tenantId?: string;
+  userId?: string;
+  isStaff?: boolean;
+  error?: string;
+}> {
+  let staffAuth = await authorizeServerAction({
+    permission: 'curriculum.version.create',
+    requestedTenantSlug: tenantSlug,
+  });
+  if (!staffAuth.ok) {
+    staffAuth = await authorizeServerAction({
+      permission: 'curriculum.version.review',
+      requestedTenantSlug: tenantSlug,
+    });
+  }
+  if (staffAuth.ok) {
+    return {
+      ok: true,
+      tenantId: staffAuth.target.tenantId,
+      userId: staffAuth.user.id,
+      isStaff: true,
+    };
+  }
+
+  const studentScope = await resolveAuthenticatedStudentScope(tenantSlug);
+  if (studentScope) {
+    return {
+      ok: true,
+      tenantId: studentScope.tenantId,
+      userId: studentScope.userId,
+      isStaff: false,
+    };
+  }
+
+  return { ok: false, error: staffAuth.error || 'Authentication required.' };
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -50,16 +107,31 @@ export async function getStudentStreamAssignments(
   unassignedCount: number;
   error?: string;
 }> {
-  try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    if (!tenantId) return { success: false, data: [], totalCount: 0, assignedCount: 0, unassignedCount: 0, error: 'Tenant not found.' };
+  const auth = await authorizeStreamAssignmentRead(tenantSlug);
+  if (!auth.ok || !auth.tenantId || !auth.userId) {
+    return {
+      success: false,
+      data: [],
+      totalCount: 0,
+      assignedCount: 0,
+      unassignedCount: 0,
+      error: auth.error || 'Unauthorized.',
+    };
+  }
 
+  const tenantId = auth.tenantId;
+
+  try {
     const pool = getPgPool();
     if (!pool) return { success: false, data: [], totalCount: 0, assignedCount: 0, unassignedCount: 0, error: 'Database unavailable.' };
 
     // Resolve academic year if not provided
     let yearId = filters.academic_year_id;
-    if (!yearId) {
+    if (yearId) {
+      await assertTenantOwnedRecords(pool, tenantId, [
+        { table: 'academic_years', id: yearId, label: 'Academic year' },
+      ]);
+    } else {
       const curYear = await pool.query(
         `SELECT id FROM academic_years WHERE tenant_id = $1 AND is_current = true LIMIT 1`,
         [tenantId]
@@ -82,6 +154,12 @@ export async function getStudentStreamAssignments(
     const conditions = ['s.tenant_id = $1', 's.is_active = true'];
     const params: unknown[] = [tenantId, yearId];
     let p = 3;
+
+    // Non-staff users (students) may only view their own assignment record
+    if (!auth.isStaff) {
+      conditions.push(`s.profile_id = $${p++}`);
+      params.push(auth.userId);
+    }
 
     if (filters.stream_id) {
       if (filters.stream_id === 'unassigned') {
@@ -165,17 +243,17 @@ export async function getStudentStreamAssignments(
           WHERE sse.student_id = s.id
             AND sse.tenant_id = s.tenant_id
             AND so.academic_year_id = $2
-            AND sse.enrollment_type = 'elective'
+            AND sse.enrollment_type IN ('stream_elective', 'elective')
             AND sse.status = 'active'
         ), 0)::int AS elective_subjects_count
       FROM students s
       LEFT JOIN class_enrollments ce ON ce.student_id = s.id AND ce.academic_year_id = $2
       LEFT JOIN sections sec ON sec.id = ce.section_id
       LEFT JOIN classes cl ON cl.id = sec.class_id
-      LEFT JOIN student_stream_assignments ssa ON ssa.student_id = s.id AND ssa.academic_year_id = $2 AND ssa.status = 'active'
-      LEFT JOIN curriculum_streams cs ON cs.id = ssa.stream_id
-      LEFT JOIN curriculum_streams pcs ON pcs.id = ssa.previous_stream_id
-      LEFT JOIN academic_years ay ON ay.id = $2
+      LEFT JOIN student_stream_assignments ssa ON ssa.student_id = s.id AND ssa.tenant_id = s.tenant_id AND ssa.academic_year_id = $2 AND ssa.status = 'active'
+      LEFT JOIN curriculum_streams cs ON cs.id = ssa.stream_id AND cs.tenant_id = s.tenant_id
+      LEFT JOIN curriculum_streams pcs ON pcs.id = ssa.previous_stream_id AND pcs.tenant_id = s.tenant_id
+      LEFT JOIN academic_years ay ON ay.id = $2 AND ay.tenant_id = s.tenant_id
       WHERE ${conditions.join(' AND ')}
       ORDER BY cl.sort_order NULLS LAST, sec.name NULLS LAST, s.last_name, s.first_name
     `;
@@ -207,20 +285,30 @@ export async function assignStudentToStream(
   tenantSlug: string,
   payload: AssignStudentStreamPayload
 ): Promise<{ success: boolean; assignmentId?: string; coreEnrolledCount?: number; error?: string }> {
-  try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    const userId = await resolveUserId();
-    if (!tenantId) return { success: false, error: 'Tenant not found.' };
+  const authorization = await requireServerActionAuthorization({
+    permission: 'curriculum.version.create',
+    requestedTenantSlug: tenantSlug,
+  });
+  const tenantId = authorization.target.tenantId;
+  const userId = authorization.user.id;
 
+  try {
     const pool = getPgPool();
     if (!pool) return { success: false, error: 'Database unavailable.' };
+
+    await assertTenantOwnedRecords(pool, tenantId, [
+      { table: 'students', id: payload.student_id, label: 'Student' },
+      { table: 'curriculum_streams', id: payload.stream_id, label: 'Curriculum stream' },
+      { table: 'academic_years', id: payload.academic_year_id, label: 'Academic year' },
+      { table: 'sections', id: payload.section_id || undefined, label: 'Section' },
+    ]);
 
     // 1. Resolve section_id if not provided
     let sectionId = payload.section_id;
     if (!sectionId) {
       const ce = await pool.query(
-        `SELECT section_id FROM class_enrollments WHERE student_id = $1 AND academic_year_id = $2 LIMIT 1`,
-        [payload.student_id, payload.academic_year_id]
+        `SELECT section_id FROM class_enrollments WHERE tenant_id = $1 AND student_id = $2 AND academic_year_id = $3 LIMIT 1`,
+        [tenantId, payload.student_id, payload.academic_year_id]
       );
       if (ce.rows.length > 0) sectionId = ce.rows[0].section_id;
     }
@@ -236,7 +324,7 @@ export async function assignStudentToStream(
        VALUES (
          $1, $2, $3, $4, $5,
          $6, $7,
-         (SELECT stream_id FROM student_stream_assignments WHERE student_id = $2 AND academic_year_id = $4 LIMIT 1),
+         (SELECT stream_id FROM student_stream_assignments WHERE tenant_id = $1 AND student_id = $2 AND academic_year_id = $4 LIMIT 1),
          'active',
          false, false, false
        )
@@ -252,6 +340,7 @@ export async function assignStudentToStream(
          assigned_by = EXCLUDED.assigned_by,
          assigned_at = NOW(),
          status = 'active'
+       WHERE student_stream_assignments.tenant_id = $1
        RETURNING id, stream_id`,
       [
         tenantId,
@@ -265,19 +354,23 @@ export async function assignStudentToStream(
     );
 
     const assignmentId = upsertRes.rows[0]?.id;
+    if (!assignmentId) {
+      return { success: false, error: 'Stream assignment could not be updated for this school.' };
+    }
 
     // 3. Query the number of core subjects auto-enrolled by the trigger
     const coreCountRes = await pool.query(
       `SELECT COUNT(*)
        FROM student_subject_enrollments sse
        JOIN subject_offerings so ON so.id = sse.offering_id
-       WHERE sse.student_id = $1
-         AND so.academic_year_id = $2
+       WHERE sse.tenant_id = $1
+         AND sse.student_id = $2
+         AND so.academic_year_id = $3
          AND sse.enrollment_type = 'stream_core'
          AND sse.status = 'active'`,
-      [payload.student_id, payload.academic_year_id]
+      [tenantId, payload.student_id, payload.academic_year_id]
     );
-    const coreCount = parseInt(coreCountRes.rows[0]?.count || '0');
+    const coreCount = parseInt(coreCountRes.rows[0]?.count || '0', 10);
 
     // 4. Log to academic_audit_logs
     await pool.query(
@@ -307,13 +400,28 @@ export async function batchAssignStudentsToStream(
   tenantSlug: string,
   payload: BatchAssignStreamPayload
 ): Promise<{ success: boolean; count: number; error?: string }> {
+  const authorization = await requireServerActionAuthorization({
+    permission: 'curriculum.version.create',
+    requestedTenantSlug: tenantSlug,
+  });
+  const tenantId = authorization.target.tenantId;
+
   try {
     if (!payload.student_ids || payload.student_ids.length === 0) {
       return { success: false, count: 0, error: 'No students selected for stream assignment.' };
     }
 
+    const pool = getPgPool();
+    if (!pool) return { success: false, count: 0, error: 'Database unavailable.' };
+
+    await assertTenantOwnedRecords(pool, tenantId, [
+      { table: 'curriculum_streams', id: payload.stream_id, label: 'Curriculum stream' },
+      { table: 'academic_years', id: payload.academic_year_id, label: 'Academic year' },
+      { table: 'sections', id: payload.section_id || undefined, label: 'Section' },
+    ]);
+
     let successCount = 0;
-    for (const studentId of payload.student_ids) {
+    for (const studentId of Array.from(new Set(payload.student_ids.filter(Boolean)))) {
       const res = await assignStudentToStream(tenantSlug, {
         student_id: studentId,
         stream_id: payload.stream_id,
@@ -325,7 +433,7 @@ export async function batchAssignStudentsToStream(
     }
 
     revalidatePath(`/${tenantSlug}/admin/academics/stream-assignments`);
-    return { success: true, count: successCount };
+    return { success: successCount > 0, count: successCount };
   } catch (err: any) {
     return { success: false, count: 0, error: err.message };
   }
@@ -340,12 +448,32 @@ export async function getStudentSubjectEnrollments(
   studentId: string,
   academicYearId: string
 ): Promise<{ success: boolean; data: StudentEnrolledSubjectDetail[]; error?: string }> {
-  try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    if (!tenantId) return { success: false, data: [], error: 'Tenant not found.' };
+  const auth = await authorizeStreamAssignmentRead(tenantSlug);
+  if (!auth.ok || !auth.tenantId || !auth.userId) {
+    return { success: false, data: [], error: auth.error || 'Unauthorized.' };
+  }
 
+  const tenantId = auth.tenantId;
+
+  try {
     const pool = getPgPool();
     if (!pool) return { success: false, data: [], error: 'Database unavailable.' };
+
+    await assertTenantOwnedRecords(pool, tenantId, [
+      { table: 'students', id: studentId, label: 'Student' },
+      { table: 'academic_years', id: academicYearId, label: 'Academic year' },
+    ]);
+
+    // Non-staff users (students) may only inspect their own subject enrollments
+    if (!auth.isStaff) {
+      const ownerRes = await pool.query(
+        `SELECT id FROM students WHERE id = $1 AND tenant_id = $2 AND profile_id = $3 LIMIT 1`,
+        [studentId, tenantId, auth.userId]
+      );
+      if (ownerRes.rows.length === 0) {
+        return { success: false, data: [], error: 'You may only view your own subject enrollments.' };
+      }
+    }
 
     const query = `
       SELECT
@@ -361,9 +489,9 @@ export async function getStudentSubjectEnrollments(
         (t.first_name || ' ' || t.last_name) AS teacher_name,
         sse.enrolled_at
       FROM student_subject_enrollments sse
-      JOIN subject_offerings so ON so.id = sse.offering_id
-      JOIN subjects s ON s.id = so.subject_id
-      LEFT JOIN teachers t ON t.id = so.teacher_id
+      JOIN subject_offerings so ON so.id = sse.offering_id AND so.tenant_id = sse.tenant_id
+      JOIN subjects s ON s.id = so.subject_id AND s.tenant_id = sse.tenant_id
+      LEFT JOIN teachers t ON t.id = so.teacher_id AND t.tenant_id = sse.tenant_id
       WHERE sse.tenant_id = $1
         AND sse.student_id = $2
         AND so.academic_year_id = $3
@@ -391,13 +519,20 @@ export async function updateElectiveStatus(
     electives_locked?: boolean;
   }
 ): Promise<{ success: boolean; error?: string }> {
-  try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    const userId = await resolveUserId();
-    if (!tenantId) return { success: false, error: 'Tenant not found.' };
+  const authorization = await requireServerActionAuthorization({
+    permission: 'curriculum.version.create',
+    requestedTenantSlug: tenantSlug,
+  });
+  const tenantId = authorization.target.tenantId;
+  const userId = authorization.user.id;
 
+  try {
     const pool = getPgPool();
     if (!pool) return { success: false, error: 'Database unavailable.' };
+
+    await assertTenantOwnedRecords(pool, tenantId, [
+      { table: 'student_stream_assignments', id: assignmentId, label: 'Stream assignment' },
+    ]);
 
     const sets: string[] = [];
     const params: unknown[] = [assignmentId, tenantId];
@@ -445,12 +580,21 @@ export async function syncStreamCoreEnrollments(
   academicYearId: string,
   streamId?: string
 ): Promise<{ success: boolean; enrolledCount: number; error?: string }> {
-  try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    if (!tenantId) return { success: false, enrolledCount: 0, error: 'Tenant not found.' };
+  const authorization = await requireServerActionAuthorization({
+    permission: 'curriculum.version.create',
+    requestedTenantSlug: tenantSlug,
+  });
+  const tenantId = authorization.target.tenantId;
+  const userId = authorization.user.id;
 
+  try {
     const pool = getPgPool();
     if (!pool) return { success: false, enrolledCount: 0, error: 'Database unavailable.' };
+
+    await assertTenantOwnedRecords(pool, tenantId, [
+      { table: 'academic_years', id: academicYearId, label: 'Academic year' },
+      { table: 'curriculum_streams', id: streamId || undefined, label: 'Curriculum stream' },
+    ]);
 
     const conditions = ['ssa.tenant_id = $1', 'ssa.academic_year_id = $2', "ssa.status = 'active'"];
     const params: unknown[] = [tenantId, academicYearId];
@@ -477,7 +621,12 @@ export async function syncStreamCoreEnrollments(
         ssa.id AS stream_assignment_id,
         NOW()
       FROM student_stream_assignments ssa
-      JOIN stream_subject_rules ssr ON ssr.stream_id = ssa.stream_id AND ssr.rule_type = 'core' AND ssr.is_active = true
+      JOIN stream_subject_rules ssr
+        ON ssr.stream_id = ssa.stream_id
+       AND ssr.tenant_id = ssa.tenant_id
+       AND lower(ssr.rule_type::text) = 'core'
+       AND ssr.is_active = true
+       AND (ssr.academic_year_id IS NULL OR ssr.academic_year_id = ssa.academic_year_id)
       JOIN subject_offerings so ON so.subject_id = ssr.subject_id
                                 AND so.academic_year_id = ssa.academic_year_id
                                 AND so.tenant_id = ssa.tenant_id
@@ -490,6 +639,12 @@ export async function syncStreamCoreEnrollments(
     const res = await pool.query(query, params);
     const count = res.rowCount ?? 0;
 
+    await pool.query(
+      `INSERT INTO academic_audit_logs (tenant_id, actor_id, action, entity, entity_id, new_values)
+       VALUES ($1, $2, 'stream.core_enrollments_synced', 'student_stream_assignment', $3, $4)`,
+      [tenantId, userId, streamId || academicYearId, JSON.stringify({ academic_year_id: academicYearId, stream_id: streamId || null, enrolled_count: count })]
+    );
+
     revalidatePath(`/${tenantSlug}/admin/academics/stream-assignments`);
     return { success: true, enrolledCount: count };
   } catch (err: any) {
@@ -498,22 +653,29 @@ export async function syncStreamCoreEnrollments(
 }
 
 // ─────────────────────────────────────────────────────────────
-// ACTION: seedSampleStudentsAndStreams
+// ACTION: seedSampleStudentsAndStreams (development-only helper)
 // ─────────────────────────────────────────────────────────────
 
 export async function seedSampleStudentsAndStreams(
   tenantSlug: string
 ): Promise<{ success: boolean; message: string; error?: string }> {
-  try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    if (!tenantId) return { success: false, message: '', error: 'Tenant not found.' };
+  if (process.env.NODE_ENV === 'production') {
+    return { success: false, message: '', error: 'Sample data seeding is disabled in production.' };
+  }
 
+  const authorization = await requireServerActionAuthorization({
+    permission: 'curriculum.version.create',
+    requestedTenantSlug: tenantSlug,
+  });
+  const tenantId = authorization.target.tenantId;
+
+  try {
     const pool = getPgPool();
     if (!pool) return { success: false, message: '', error: 'Database unavailable.' };
 
     // Check if students already exist
     const existCheck = await pool.query(`SELECT COUNT(*) FROM students WHERE tenant_id = $1`, [tenantId]);
-    if (parseInt(existCheck.rows[0].count) > 0) {
+    if (parseInt(existCheck.rows[0].count, 10) > 0) {
       return { success: true, message: 'Students already present in tenant.' };
     }
 
@@ -622,7 +784,7 @@ export async function seedSampleStudentsAndStreams(
            SELECT $1, $2, $3, $4, 5, 40, 'active', true, 'core'
            WHERE NOT EXISTS (
              SELECT 1 FROM subject_offerings
-             WHERE academic_year_id = $2 AND subject_id = $3 AND section_id = $4 AND term_id IS NULL
+             WHERE tenant_id = $1 AND academic_year_id = $2 AND subject_id = $3 AND section_id = $4 AND term_id IS NULL
            )`,
           [tenantId, academicYearId, subjId, sectionId]
         );
@@ -648,8 +810,8 @@ export async function seedSampleStudentsAndStreams(
 
       { first: 'Hawa', last: 'Koroma', adm: 'AA-2026-010', gender: 'female', sectionId: sectionComId, streamId: comStreamId },
       { first: 'Samuel', last: 'Cole', adm: 'AA-2026-011', gender: 'male', sectionId: sectionComId, streamId: comStreamId },
-      { first: 'Kadiatu', last: 'Tarawally', adm: 'AA-2026-012', gender: 'female', sectionId: sectionComId, streamId: null }, // unassigned
-      { first: 'Abu Bakarr', last: 'Fofanah', adm: 'AA-2026-013', gender: 'male', sectionId: sectionComId, streamId: null }, // unassigned
+      { first: 'Kadiatu', last: 'Tarawally', adm: 'AA-2026-012', gender: 'female', sectionId: sectionComId, streamId: null },
+      { first: 'Abu Bakarr', last: 'Fofanah', adm: 'AA-2026-013', gender: 'male', sectionId: sectionComId, streamId: null },
     ];
 
     for (const st of sampleStudents) {
@@ -662,7 +824,6 @@ export async function seedSampleStudentsAndStreams(
       );
       const studentId = inserted.rows[0].id;
 
-      // Enroll into section
       await pool.query(
         `INSERT INTO class_enrollments (tenant_id, student_id, section_id, academic_year_id)
          VALUES ($1, $2, $3, $4)
@@ -670,7 +831,6 @@ export async function seedSampleStudentsAndStreams(
         [tenantId, studentId, st.sectionId, academicYearId]
       );
 
-      // If streamId provided, assign stream (triggers trg_auto_core_enrollments!)
       if (st.streamId) {
         await assignStudentToStream(tenantSlug, {
           student_id: studentId,

@@ -6,12 +6,13 @@ import {
   BookOpen, ArrowLeft, Plus, CheckCircle2, Clock, Send,
   Check, X, AlertTriangle, ChevronRight, Eye, Pencil,
   Archive, Layers, GraduationCap, Calendar, FileText,
-  Sparkles, MoreHorizontal, AlertCircle
+  Copy, BarChart3, AlertCircle
 } from 'lucide-react';
 import Link from 'next/link';
 import {
   getCurriculumVersions, createCurriculumVersion, submitCurriculumForReview,
-  approveCurriculum, publishCurriculum,
+  requestCurriculumChanges, approveCurriculum, publishCurriculum,
+  archiveCurriculumVersion, cloneCurriculumVersion,
   CurriculumVersionRecord, CurriculumStatus
 } from '@/app/actions/curriculum';
 import { getSubjects, SubjectRecord } from '@/app/actions/subjects';
@@ -212,10 +213,16 @@ function VersionCard({
   version,
   tenant,
   onAction,
+  onRequestChanges,
+  onArchive,
+  onClone,
 }: {
   version: CurriculumVersionRecord;
   tenant: string;
   onAction: (action: 'submit' | 'approve' | 'publish', id: string) => void;
+  onRequestChanges: (version: CurriculumVersionRecord) => void;
+  onArchive: (version: CurriculumVersionRecord) => void;
+  onClone: (version: CurriculumVersionRecord) => void;
 }) {
   return (
     <div className="glass-card rounded-3xl p-5 space-y-4">
@@ -235,10 +242,10 @@ function VersionCard({
               <GraduationCap className="w-3 h-3" />{version.grade_level}
             </span>
             <span className="flex items-center gap-1 text-[10px] text-[hsl(var(--text-tertiary))] font-medium">
-              <Layers className="w-3 h-3" />{version.topic_count} topics
+              <Layers className="w-3 h-3" />{version.topic_count ?? 0} topics
             </span>
             <span className="flex items-center gap-1 text-[10px] text-[hsl(var(--text-tertiary))] font-medium">
-              <FileText className="w-3 h-3" />{version.outcome_count} outcomes
+              <FileText className="w-3 h-3" />{version.outcome_count ?? 0} outcomes
             </span>
           </div>
         </div>
@@ -246,7 +253,11 @@ function VersionCard({
           href={`/${tenant}/admin/academics/curriculum/${version.id}`}
           className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-[hsl(var(--accent))] bg-[hsl(var(--accent)/0.08)] hover:bg-[hsl(var(--accent)/0.15)] transition-colors flex-shrink-0"
         >
-          <Pencil className="w-3.5 h-3.5" /> Edit
+          {version.status === 'published' || version.status === 'archived' ? (
+            <><Eye className="w-3.5 h-3.5" /> View</>
+          ) : (
+            <><Pencil className="w-3.5 h-3.5" /> Edit</>
+          )}
         </Link>
       </div>
 
@@ -255,22 +266,36 @@ function VersionCard({
         <StatusPipeline status={version.status} />
       </div>
 
+      {version.status === 'changes_requested' && (version.review_notes || version.rejection_reason) && (
+        <div className="p-2.5 rounded-xl bg-orange-500/10 border border-orange-500/20 text-[11px] text-orange-400 leading-snug">
+          <strong className="font-bold">Feedback:</strong> {version.review_notes || version.rejection_reason}
+        </div>
+      )}
+
       {/* Action buttons */}
-      <div className="flex items-center gap-2 flex-wrap pt-1 border-t border-[hsl(var(--border)/0.5)]">
+      <div className="flex items-center gap-2 flex-wrap pt-2 border-t border-[hsl(var(--border)/0.5)]">
         {version.status === 'draft' || version.status === 'changes_requested' ? (
           <button
             onClick={() => onAction('submit', version.id)}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-500/10 text-amber-400 border border-amber-500/20 hover:bg-amber-500/20 transition-colors"
           >
-            <Send className="w-3 h-3" /> Submit for Review
+            <Send className="w-3 h-3" /> Submit
           </button>
         ) : version.status === 'pending_review' ? (
-          <button
-            onClick={() => onAction('approve', version.id)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-blue-500/10 text-blue-400 border border-blue-500/20 hover:bg-blue-500/20 transition-colors"
-          >
-            <CheckCircle2 className="w-3 h-3" /> Approve
-          </button>
+          <>
+            <button
+              onClick={() => onAction('approve', version.id)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-blue-500/10 text-blue-400 border border-blue-500/20 hover:bg-blue-500/20 transition-colors"
+            >
+              <CheckCircle2 className="w-3 h-3" /> Approve
+            </button>
+            <button
+              onClick={() => onRequestChanges(version)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-orange-500/10 text-orange-400 border border-orange-500/20 hover:bg-orange-500/20 transition-colors"
+            >
+              <AlertTriangle className="w-3 h-3" /> Request Changes
+            </button>
+          </>
         ) : version.status === 'approved' ? (
           <button
             onClick={() => onAction('publish', version.id)}
@@ -280,9 +305,24 @@ function VersionCard({
           </button>
         ) : null}
 
-        {version.notes && (
-          <p className="text-[10px] text-[hsl(var(--text-tertiary))] italic ml-auto line-clamp-1">"{version.notes}"</p>
-        )}
+        <div className="flex items-center gap-1 ml-auto">
+          <button
+            onClick={() => onClone(version)}
+            title="Clone to new draft version"
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-secondary))] border border-[hsl(var(--border))] hover:text-[hsl(var(--accent))] hover:border-[hsl(var(--accent)/0.4)] transition-colors"
+          >
+            <Copy className="w-3 h-3" /> Clone
+          </button>
+          {version.status !== 'archived' && (
+            <button
+              onClick={() => onArchive(version)}
+              title="Archive version"
+              className="p-1.5 rounded-xl bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-tertiary))] border border-[hsl(var(--border))] hover:text-amber-400 hover:border-amber-500/30 transition-colors"
+            >
+              <Archive className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -308,6 +348,13 @@ export default function CurriculumLibraryPage() {
   const [subjectFilter, setSubjectFilter] = useState(preselectedSubject || '');
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
+  // Action modals
+  const [changesTarget, setChangesTarget] = useState<CurriculumVersionRecord | null>(null);
+  const [changesReason, setChangesReason] = useState('');
+  const [archiveTarget, setArchiveTarget] = useState<CurriculumVersionRecord | null>(null);
+  const [cloneTarget, setCloneTarget] = useState<CurriculumVersionRecord | null>(null);
+  const [cloneForm, setCloneForm] = useState({ academic_year_id: '', grade_level: '', notes: '' });
+
   const showNotification = (type: 'success' | 'error', msg: string) => {
     setNotification({ type, msg });
     setTimeout(() => setNotification(null), 4000);
@@ -320,13 +367,12 @@ export default function CurriculumLibraryPage() {
         subject_id: subjectFilter || undefined,
         status: (statusFilter as CurriculumStatus) || undefined,
       }),
-      getSubjects(tenant, { is_active: true, limit: 200 }),
+      getSubjects(tenant, { is_active: true, limit: 500 }),
     ]);
 
     if (versionsRes.success) setVersions(versionsRes.data);
     if (subjectsRes.success) setSubjects(subjectsRes.data);
 
-    // Load academic years separately
     try {
       const years = await getSimpleAcademicYears(tenant);
       setAcademicYears(years || []);
@@ -363,6 +409,64 @@ export default function CurriculumLibraryPage() {
       loadData();
     } else {
       showNotification('error', res.error || `Failed to ${action}.`);
+    }
+  };
+
+  const handleRequestChanges = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!changesTarget || !changesReason.trim()) return;
+    setSaving(true);
+    const res = await requestCurriculumChanges(tenant, changesTarget.id, changesReason);
+    setSaving(false);
+    if (res.success) {
+      setChangesTarget(null);
+      setChangesReason('');
+      showNotification('success', 'Returned curriculum version with requested changes.');
+      loadData();
+    } else {
+      showNotification('error', res.error || 'Failed to request changes.');
+    }
+  };
+
+  const handleArchive = async () => {
+    if (!archiveTarget) return;
+    setSaving(true);
+    const res = await archiveCurriculumVersion(tenant, archiveTarget.id);
+    setSaving(false);
+    if (res.success) {
+      setArchiveTarget(null);
+      showNotification('success', 'Curriculum version archived.');
+      loadData();
+    } else {
+      showNotification('error', res.error || 'Failed to archive version.');
+    }
+  };
+
+  const openCloneModal = (version: CurriculumVersionRecord) => {
+    setCloneTarget(version);
+    setCloneForm({
+      academic_year_id: version.academic_year_id,
+      grade_level: version.grade_level,
+      notes: '',
+    });
+  };
+
+  const handleClone = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cloneTarget) return;
+    setSaving(true);
+    const res = await cloneCurriculumVersion(tenant, cloneTarget.id, {
+      academic_year_id: cloneForm.academic_year_id || undefined,
+      grade_level: cloneForm.grade_level || undefined,
+      notes: cloneForm.notes || undefined,
+    });
+    setSaving(false);
+    if (res.success) {
+      setCloneTarget(null);
+      showNotification('success', 'Curriculum cloned to a new draft version.');
+      loadData();
+    } else {
+      showNotification('error', res.error || 'Failed to clone curriculum.');
     }
   };
 
@@ -405,12 +509,20 @@ export default function CurriculumLibraryPage() {
             {versions.length} version{versions.length !== 1 ? 's' : ''} · Manage structured syllabuses, topics, and learning outcomes
           </p>
         </div>
-        <button
-          onClick={() => setIsNewOpen(true)}
-          className="flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-xs font-bold shadow-md hover:opacity-90 transition-opacity"
-        >
-          <Plus className="w-4 h-4" /> New Curriculum Version
-        </button>
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <Link
+            href={`/${tenant}/admin/academics/coverage`}
+            className="flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))] hover:border-[hsl(var(--accent))] hover:text-[hsl(var(--accent))] transition-colors"
+          >
+            <BarChart3 className="w-4 h-4" /> Curriculum Coverage
+          </Link>
+          <button
+            onClick={() => setIsNewOpen(true)}
+            className="flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-xs font-bold shadow-md hover:opacity-90 transition-opacity"
+          >
+            <Plus className="w-4 h-4" /> New Curriculum Version
+          </button>
+        </div>
       </div>
 
       {/* Alerts */}
@@ -442,11 +554,11 @@ export default function CurriculumLibraryPage() {
           {subjects.map(s => <option key={s.id} value={s.id}>{s.code ? `[${s.code}] ` : ''}{s.name}</option>)}
         </select>
         <div className="flex gap-2 flex-wrap">
-          {(['', 'draft', 'pending_review', 'approved', 'published'] as const).map(s => (
+          {(['', 'draft', 'pending_review', 'changes_requested', 'approved', 'published', 'archived'] as const).map(s => (
             <button
               key={s || 'all'}
               onClick={() => setStatusFilter(s)}
-              className={`h-11 px-4 rounded-2xl text-xs font-bold border transition-all ${
+              className={`h-11 px-3.5 rounded-2xl text-xs font-bold border transition-all ${
                 statusFilter === s
                   ? 'bg-[hsl(var(--accent))] border-[hsl(var(--accent))] text-white'
                   : 'bg-[hsl(var(--bg-tertiary))] border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] hover:border-[hsl(var(--accent)/0.5)]'
@@ -489,7 +601,15 @@ export default function CurriculumLibraryPage() {
               </h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {subjectVersions.map(v => (
-                  <VersionCard key={v.id} version={v} tenant={tenant} onAction={handleAction} />
+                  <VersionCard
+                    key={v.id}
+                    version={v}
+                    tenant={tenant}
+                    onAction={handleAction}
+                    onRequestChanges={(target) => { setChangesTarget(target); setChangesReason(''); }}
+                    onArchive={(target) => setArchiveTarget(target)}
+                    onClone={openCloneModal}
+                  />
                 ))}
               </div>
             </div>
@@ -506,6 +626,126 @@ export default function CurriculumLibraryPage() {
           onSubmit={handleCreate}
           saving={saving}
         />
+      )}
+
+      {/* Request Changes Modal */}
+      {changesTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-3xl shadow-2xl p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-black text-[hsl(var(--text-primary))] flex items-center gap-2">
+                <AlertTriangle className="w-5 h-5 text-orange-400" />
+                Request Changes
+              </h3>
+              <button onClick={() => setChangesTarget(null)} className="p-2 rounded-xl hover:bg-[hsl(var(--bg-tertiary))]">
+                <X className="w-4 h-4 text-[hsl(var(--text-tertiary))]" />
+              </button>
+            </div>
+            <p className="text-xs text-[hsl(var(--text-secondary))]">
+              Send <strong className="text-[hsl(var(--text-primary))]">{changesTarget.subject_name} (v{changesTarget.version})</strong> back to draft authors with revision notes.
+            </p>
+            <form onSubmit={handleRequestChanges} className="space-y-4">
+              <textarea
+                required
+                rows={4}
+                value={changesReason}
+                onChange={e => setChangesReason(e.target.value)}
+                placeholder="Describe what needs to be revised before approval…"
+                className="w-full px-4 py-3 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] resize-none focus:outline-none focus:border-orange-400"
+              />
+              <div className="flex gap-3">
+                <button type="button" onClick={() => setChangesTarget(null)} className="flex-1 h-10 rounded-2xl border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))]">
+                  Cancel
+                </button>
+                <button type="submit" disabled={saving || !changesReason.trim()} className="flex-1 h-10 rounded-2xl bg-orange-500 text-white text-xs font-bold disabled:opacity-50">
+                  {saving ? 'Sending…' : 'Send Feedback'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Archive Confirm Modal */}
+      {archiveTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-3xl shadow-2xl p-6 space-y-4">
+            <h3 className="text-base font-black text-[hsl(var(--text-primary))]">Archive Curriculum Version?</h3>
+            <p className="text-xs text-[hsl(var(--text-secondary))] leading-relaxed">
+              Archiving <strong className="text-[hsl(var(--text-primary))]">{archiveTarget.subject_name} ({archiveTarget.grade_level}, v{archiveTarget.version})</strong> makes it read-only and moves it out of active workflows. You can still clone it later.
+            </p>
+            <div className="flex gap-3 pt-2">
+              <button onClick={() => setArchiveTarget(null)} className="flex-1 h-10 rounded-2xl border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))]">
+                Cancel
+              </button>
+              <button onClick={handleArchive} disabled={saving} className="flex-1 h-10 rounded-2xl bg-amber-500 text-white text-xs font-bold disabled:opacity-50">
+                {saving ? 'Archiving…' : 'Archive Version'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Clone Version Modal */}
+      {cloneTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-3xl shadow-2xl p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-black text-[hsl(var(--text-primary))] flex items-center gap-2">
+                <Copy className="w-5 h-5 text-[hsl(var(--accent))]" />
+                Clone to New Draft
+              </h3>
+              <button onClick={() => setCloneTarget(null)} className="p-2 rounded-xl hover:bg-[hsl(var(--bg-tertiary))]">
+                <X className="w-4 h-4 text-[hsl(var(--text-tertiary))]" />
+              </button>
+            </div>
+            <p className="text-xs text-[hsl(var(--text-secondary))]">
+              Copies all topics, subtopics, and learning outcomes from <strong className="text-[hsl(var(--text-primary))]">{cloneTarget.subject_name} (v{cloneTarget.version})</strong> into a fresh editable draft.
+            </p>
+            <form onSubmit={handleClone} className="space-y-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-[hsl(var(--text-secondary))] uppercase tracking-wider">Target Academic Year</label>
+                <select
+                  value={cloneForm.academic_year_id}
+                  onChange={e => setCloneForm(p => ({ ...p, academic_year_id: e.target.value }))}
+                  className="w-full h-11 px-4 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm font-semibold text-[hsl(var(--text-primary))]"
+                >
+                  {academicYears.map(y => <option key={y.id} value={y.id}>{y.name}</option>)}
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-[hsl(var(--text-secondary))] uppercase tracking-wider">Target Grade Level</label>
+                <select
+                  value={cloneForm.grade_level}
+                  onChange={e => setCloneForm(p => ({ ...p, grade_level: e.target.value }))}
+                  className="w-full h-11 px-4 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm font-semibold text-[hsl(var(--text-primary))]"
+                >
+                  {['KG 1', 'KG 2', 'KG 3', 'Class 1', 'Class 2', 'Class 3', 'Class 4', 'Class 5', 'Class 6', 'JSS 1', 'JSS 2', 'JSS 3', 'SSS 1', 'SSS 2', 'SSS 3'].map(g => (
+                    <option key={g} value={g}>{g}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-[hsl(var(--text-secondary))] uppercase tracking-wider">Notes (optional)</label>
+                <textarea
+                  rows={2}
+                  value={cloneForm.notes}
+                  onChange={e => setCloneForm(p => ({ ...p, notes: e.target.value }))}
+                  placeholder="Optional notes for this new version…"
+                  className="w-full px-4 py-2.5 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] resize-none"
+                />
+              </div>
+              <div className="flex gap-3">
+                <button type="button" onClick={() => setCloneTarget(null)} className="flex-1 h-10 rounded-2xl border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))]">
+                  Cancel
+                </button>
+                <button type="submit" disabled={saving} className="flex-1 h-10 rounded-2xl bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-xs font-bold disabled:opacity-50">
+                  {saving ? 'Cloning…' : 'Create Cloned Draft'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

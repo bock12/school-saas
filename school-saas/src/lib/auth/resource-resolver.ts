@@ -190,7 +190,7 @@ export async function resolveTrustedSubjectOfferingTarget(
 
   const { data: offering, error } = await supabase
     .from('subject_offerings')
-    .select('id, tenant_id, department_id, section_id')
+    .select('id, tenant_id, section_id, subject_id, subjects(department_id)')
     .eq('id', subjectOfferingId)
     .maybeSingle();
 
@@ -202,9 +202,15 @@ export async function resolveTrustedSubjectOfferingTarget(
     throw new ResourceNotFoundError('subject_offering', subjectOfferingId);
   }
 
+  const embeddedSubject = Array.isArray((offering as any).subjects)
+    ? (offering as any).subjects[0]
+    : (offering as any).subjects;
+  const resolvedDepartmentId =
+    (offering as any).department_id || embeddedSubject?.department_id || undefined;
+
   return createTrustedTarget({
     tenantId: offering.tenant_id,
-    departmentId: offering.department_id || undefined,
+    departmentId: resolvedDepartmentId,
     sectionId: offering.section_id || undefined,
     subjectOfferingId: offering.id,
   });

@@ -57,7 +57,7 @@ export default function SubjectOfferingsDirectoryPage() {
     if (!tenant) return;
     Promise.all([
       getSimpleAcademicYears(tenant),
-      getSubjects(tenant, { is_active: true, limit: 100 }),
+      getSubjects(tenant, { is_active: true, limit: 500 }),
       getCurriculumStreams(tenant),
     ]).then(([yearsRes, subsRes, strRes]) => {
       if (yearsRes && yearsRes.length > 0) {

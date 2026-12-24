@@ -70,8 +70,27 @@ export async function POST(req: NextRequest) {
     }
 
     const cv = (offering as any).curriculum_versions;
-    const curriculumStatus = cv?.status;
-    const curriculumVersionId = cv?.id || (offering as any).curriculum_version_id;
+    let curriculumStatus = cv?.status;
+    let curriculumVersionId = cv?.id || (offering as any).curriculum_version_id;
+
+    // If the offering hasn't pinned a specific version yet, resolve the latest published version for its subject & academic year
+    if (!curriculumVersionId && (offering as any).subject_id && (offering as any).academic_year_id) {
+      const { data: fallbackCv } = await adminClient
+        .from('curriculum_versions')
+        .select('id, status')
+        .eq('tenant_id', tenantId)
+        .eq('subject_id', (offering as any).subject_id)
+        .eq('academic_year_id', (offering as any).academic_year_id)
+        .eq('status', 'published')
+        .order('version', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (fallbackCv) {
+        curriculumVersionId = fallbackCv.id;
+        curriculumStatus = fallbackCv.status;
+      }
+    }
 
     // Validate that curriculum is published (AI must not work on drafts)
     if (curriculumStatus !== 'published') {

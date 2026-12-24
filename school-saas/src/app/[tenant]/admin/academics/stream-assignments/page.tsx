@@ -15,8 +15,7 @@ import {
   batchAssignStudentsToStream,
   getStudentSubjectEnrollments,
   updateElectiveStatus,
-  syncStreamCoreEnrollments,
-  seedSampleStudentsAndStreams
+  syncStreamCoreEnrollments
 } from '@/app/actions/stream-assignments';
 import { getCurriculumStreams, CurriculumStreamRecord } from '@/app/actions/subjects';
 import { getSimpleAcademicYears } from '@/app/actions/academic-sessions';
@@ -65,7 +64,6 @@ export default function StudentStreamAssignmentsPage() {
   const [subjectsLoading, setSubjectsLoading] = useState(false);
 
   const [syncing, setSyncing] = useState(false);
-  const [seeding, setSeeding] = useState(false);
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
   const showNotification = (type: 'success' | 'error', msg: string) => {
@@ -201,19 +199,6 @@ export default function StudentStreamAssignmentsPage() {
       loadAssignments();
     } else {
       showNotification('error', res.error || 'Sync failed.');
-    }
-  };
-
-  // 8. Seed Sample Data Helper
-  const handleSeedData = async () => {
-    setSeeding(true);
-    const res = await seedSampleStudentsAndStreams(tenant);
-    setSeeding(false);
-    if (res.success) {
-      showNotification('success', res.message);
-      loadAssignments();
-    } else {
-      showNotification('error', res.error || 'Failed to seed sample students.');
     }
   };
 
@@ -439,19 +424,17 @@ export default function StudentStreamAssignmentsPage() {
               <h3 className="text-base font-black text-[hsl(var(--text-primary))]">No students found</h3>
               <p className="text-xs text-[hsl(var(--text-secondary))] max-w-md mx-auto">
                 {totalCount === 0
-                  ? 'No secondary students have been enrolled in this school yet. You can initialize a sample secondary cohort to test stream rules and auto-enrollments.'
+                  ? 'No active students are enrolled in this academic year yet. Enroll students first, then assign them to curriculum streams.'
                   : 'No students match your selected filters. Try broadening your criteria.'}
               </p>
             </div>
             {totalCount === 0 && (
-              <button
-                onClick={handleSeedData}
-                disabled={seeding}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-xs font-black hover:opacity-90 disabled:opacity-50"
+              <Link
+                href={`/${tenant}/admin/students`}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-xs font-black hover:opacity-90"
               >
-                <Sparkles className="w-4 h-4" />
-                {seeding ? 'Seeding cohort…' : 'Seed Demo Secondary Cohort (SSS 1 & SSS 2)'}
-              </button>
+                <Users className="w-4 h-4" /> Go to Students Directory
+              </Link>
             )}
           </div>
         ) : (

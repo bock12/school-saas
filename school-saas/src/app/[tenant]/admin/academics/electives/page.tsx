@@ -12,8 +12,7 @@ import {
 import {
   getAdminElectiveSubmissions,
   reviewStudentElectives,
-  batchReviewCohortElectives,
-  ensureElectiveRulesAndOfferingsSeeded
+  batchReviewCohortElectives
 } from '@/app/actions/elective-selections';
 import { getCurriculumStreams, CurriculumStreamRecord } from '@/app/actions/subjects';
 import { getSimpleAcademicYears } from '@/app/actions/academic-sessions';
@@ -52,7 +51,6 @@ export default function AdminElectivesApprovalsPage() {
   const [reviewComment, setReviewComment] = useState('');
   const [reviewSaving, setReviewSaving] = useState(false);
 
-  const [seeding, setSeeding] = useState(false);
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
   const showNotification = (type: 'success' | 'error', msg: string) => {
@@ -143,19 +141,6 @@ export default function AdminElectivesApprovalsPage() {
     }
   };
 
-  // 5. Seed Electives helper
-  const handleSeedElectives = async () => {
-    setSeeding(true);
-    const res = await ensureElectiveRulesAndOfferingsSeeded(tenant);
-    setSeeding(false);
-    if (res.success) {
-      showNotification('success', res.message);
-      loadSubmissions();
-    } else {
-      showNotification('error', res.error || 'Failed to seed electives.');
-    }
-  };
-
   // Select all toggle
   const handleSelectAll = () => {
     if (selectedIds.length === filteredSubmissions.length) {
@@ -228,14 +213,12 @@ export default function AdminElectivesApprovalsPage() {
               <Check className="w-3.5 h-3.5" /> Batch Approve ({selectedIds.length})
             </button>
           )}
-          <button
-            onClick={handleSeedElectives}
-            disabled={seeding}
-            className="flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))] hover:border-[hsl(var(--accent))] transition-colors disabled:opacity-50"
+          <Link
+            href={`/${tenant}/admin/academics/subject-groups`}
+            className="flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))] hover:border-[hsl(var(--accent))] hover:text-[hsl(var(--accent))] transition-colors"
           >
-            <Sparkles className="w-3.5 h-3.5 text-[hsl(var(--accent))]" />
-            {seeding ? 'Configuring…' : 'Configure Elective Tracks (Demo)'}
-          </button>
+            <Layers className="w-3.5 h-3.5 text-[hsl(var(--accent))]" /> Configure Subject Groups
+          </Link>
         </div>
       </div>
 

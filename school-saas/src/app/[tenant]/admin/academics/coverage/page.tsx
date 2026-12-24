@@ -4,16 +4,15 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import {
-  ArrowLeft, Search, Filter, CheckCircle2, AlertCircle, AlertTriangle,
-  Clock, Sparkles, BookOpen, Layers, Users, ExternalLink, Calendar,
-  TrendingUp, Check, Play, Pause, RotateCcw, FileText, ChevronRight,
-  ShieldCheck, Award, BarChart3, Edit3, X, MessageSquare
+  ArrowLeft, Search, CheckCircle2, AlertCircle, AlertTriangle,
+  Clock, BookOpen, Layers, ExternalLink,
+  TrendingUp, Check, Play, ChevronRight,
+  Award, BarChart3, Edit3, X, MessageSquare
 } from 'lucide-react';
 import {
   getCohortCoverageSummaries,
   getOfferingCoverageTree,
-  logTopicProgress,
-  seedSampleCurriculumCoverage
+  logTopicProgress
 } from '@/app/actions/curriculum-coverage';
 import { getSimpleAcademicYears } from '@/app/actions/academic-sessions';
 import {
@@ -62,7 +61,6 @@ export default function AdminCurriculumCoveragePage() {
   const [editNotes, setEditNotes] = useState('');
   const [savingTopic, setSavingTopic] = useState(false);
 
-  const [seeding, setSeeding] = useState(false);
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
   const showNotification = (type: 'success' | 'error', msg: string) => {
@@ -180,20 +178,6 @@ export default function AdminCurriculumCoveragePage() {
     }
   };
 
-  // 6. Seed Sample Syllabi Helper
-  const handleSeedTopics = async () => {
-    setSeeding(true);
-    const res = await seedSampleCurriculumCoverage(tenant);
-    setSeeding(false);
-    if (res.success) {
-      showNotification('success', res.message);
-      loadOfferings();
-      if (selectedOfferingId) loadDetail(selectedOfferingId);
-    } else {
-      showNotification('error', res.error || 'Failed to seed sample coverage.');
-    }
-  };
-
   // Filter offerings
   const uniqueClasses = Array.from(new Set(offerings.map(o => o.class_name).filter(Boolean)));
   const filteredOfferings = offerings.filter(o => {
@@ -242,19 +226,16 @@ export default function AdminCurriculumCoveragePage() {
         <div className="flex items-center gap-2.5 flex-wrap">
           <Link
             href={`/${tenant}/teacher/coverage`}
-            target="_blank"
             className="flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))] hover:border-[hsl(var(--accent))] hover:text-[hsl(var(--accent))] transition-colors"
           >
             <ExternalLink className="w-3.5 h-3.5" /> Teacher Logger View
           </Link>
-          <button
-            onClick={handleSeedTopics}
-            disabled={seeding}
-            className="flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-xs font-black shadow-md hover:opacity-95 transition-opacity disabled:opacity-50"
+          <Link
+            href={`/${tenant}/admin/academics/curriculum`}
+            className="flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-xs font-black shadow-md hover:opacity-95 transition-opacity"
           >
-            <Sparkles className="w-3.5 h-3.5" />
-            {seeding ? 'Seeding Syllabi…' : 'Seed Syllabi Topics & Logs (Demo)'}
-          </button>
+            <BookOpen className="w-3.5 h-3.5" /> Manage Curriculum
+          </Link>
         </div>
       </div>
 
@@ -393,14 +374,18 @@ export default function AdminCurriculumCoveragePage() {
                       </div>
 
                       {/* Pacing Badge */}
-                      <span className={`text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full ${
-                        off.pacing_status === 'ahead'
+                      <span className={`text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full flex-shrink-0 ${
+                        off.total_topics === 0
+                          ? 'bg-[hsl(var(--bg-secondary))] text-[hsl(var(--text-tertiary))] border border-[hsl(var(--border))]'
+                          : off.pacing_status === 'ahead'
                           ? 'bg-blue-500/10 text-blue-400 border border-blue-500/20'
                           : off.pacing_status === 'on_track'
                           ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
                           : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
                       }`}>
-                        {off.pacing_status === 'behind' ? 'Behind' : off.pacing_status === 'ahead' ? 'Ahead' : 'On Track'}
+                        {off.total_topics === 0
+                          ? 'No Syllabus'
+                          : off.pacing_status === 'behind' ? 'Behind' : off.pacing_status === 'ahead' ? 'Ahead' : 'On Track'}
                       </span>
                     </div>
 
@@ -408,20 +393,24 @@ export default function AdminCurriculumCoveragePage() {
                     <div className="space-y-1">
                       <div className="flex justify-between text-[10px]">
                         <span className="text-[hsl(var(--text-tertiary))]">
-                          {off.completed_topics} / {off.total_topics} Topics
+                          {off.total_topics === 0
+                            ? 'No syllabus topics linked'
+                            : `${off.completed_topics} / ${off.total_topics} Topics`}
                         </span>
                         <span className="font-black text-[hsl(var(--text-primary))]">
-                          {off.coverage_percentage}%
+                          {off.total_topics === 0 ? '—' : `${off.coverage_percentage}%`}
                         </span>
                       </div>
                       <div className="w-full h-1.5 rounded-full bg-[hsl(var(--bg-secondary))] overflow-hidden">
                         <div
                           className={`h-full rounded-full transition-all ${
-                            off.pacing_status === 'behind'
+                            off.total_topics === 0
+                              ? 'bg-[hsl(var(--border))]'
+                              : off.pacing_status === 'behind'
                               ? 'bg-amber-400'
                               : 'bg-emerald-500'
                           }`}
-                          style={{ width: `${off.coverage_percentage}%` }}
+                          style={{ width: `${off.total_topics === 0 ? 0 : off.coverage_percentage}%` }}
                         />
                       </div>
                     </div>
@@ -480,11 +469,17 @@ export default function AdminCurriculumCoveragePage() {
                 <div className="p-12 text-center space-y-3">
                   <BookOpen className="w-10 h-10 text-[hsl(var(--text-tertiary))] mx-auto" />
                   <h4 className="text-xs font-bold text-[hsl(var(--text-primary))]">
-                    No Topics Defined for this Term
+                    No Topics Defined for this Selection
                   </h4>
                   <p className="text-[11px] text-[hsl(var(--text-secondary))] max-w-sm mx-auto">
-                    Click "Seed Syllabi Topics &amp; Logs" at the top to populate standard WAEC syllabus topic trees.
+                    Publish a curriculum version with topics for this subject in the Curriculum Library to begin tracking lesson progress.
                   </p>
+                  <Link
+                    href={`/${tenant}/admin/academics/curriculum?subject=${activeOffering.subject_id}`}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[hsl(var(--accent)/0.1)] text-[hsl(var(--accent))] text-xs font-bold hover:bg-[hsl(var(--accent)/0.2)] transition-colors"
+                  >
+                    <BookOpen className="w-3.5 h-3.5" /> Open Curriculum Library
+                  </Link>
                 </div>
               ) : (
                 <div className="space-y-3">

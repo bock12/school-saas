@@ -7,15 +7,18 @@ import {
   BookOpen, Target, Clock, Save, Check, X, AlertTriangle,
   Send, CheckCircle2, Sparkles, Layers, FileText, Eye,
   CornerDownRight, AlignLeft, Brain, Lightbulb, AlertCircle,
-  Pencil, RotateCcw
+  Pencil, Archive, Copy
 } from 'lucide-react';
 import Link from 'next/link';
 import LessonPlanGenerator from '@/components/academics/LessonPlanGenerator';
 import {
   getCurriculumVersions, getCurriculumTopics, upsertCurriculumTopic, deleteCurriculumTopic,
-  upsertLearningOutcome, submitCurriculumForReview, approveCurriculum, publishCurriculum,
-  CurriculumVersionRecord, CurriculumTopicRecord, LearningOutcomeRecord
+  upsertLearningOutcome, deleteLearningOutcome, submitCurriculumForReview,
+  requestCurriculumChanges, approveCurriculum, publishCurriculum,
+  archiveCurriculumVersion, cloneCurriculumVersion, getCurriculumVersionOfferings,
+  CurriculumVersionRecord, CurriculumTopicRecord, LearningOutcomeRecord, CurriculumOfferingOption
 } from '@/app/actions/curriculum';
+import { getSimpleAcademicYears } from '@/app/actions/academic-sessions';
 
 // ─────────────────────────────────────────────────────────────
 // Cognitive Bloom's level config
@@ -39,7 +42,7 @@ const bloomColor = (level?: string) =>
 // ─────────────────────────────────────────────────────────────
 
 function OutcomeRow({
-  outcome, versionId, topicId, isLocked, onSaved, onDelete,
+  outcome, versionId, topicId, isLocked, onSaved, onDelete, onError,
 }: {
   outcome: LearningOutcomeRecord;
   versionId: string;
@@ -47,6 +50,7 @@ function OutcomeRow({
   isLocked: boolean;
   onSaved: () => void;
   onDelete: (id: string) => void;
+  onError: (msg: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState({
@@ -68,6 +72,7 @@ function OutcomeRow({
     });
     setSaving(false);
     if (res.success) { setEditing(false); onSaved(); }
+    else { onError(res.error || 'Failed to update learning outcome.'); }
   };
 
   if (editing) {
@@ -127,11 +132,11 @@ function OutcomeRow({
         </span>
       )}
       {!isLocked && (
-        <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0">
-          <button onClick={() => setEditing(true)} className="p-1 rounded-lg hover:bg-[hsl(var(--bg-tertiary))] transition-colors">
+        <div className="flex gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity flex-shrink-0">
+          <button onClick={() => setEditing(true)} title="Edit outcome" className="p-1.5 rounded-lg hover:bg-[hsl(var(--bg-tertiary))] transition-colors">
             <Pencil className="w-3 h-3 text-[hsl(var(--text-tertiary))]" />
           </button>
-          <button onClick={() => onDelete(outcome.id)} className="p-1 rounded-lg hover:bg-red-500/10 transition-colors">
+          <button onClick={() => onDelete(outcome.id)} title="Delete outcome" className="p-1.5 rounded-lg hover:bg-red-500/10 transition-colors">
             <Trash2 className="w-3 h-3 text-red-400" />
           </button>
         </div>
@@ -145,13 +150,14 @@ function OutcomeRow({
 // ─────────────────────────────────────────────────────────────
 
 function AddOutcomeForm({
-  versionId, topicId, nextSequence, onSaved, onCancel,
+  versionId, topicId, nextSequence, onSaved, onCancel, onError,
 }: {
   versionId: string;
   topicId: string;
   nextSequence: number;
   onSaved: () => void;
   onCancel: () => void;
+  onError: (msg: string) => void;
 }) {
   const [form, setForm] = useState({ code: '', description: '', cognitive_level: '' });
   const [saving, setSaving] = useState(false);
@@ -170,6 +176,7 @@ function AddOutcomeForm({
     });
     setSaving(false);
     if (res.success) { setForm({ code: '', description: '', cognitive_level: '' }); onSaved(); }
+    else { onError(res.error || 'Failed to add learning outcome.'); }
   };
 
   return (
@@ -214,7 +221,7 @@ function AddOutcomeForm({
 // ─────────────────────────────────────────────────────────────
 
 function TopicNode({
-  topic, versionId, depth, isLocked, allTopics, onRefresh, onAiPlan
+  topic, versionId, depth, isLocked, allTopics, onRefresh, onError, onAiPlan
 }: {
   topic: CurriculumTopicRecord;
   versionId: string;
@@ -222,6 +229,7 @@ function TopicNode({
   isLocked: boolean;
   allTopics: CurriculumTopicRecord[];
   onRefresh: () => void;
+  onError: (msg: string) => void;
   onAiPlan?: (id: string, title: string) => void;
 }) {
   const [expanded, setExpanded] = useState(true);
@@ -239,7 +247,7 @@ function TopicNode({
 
   const handleSaveTitle = async () => {
     setSaving(true);
-    await upsertCurriculumTopic(tenant, versionId, {
+    const res = await upsertCurriculumTopic(tenant, versionId, {
       id: topic.id,
       title: titleForm.title,
       description: titleForm.description || undefined,
@@ -249,33 +257,48 @@ function TopicNode({
       parent_topic_id: topic.parent_topic_id,
     });
     setSaving(false);
-    setEditingTitle(false);
-    onRefresh();
+    if (res.success) {
+      setEditingTitle(false);
+      onRefresh();
+    } else {
+      onError(res.error || 'Failed to update topic.');
+    }
   };
 
   const handleAddSubtopic = async () => {
     if (!subtopicTitle.trim()) return;
     setSaving(true);
-    await upsertCurriculumTopic(tenant, versionId, {
+    const res = await upsertCurriculumTopic(tenant, versionId, {
       parent_topic_id: topic.id,
       title: subtopicTitle,
       sequence: children.length + 1,
     });
     setSaving(false);
-    setSubtopicTitle('');
-    setAddingSubtopic(false);
-    onRefresh();
+    if (res.success) {
+      setSubtopicTitle('');
+      setAddingSubtopic(false);
+      onRefresh();
+    } else {
+      onError(res.error || 'Failed to add subtopic.');
+    }
   };
 
   const handleDeleteOutcome = async (outcomeId: string) => {
-    // Implement via a delete action — for now soft remove from UI
-    // Full delete action can be added to curriculum.ts
-    onRefresh();
+    const res = await deleteLearningOutcome(tenant, outcomeId);
+    if (res.success) {
+      onRefresh();
+    } else {
+      onError(res.error || 'Failed to delete learning outcome.');
+    }
   };
 
   const handleDeleteTopic = async () => {
-    await deleteCurriculumTopic(tenant, topic.id);
-    onRefresh();
+    const res = await deleteCurriculumTopic(tenant, topic.id);
+    if (res.success) {
+      onRefresh();
+    } else {
+      onError(res.error || 'Failed to delete topic.');
+    }
   };
 
   const indentStyle = { paddingLeft: `${depth * 20}px` };
@@ -374,7 +397,7 @@ function TopicNode({
                   <p className="text-xs text-[hsl(var(--text-tertiary))] mt-0.5 leading-relaxed">{topic.description}</p>
                 )}
               </div>
-              <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0">
+              <div className="flex gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity flex-shrink-0">
                 {onAiPlan && (
                   <button onClick={() => onAiPlan(topic.id, topic.title)} className="p-1 rounded-lg hover:bg-violet-500/10 transition-colors" title="Generate AI Lesson Plan">
                     <Sparkles className="w-3 h-3 text-violet-400" />
@@ -419,6 +442,7 @@ function TopicNode({
                   isLocked={isLocked}
                   onSaved={onRefresh}
                   onDelete={handleDeleteOutcome}
+                  onError={onError}
                 />
               ))}
             </div>
@@ -432,6 +456,7 @@ function TopicNode({
               nextSequence={outcomes.length + 1}
               onSaved={() => { setAddingOutcome(false); onRefresh(); }}
               onCancel={() => setAddingOutcome(false)}
+              onError={onError}
             />
           )}
 
@@ -457,6 +482,7 @@ function TopicNode({
                   isLocked={isLocked}
                   allTopics={allTopics}
                   onRefresh={onRefresh}
+                  onError={onError}
                   onAiPlan={onAiPlan}
                 />
               ))}
@@ -494,12 +520,13 @@ function TopicNode({
 // ─────────────────────────────────────────────────────────────
 
 function AddRootTopicForm({
-  versionId, nextSequence, onSaved, onCancel,
+  versionId, nextSequence, onSaved, onCancel, onError,
 }: {
   versionId: string;
   nextSequence: number;
   onSaved: () => void;
   onCancel: () => void;
+  onError: (msg: string) => void;
 }) {
   const [form, setForm] = useState({ title: '', description: '', term: '', estimated_periods: 4 });
   const [saving, setSaving] = useState(false);
@@ -519,6 +546,7 @@ function AddRootTopicForm({
     });
     setSaving(false);
     if (res.success) onSaved();
+    else onError(res.error || 'Failed to add topic.');
   };
 
   return (
@@ -589,6 +617,13 @@ export default function CurriculumEditorPage() {
   const [actionError, setActionError] = useState('');
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
   const [aiPanel, setAiPanel] = useState<{ topicId: string; topicTitle: string } | null>(null);
+  const [versionOfferings, setVersionOfferings] = useState<CurriculumOfferingOption[]>([]);
+  const [academicYears, setAcademicYears] = useState<{ id: string; name: string }[]>([]);
+  const [showChangesModal, setShowChangesModal] = useState(false);
+  const [changesReason, setChangesReason] = useState('');
+  const [showArchiveModal, setShowArchiveModal] = useState(false);
+  const [showCloneModal, setShowCloneModal] = useState(false);
+  const [cloneForm, setCloneForm] = useState({ academic_year_id: '', grade_level: '', notes: '' });
 
   const showNotification = (type: 'success' | 'error', msg: string) => {
     setNotification({ type, msg });
@@ -596,16 +631,29 @@ export default function CurriculumEditorPage() {
   };
 
   const loadData = useCallback(async () => {
-    const [versionsRes, topicsRes] = await Promise.all([
+    const [versionsRes, topicsRes, offeringsRes] = await Promise.all([
       getCurriculumVersions(tenant),
       getCurriculumTopics(tenant, versionId),
+      getCurriculumVersionOfferings(tenant, versionId),
     ]);
 
     if (versionsRes.success) {
       const found = versionsRes.data.find(v => v.id === versionId);
       setVersion(found || null);
+      if (found) {
+        setCloneForm(prev => ({
+          academic_year_id: prev.academic_year_id || found.academic_year_id,
+          grade_level: prev.grade_level || found.grade_level,
+          notes: prev.notes,
+        }));
+      }
     }
     if (topicsRes.success) setTopics(topicsRes.data);
+    if (offeringsRes.success) setVersionOfferings(offeringsRes.data);
+    try {
+      const years = await getSimpleAcademicYears(tenant);
+      setAcademicYears(years || []);
+    } catch {}
     setLoading(false);
   }, [tenant, versionId]);
 
@@ -637,6 +685,56 @@ export default function CurriculumEditorPage() {
       loadData();
     } else {
       setActionError(res.error || `Failed to ${action}.`);
+    }
+  };
+
+  const handleRequestChanges = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!changesReason.trim()) return;
+    setSaving(true);
+    setActionError('');
+    const res = await requestCurriculumChanges(tenant, versionId, changesReason);
+    setSaving(false);
+    if (res.success) {
+      setShowChangesModal(false);
+      setChangesReason('');
+      showNotification('success', 'Requested changes and returned version for revision.');
+      loadData();
+    } else {
+      setActionError(res.error || 'Failed to request changes.');
+    }
+  };
+
+  const handleArchive = async () => {
+    setSaving(true);
+    setActionError('');
+    const res = await archiveCurriculumVersion(tenant, versionId);
+    setSaving(false);
+    if (res.success) {
+      setShowArchiveModal(false);
+      showNotification('success', 'Curriculum version archived.');
+      loadData();
+    } else {
+      setActionError(res.error || 'Failed to archive curriculum.');
+    }
+  };
+
+  const handleClone = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setActionError('');
+    const res = await cloneCurriculumVersion(tenant, versionId, {
+      academic_year_id: cloneForm.academic_year_id || undefined,
+      grade_level: cloneForm.grade_level || undefined,
+      notes: cloneForm.notes || undefined,
+    });
+    setSaving(false);
+    if (res.success && res.version?.id) {
+      setShowCloneModal(false);
+      showNotification('success', 'Cloned to a new draft version.');
+      router.push(`/${tenant}/admin/academics/curriculum/${res.version.id}`);
+    } else {
+      setActionError(res.error || 'Failed to clone curriculum.');
     }
   };
 
@@ -694,6 +792,8 @@ export default function CurriculumEditorPage() {
               version.status === 'published' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' :
               version.status === 'approved' ? 'bg-blue-500/10 text-blue-400 border-blue-500/20' :
               version.status === 'pending_review' ? 'bg-amber-500/10 text-amber-400 border-amber-500/20' :
+              version.status === 'changes_requested' ? 'bg-orange-500/10 text-orange-400 border-orange-500/20' :
+              version.status === 'archived' ? 'bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-tertiary))] border-[hsl(var(--border))]' :
               'bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-secondary))] border-[hsl(var(--border))]'
             }`}>
               {version.status.replace('_', ' ').replace(/\b\w/g, l => l.toUpperCase())}
@@ -704,38 +804,74 @@ export default function CurriculumEditorPage() {
           </div>
         </div>
 
-        {/* Workflow action button */}
-        {!isLocked && (
-          <div className="flex-shrink-0">
-            {version.status === 'draft' || version.status === 'changes_requested' ? (
-              <button
-                onClick={() => handleWorkflowAction('submit')}
-                disabled={saving || topics.length === 0}
-                title={topics.length === 0 ? 'Add at least one topic first' : ''}
-                className="flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-amber-500/20 border border-amber-500/30 text-amber-400 text-xs font-bold hover:bg-amber-500/30 transition-colors disabled:opacity-50"
-              >
-                <Send className="w-3.5 h-3.5" /> Submit for Review
-              </button>
-            ) : version.status === 'pending_review' ? (
+        {/* Workflow action buttons */}
+        <div className="flex items-center gap-2 flex-wrap flex-shrink-0">
+          {!isLocked && (version.status === 'draft' || version.status === 'changes_requested') && (
+            <button
+              onClick={() => handleWorkflowAction('submit')}
+              disabled={saving || topics.length === 0}
+              title={topics.length === 0 ? 'Add at least one topic first' : ''}
+              className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-amber-500/20 border border-amber-500/30 text-amber-400 text-xs font-bold hover:bg-amber-500/30 transition-colors disabled:opacity-50"
+            >
+              <Send className="w-3.5 h-3.5" /> Submit for Review
+            </button>
+          )}
+          {!isLocked && version.status === 'pending_review' && (
+            <>
               <button
                 onClick={() => handleWorkflowAction('approve')}
                 disabled={saving}
-                className="flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-blue-500/20 border border-blue-500/30 text-blue-400 text-xs font-bold hover:bg-blue-500/30 transition-colors disabled:opacity-50"
+                className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-blue-500/20 border border-blue-500/30 text-blue-400 text-xs font-bold hover:bg-blue-500/30 transition-colors disabled:opacity-50"
               >
-                <CheckCircle2 className="w-3.5 h-3.5" /> Approve Curriculum
+                <CheckCircle2 className="w-3.5 h-3.5" /> Approve
               </button>
-            ) : version.status === 'approved' ? (
               <button
-                onClick={() => handleWorkflowAction('publish')}
+                onClick={() => { setChangesReason(''); setShowChangesModal(true); }}
                 disabled={saving}
-                className="flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-gradient-to-r from-emerald-500/20 to-emerald-500/30 border border-emerald-500/30 text-emerald-400 text-xs font-bold hover:opacity-90 transition-opacity disabled:opacity-50"
+                className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-orange-500/15 border border-orange-500/30 text-orange-400 text-xs font-bold hover:bg-orange-500/25 transition-colors disabled:opacity-50"
               >
-                <Check className="w-3.5 h-3.5" /> Publish (Makes Immutable)
+                <AlertTriangle className="w-3.5 h-3.5" /> Request Changes
               </button>
-            ) : null}
-          </div>
-        )}
+            </>
+          )}
+          {!isLocked && version.status === 'approved' && (
+            <button
+              onClick={() => handleWorkflowAction('publish')}
+              disabled={saving}
+              className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-gradient-to-r from-emerald-500/20 to-emerald-500/30 border border-emerald-500/30 text-emerald-400 text-xs font-bold hover:opacity-90 transition-opacity disabled:opacity-50"
+            >
+              <Check className="w-3.5 h-3.5" /> Publish
+            </button>
+          )}
+          <button
+            onClick={() => setShowCloneModal(true)}
+            disabled={saving}
+            className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))] hover:border-[hsl(var(--accent))] hover:text-[hsl(var(--accent))] transition-colors"
+          >
+            <Copy className="w-3.5 h-3.5" /> Clone
+          </button>
+          {version.status !== 'archived' && (
+            <button
+              onClick={() => setShowArchiveModal(true)}
+              disabled={saving}
+              className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))] hover:border-amber-500/40 hover:text-amber-400 transition-colors"
+            >
+              <Archive className="w-3.5 h-3.5" /> Archive
+            </button>
+          )}
+        </div>
       </div>
+
+      {/* Changes requested feedback banner */}
+      {version.status === 'changes_requested' && (version.review_notes || version.rejection_reason) && (
+        <div className="flex items-start gap-2.5 p-4 rounded-2xl bg-orange-500/10 border border-orange-500/25 text-xs text-orange-400">
+          <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+          <div>
+            <p className="font-black uppercase tracking-wider text-[10px] mb-0.5">Reviewer Feedback</p>
+            <p className="leading-relaxed">{version.review_notes || version.rejection_reason}</p>
+          </div>
+        </div>
+      )}
 
       {/* Action error */}
       {actionError && (
@@ -803,6 +939,7 @@ export default function CurriculumEditorPage() {
             isLocked={isLocked}
             allTopics={topics}
             onRefresh={loadData}
+            onError={(msg) => showNotification('error', msg)}
             onAiPlan={version.status === 'published' ? (id, title) => setAiPanel({ topicId: id, topicTitle: title }) : undefined}
           />
         ))}
@@ -814,6 +951,7 @@ export default function CurriculumEditorPage() {
             nextSequence={topics.length + 1}
             onSaved={() => { setAddingRootTopic(false); loadData(); }}
             onCancel={() => setAddingRootTopic(false)}
+            onError={(msg) => showNotification('error', msg)}
           />
         ) : !isLocked && (
           <button
@@ -830,13 +968,128 @@ export default function CurriculumEditorPage() {
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-end sm:justify-center bg-black/50 backdrop-blur-sm p-0 sm:p-4">
           <div className="w-full sm:w-auto h-[90vh] sm:h-auto sm:max-h-[90vh] sm:max-w-3xl overflow-hidden shadow-2xl rounded-t-3xl sm:rounded-3xl">
             <LessonPlanGenerator
-              offeringId="" 
+              offeringId={versionOfferings[0]?.id || ''}
+              offerings={versionOfferings}
+              tenantSlug={tenant}
               topicId={aiPanel.topicId}
               topicTitle={aiPanel.topicTitle}
               subjectName={version.subject_name || ''}
-              durationMinutes={40}
+              durationMinutes={versionOfferings[0]?.duration_minutes || 40}
               onClose={() => setAiPanel(null)}
             />
+          </div>
+        </div>
+      )}
+      {/* Request Changes Modal */}
+      {showChangesModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-3xl shadow-2xl p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-black text-[hsl(var(--text-primary))] flex items-center gap-2">
+                <AlertTriangle className="w-5 h-5 text-orange-400" />
+                Request Changes
+              </h3>
+              <button onClick={() => setShowChangesModal(false)} className="p-2 rounded-xl hover:bg-[hsl(var(--bg-tertiary))]">
+                <X className="w-4 h-4 text-[hsl(var(--text-tertiary))]" />
+              </button>
+            </div>
+            <form onSubmit={handleRequestChanges} className="space-y-4">
+              <textarea
+                required
+                rows={4}
+                value={changesReason}
+                onChange={e => setChangesReason(e.target.value)}
+                placeholder="Describe what needs to be revised before approval…"
+                className="w-full px-4 py-3 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] resize-none focus:outline-none focus:border-orange-400"
+              />
+              <div className="flex gap-3">
+                <button type="button" onClick={() => setShowChangesModal(false)} className="flex-1 h-10 rounded-2xl border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))]">
+                  Cancel
+                </button>
+                <button type="submit" disabled={saving || !changesReason.trim()} className="flex-1 h-10 rounded-2xl bg-orange-500 text-white text-xs font-bold disabled:opacity-50">
+                  {saving ? 'Sending…' : 'Send Feedback'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Archive Confirm Modal */}
+      {showArchiveModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-3xl shadow-2xl p-6 space-y-4">
+            <h3 className="text-base font-black text-[hsl(var(--text-primary))]">Archive Curriculum Version?</h3>
+            <p className="text-xs text-[hsl(var(--text-secondary))] leading-relaxed">
+              This will mark <strong className="text-[hsl(var(--text-primary))]">{version.subject_name} (v{version.version})</strong> as archived and read-only. You can still clone it into a new draft later.
+            </p>
+            <div className="flex gap-3 pt-2">
+              <button onClick={() => setShowArchiveModal(false)} className="flex-1 h-10 rounded-2xl border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))]">
+                Cancel
+              </button>
+              <button onClick={handleArchive} disabled={saving} className="flex-1 h-10 rounded-2xl bg-amber-500 text-white text-xs font-bold disabled:opacity-50">
+                {saving ? 'Archiving…' : 'Archive Version'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Clone Modal */}
+      {showCloneModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-3xl shadow-2xl p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-black text-[hsl(var(--text-primary))] flex items-center gap-2">
+                <Copy className="w-5 h-5 text-[hsl(var(--accent))]" />
+                Clone Curriculum Version
+              </h3>
+              <button onClick={() => setShowCloneModal(false)} className="p-2 rounded-xl hover:bg-[hsl(var(--bg-tertiary))]">
+                <X className="w-4 h-4 text-[hsl(var(--text-tertiary))]" />
+              </button>
+            </div>
+            <form onSubmit={handleClone} className="space-y-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-[hsl(var(--text-secondary))] uppercase tracking-wider">Target Academic Year</label>
+                <select
+                  value={cloneForm.academic_year_id}
+                  onChange={e => setCloneForm(p => ({ ...p, academic_year_id: e.target.value }))}
+                  className="w-full h-11 px-4 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm font-semibold text-[hsl(var(--text-primary))]"
+                >
+                  {academicYears.map(y => <option key={y.id} value={y.id}>{y.name}</option>)}
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-[hsl(var(--text-secondary))] uppercase tracking-wider">Target Grade Level</label>
+                <select
+                  value={cloneForm.grade_level}
+                  onChange={e => setCloneForm(p => ({ ...p, grade_level: e.target.value }))}
+                  className="w-full h-11 px-4 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm font-semibold text-[hsl(var(--text-primary))]"
+                >
+                  {['KG 1', 'KG 2', 'KG 3', 'Class 1', 'Class 2', 'Class 3', 'Class 4', 'Class 5', 'Class 6', 'JSS 1', 'JSS 2', 'JSS 3', 'SSS 1', 'SSS 2', 'SSS 3'].map(g => (
+                    <option key={g} value={g}>{g}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-[hsl(var(--text-secondary))] uppercase tracking-wider">Notes (optional)</label>
+                <textarea
+                  rows={2}
+                  value={cloneForm.notes}
+                  onChange={e => setCloneForm(p => ({ ...p, notes: e.target.value }))}
+                  placeholder="Optional notes…"
+                  className="w-full px-4 py-2.5 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] resize-none"
+                />
+              </div>
+              <div className="flex gap-3">
+                <button type="button" onClick={() => setShowCloneModal(false)} className="flex-1 h-10 rounded-2xl border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))]">
+                  Cancel
+                </button>
+                <button type="submit" disabled={saving} className="flex-1 h-10 rounded-2xl bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-xs font-bold disabled:opacity-50">
+                  {saving ? 'Cloning…' : 'Create Cloned Draft'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

@@ -1,37 +1,139 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import {
+  authorizeServerAction,
+  requireServerActionAuthorization,
+} from '@/lib/auth/server-action-guard';
+import { assertTenantOwnedRecords } from '@/lib/actions/tenant-owned-records';
 import { getPgPool } from '@/lib/db/pg-fallback';
-import { createClient } from '@/lib/supabase/server';
 import {
   OfferingCoverageSummary,
   TopicWithCoverage,
   LogTopicProgressPayload,
-  TopicProgressStatus
+  TopicProgressStatus,
 } from '@/lib/types/curriculum';
 
-async function resolveTenantId(slugOrId: string): Promise<string | null> {
-  // Fail closed - require valid tenant identifier
-  if (!slugOrId || slugOrId === 'undefined' || slugOrId === 'null') {
-    return null;
+const VALID_PROGRESS_STATUSES = new Set<TopicProgressStatus>([
+  'planned',
+  'started',
+  'completed',
+  'deferred',
+  'skipped',
+  'revised',
+]);
+
+function getScopedCoverageGrants(
+  authContext: {
+    tenantId: string | null;
+    evaluationDate?: string;
+    activeAssignments: readonly {
+      assignmentType: string;
+      tenantId: string;
+      departmentId?: string | null;
+      subjectOfferingId?: string | null;
+      status: string;
+      isActive: boolean;
+      effectiveFrom: string;
+      effectiveUntil?: string | null;
+    }[];
+  },
+  tenantId: string
+) {
+  const evalDate = authContext.evaluationDate || new Date().toISOString().slice(0, 10);
+  const offeringIds = new Set<string>();
+  const departmentIds = new Set<string>();
+
+  for (const a of authContext.activeAssignments) {
+    if (a.tenantId !== tenantId) continue;
+    if (a.status !== 'active' || !a.isActive) continue;
+    if (a.effectiveFrom > evalDate) continue;
+    if (a.effectiveUntil && a.effectiveUntil < evalDate) continue;
+
+    if (a.assignmentType === 'subject_teacher' && a.subjectOfferingId) {
+      offeringIds.add(a.subjectOfferingId);
+    } else if (a.assignmentType === 'hod' && a.departmentId) {
+      departmentIds.add(a.departmentId);
+    }
   }
 
-  const pool = getPgPool();
-  if (!pool) return null;
-  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(slugOrId);
-  if (isUuid) return slugOrId;
-  const res = await pool.query('SELECT id FROM tenants WHERE slug = $1 LIMIT 1', [slugOrId.toLowerCase().trim()]);
-  return res.rows[0]?.id || null;
+  return {
+    offeringIds: Array.from(offeringIds),
+    departmentIds: Array.from(departmentIds),
+  };
 }
 
-async function resolveUserId(): Promise<string | null> {
-  try {
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-    return user?.id || null;
-  } catch {
-    return null;
+async function authorizeCoverageListRead(tenantSlug: string) {
+  let authorization = await authorizeServerAction({
+    permission: 'curriculum.coverage.log',
+    requestedTenantSlug: tenantSlug,
+  });
+  if (authorization.ok) {
+    return { authorization, schoolWide: true as const };
   }
+
+  authorization = await authorizeServerAction({
+    permission: 'curriculum.version.review',
+    requestedTenantSlug: tenantSlug,
+  });
+  if (authorization.ok) {
+    return { authorization, schoolWide: true as const };
+  }
+
+  authorization = await authorizeServerAction({
+    permission: 'curriculum.version.create',
+    requestedTenantSlug: tenantSlug,
+  });
+  if (authorization.ok) {
+    return { authorization, schoolWide: true as const };
+  }
+
+  // Fallback for HODs and subject_teachers accessing their own assigned offerings
+  const staffAuth = await authorizeServerAction({
+    permission: 'staff.directory.view',
+    requestedTenantSlug: tenantSlug,
+  });
+  if (!staffAuth.ok) {
+    return { authorization: staffAuth, schoolWide: false as const };
+  }
+
+  return { authorization: staffAuth, schoolWide: false as const };
+}
+
+async function authorizeOfferingCoverageRead(tenantSlug: string, offeringId: string) {
+  let authorization = await authorizeServerAction({
+    permission: 'curriculum.coverage.log',
+    requestedTenantSlug: tenantSlug,
+    resolveResource: { type: 'subject_offering', id: offeringId },
+  });
+  if (!authorization.ok) {
+    authorization = await authorizeServerAction({
+      permission: 'curriculum.version.review',
+      requestedTenantSlug: tenantSlug,
+    });
+  }
+  if (!authorization.ok) {
+    authorization = await authorizeServerAction({
+      permission: 'curriculum.version.create',
+      requestedTenantSlug: tenantSlug,
+    });
+  }
+  return authorization;
+}
+
+async function authorizeOfferingCoverageWrite(tenantSlug: string, offeringId: string) {
+  let authorization = await authorizeServerAction({
+    permission: 'curriculum.coverage.log',
+    requestedTenantSlug: tenantSlug,
+    resolveResource: { type: 'subject_offering', id: offeringId },
+  });
+  if (!authorization.ok) {
+    authorization = await authorizeServerAction({
+      permission: 'curriculum.version.create',
+      requestedTenantSlug: tenantSlug,
+    });
+  }
+  return authorization;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -57,15 +159,62 @@ export async function getCohortCoverageSummaries(
   completedTopicsTotal: number;
   error?: string;
 }> {
+  const empty = {
+    success: false,
+    data: [] as OfferingCoverageSummary[],
+    totalOfferings: 0,
+    averageCoverage: 0,
+    onTrackCount: 0,
+    behindCount: 0,
+    completedTopicsTotal: 0,
+  };
+
   try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    if (!tenantId) {
-      return { success: false, data: [], totalOfferings: 0, averageCoverage: 0, onTrackCount: 0, behindCount: 0, completedTopicsTotal: 0, error: 'Tenant not found.' };
+    const { authorization, schoolWide } = await authorizeCoverageListRead(tenantSlug);
+    if (!authorization.ok) {
+      return { ...empty, error: authorization.error };
     }
 
+    const tenantId = authorization.target.tenantId;
     const pool = getPgPool();
     if (!pool) {
-      return { success: false, data: [], totalOfferings: 0, averageCoverage: 0, onTrackCount: 0, behindCount: 0, completedTopicsTotal: 0, error: 'Database unavailable.' };
+      return { ...empty, error: 'Database unavailable.' };
+    }
+
+    let scopedOfferingIds: string[] = [];
+    let scopedDepartmentIds: string[] = [];
+    if (!schoolWide) {
+      const grants = getScopedCoverageGrants(authorization.authContext, tenantId);
+      scopedOfferingIds = grants.offeringIds;
+      scopedDepartmentIds = grants.departmentIds;
+
+      if (scopedOfferingIds.length === 0 && scopedDepartmentIds.length === 0) {
+        return {
+          success: true,
+          data: [],
+          totalOfferings: 0,
+          averageCoverage: 0,
+          onTrackCount: 0,
+          behindCount: 0,
+          completedTopicsTotal: 0,
+        };
+      }
+    }
+
+    if (filters.academic_year_id) {
+      await assertTenantOwnedRecords(pool, tenantId, [
+        { table: 'academic_years', id: filters.academic_year_id, label: 'Academic year' },
+      ]);
+    }
+    if (filters.section_id) {
+      await assertTenantOwnedRecords(pool, tenantId, [
+        { table: 'sections', id: filters.section_id, label: 'Section' },
+      ]);
+    }
+    if (filters.teacher_id) {
+      await assertTenantOwnedRecords(pool, tenantId, [
+        { table: 'teachers', id: filters.teacher_id, label: 'Teacher' },
+      ]);
     }
 
     let yearId = filters.academic_year_id;
@@ -78,12 +227,33 @@ export async function getCohortCoverageSummaries(
     }
 
     if (!yearId) {
-      return { success: true, data: [], totalOfferings: 0, averageCoverage: 0, onTrackCount: 0, behindCount: 0, completedTopicsTotal: 0 };
+      return {
+        success: true,
+        data: [],
+        totalOfferings: 0,
+        averageCoverage: 0,
+        onTrackCount: 0,
+        behindCount: 0,
+        completedTopicsTotal: 0,
+      };
     }
 
     const conditions = ['so.tenant_id = $1', 'so.academic_year_id = $2', "so.status = 'active'"];
     const params: unknown[] = [tenantId, yearId];
     let p = 3;
+
+    if (!schoolWide) {
+      const scopeClauses: string[] = [];
+      if (scopedOfferingIds.length > 0) {
+        scopeClauses.push(`so.id = ANY($${p++}::uuid[])`);
+        params.push(scopedOfferingIds);
+      }
+      if (scopedDepartmentIds.length > 0) {
+        scopeClauses.push(`s.department_id = ANY($${p++}::uuid[])`);
+        params.push(scopedDepartmentIds);
+      }
+      conditions.push(`(${scopeClauses.join(' OR ')})`);
+    }
 
     if (filters.class_id) {
       conditions.push(`sec.class_id = $${p++}`);
@@ -97,9 +267,9 @@ export async function getCohortCoverageSummaries(
       conditions.push(`so.teacher_id = $${p++}`);
       params.push(filters.teacher_id);
     }
-    if (filters.search) {
+    if (filters.search?.trim()) {
       conditions.push(`(s.name ILIKE $${p} OR s.code ILIKE $${p} OR sec.name ILIKE $${p})`);
-      params.push(`%${filters.search}%`);
+      params.push(`%${filters.search.trim()}%`);
       p++;
     }
 
@@ -113,40 +283,52 @@ export async function getCohortCoverageSummaries(
         sec.name AS section_name,
         (t.first_name || ' ' || t.last_name) AS teacher_name,
         COALESCE(so.periods_per_week, 4) AS periods_per_week,
+        cv.id AS resolved_cv_id,
         cv.version_label AS curriculum_version_label,
-        -- Total topics in curriculum version (or fallback if no version linked directly)
         COALESCE(
-          (SELECT COUNT(*) FROM curriculum_topics ct
-           WHERE ct.curriculum_version_id = COALESCE(so.curriculum_version_id, cv.id)),
+          (SELECT COUNT(*)::int FROM curriculum_topics ct
+           WHERE ct.curriculum_version_id = cv.id),
           0
-        )::int AS total_topics,
-        -- Completed topics logged for this offering
+        ) AS total_topics,
         COALESCE(
-          (SELECT COUNT(*) FROM curriculum_coverage_log ccl
+          (SELECT COUNT(*)::int FROM curriculum_coverage_log ccl
            WHERE ccl.offering_id = so.id AND ccl.status = 'completed'),
           0
-        )::int AS completed_topics,
-        -- Started topics
+        ) AS completed_topics,
         COALESCE(
-          (SELECT COUNT(*) FROM curriculum_coverage_log ccl
+          (SELECT COUNT(*)::int FROM curriculum_coverage_log ccl
            WHERE ccl.offering_id = so.id AND ccl.status = 'started'),
           0
-        )::int AS started_topics,
-        -- Deferred topics
+        ) AS started_topics,
         COALESCE(
-          (SELECT COUNT(*) FROM curriculum_coverage_log ccl
+          (SELECT COUNT(*)::int FROM curriculum_coverage_log ccl
            WHERE ccl.offering_id = so.id AND ccl.status = 'deferred'),
           0
-        )::int AS deferred_topics,
-        -- Last log timestamp
+        ) AS deferred_topics,
         (SELECT MAX(ccl.logged_at) FROM curriculum_coverage_log ccl WHERE ccl.offering_id = so.id) AS last_logged_at
       FROM subject_offerings so
-      JOIN subjects s ON s.id = so.subject_id
+      JOIN subjects s ON s.id = so.subject_id AND s.tenant_id = so.tenant_id
       LEFT JOIN sections sec ON sec.id = so.section_id
       LEFT JOIN classes cl ON cl.id = sec.class_id
       LEFT JOIN teachers t ON t.id = so.teacher_id
-      LEFT JOIN curriculum_versions cv ON cv.id = so.curriculum_version_id
-        OR (cv.subject_id = s.id AND cv.academic_year_id = so.academic_year_id AND cv.status = 'published')
+      LEFT JOIN LATERAL (
+        SELECT cv_inner.id, cv_inner.version_label
+        FROM curriculum_versions cv_inner
+        WHERE cv_inner.tenant_id = so.tenant_id
+          AND (
+            cv_inner.id = so.curriculum_version_id
+            OR (
+              so.curriculum_version_id IS NULL
+              AND cv_inner.subject_id = s.id
+              AND cv_inner.academic_year_id = so.academic_year_id
+              AND cv_inner.status = 'published'
+            )
+          )
+        ORDER BY
+          (cv_inner.id = so.curriculum_version_id) DESC,
+          cv_inner.version DESC
+        LIMIT 1
+      ) cv ON true
       WHERE ${conditions.join(' AND ')}
       ORDER BY cl.sort_order NULLS LAST, sec.name, s.name
     `;
@@ -155,20 +337,25 @@ export async function getCohortCoverageSummaries(
 
     let totalCompleted = 0;
     let sumPercentage = 0;
+    let offeringsWithTopics = 0;
     let onTrack = 0;
     let behind = 0;
 
-    const rows: OfferingCoverageSummary[] = res.rows.map(r => {
-      const total = r.total_topics > 0 ? r.total_topics : 10; // realistic baseline if topics unpopulated
-      const completed = r.completed_topics;
+    const rows: OfferingCoverageSummary[] = res.rows.map((r: any) => {
+      const total = Number(r.total_topics) || 0;
+      const completed = Number(r.completed_topics) || 0;
       totalCompleted += completed;
 
-      const pct = Math.min(100, Math.round((completed / total) * 100));
-      sumPercentage += pct;
+      const pct = total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : 0;
+      if (total > 0) {
+        sumPercentage += pct;
+        offeringsWithTopics++;
+      }
 
-      // Pacing calculation: e.g. midpoint of term expected ~40-60%
       let pacing: 'on_track' | 'behind' | 'ahead' = 'on_track';
-      if (pct >= 75) {
+      if (total === 0) {
+        pacing = 'on_track';
+      } else if (pct >= 75) {
         pacing = 'ahead';
         onTrack++;
       } else if (pct < 30 && completed === 0) {
@@ -187,41 +374,31 @@ export async function getCohortCoverageSummaries(
         class_name: r.class_name || 'General Secondary',
         section_name: r.section_name,
         teacher_name: r.teacher_name || 'Unassigned',
-        periods_per_week: r.periods_per_week,
-        curriculum_version_label: r.curriculum_version_label || 'Standard WASSCE',
+        periods_per_week: Number(r.periods_per_week) || 4,
+        curriculum_version_label: r.curriculum_version_label || 'Unlinked',
         total_topics: total,
         completed_topics: completed,
-        started_topics: r.started_topics,
-        deferred_topics: r.deferred_topics,
+        started_topics: Number(r.started_topics) || 0,
+        deferred_topics: Number(r.deferred_topics) || 0,
         coverage_percentage: pct,
         pacing_status: pacing,
-        last_logged_at: r.last_logged_at
+        last_logged_at: r.last_logged_at,
       };
     });
 
-    const count = rows.length;
-    const avgPct = count > 0 ? Math.round(sumPercentage / count) : 0;
+    const avgPct = offeringsWithTopics > 0 ? Math.round(sumPercentage / offeringsWithTopics) : 0;
 
     return {
       success: true,
       data: rows,
-      totalOfferings: count,
+      totalOfferings: rows.length,
       averageCoverage: avgPct,
       onTrackCount: onTrack,
       behindCount: behind,
-      completedTopicsTotal: totalCompleted
+      completedTopicsTotal: totalCompleted,
     };
   } catch (err: any) {
-    return {
-      success: false,
-      data: [],
-      totalOfferings: 0,
-      averageCoverage: 0,
-      onTrackCount: 0,
-      behindCount: 0,
-      completedTopicsTotal: 0,
-      error: err.message
-    };
+    return { ...empty, error: err.message };
   }
 }
 
@@ -249,13 +426,19 @@ export async function getOfferingCoverageTree(
   error?: string;
 }> {
   try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    if (!tenantId) return { success: false, topics: [], error: 'Tenant not found.' };
+    const authorization = await authorizeOfferingCoverageRead(tenantSlug, offeringId);
+    if (!authorization.ok) {
+      return { success: false, topics: [], error: authorization.error };
+    }
 
+    const tenantId = authorization.target.tenantId;
     const pool = getPgPool();
     if (!pool) return { success: false, topics: [], error: 'Database unavailable.' };
 
-    // 1. Fetch offering metadata
+    await assertTenantOwnedRecords(pool, tenantId, [
+      { table: 'subject_offerings', id: offeringId, label: 'Subject offering' },
+    ]);
+
     const offRes = await pool.query(
       `SELECT
          so.id AS offering_id,
@@ -268,14 +451,30 @@ export async function getOfferingCoverageTree(
          (t.first_name || ' ' || t.last_name) AS teacher_name,
          COALESCE(so.periods_per_week, 4) AS periods_per_week,
          cv.id AS resolved_cv_id,
-         COALESCE(cv.version_label, 'Standard v2026.1') AS version_label
+         COALESCE(cv.version_label, 'Unlinked') AS version_label
        FROM subject_offerings so
-       JOIN subjects s ON s.id = so.subject_id
+       JOIN subjects s ON s.id = so.subject_id AND s.tenant_id = so.tenant_id
        LEFT JOIN sections sec ON sec.id = so.section_id
        LEFT JOIN classes cl ON cl.id = sec.class_id
        LEFT JOIN teachers t ON t.id = so.teacher_id
-       LEFT JOIN curriculum_versions cv ON cv.id = so.curriculum_version_id
-         OR (cv.subject_id = s.id AND cv.academic_year_id = so.academic_year_id AND cv.status = 'published')
+       LEFT JOIN LATERAL (
+         SELECT cv_inner.id, cv_inner.version_label
+         FROM curriculum_versions cv_inner
+         WHERE cv_inner.tenant_id = so.tenant_id
+           AND (
+             cv_inner.id = so.curriculum_version_id
+             OR (
+               so.curriculum_version_id IS NULL
+               AND cv_inner.subject_id = s.id
+               AND cv_inner.academic_year_id = so.academic_year_id
+               AND cv_inner.status = 'published'
+             )
+           )
+         ORDER BY
+           (cv_inner.id = so.curriculum_version_id) DESC,
+           cv_inner.version DESC
+         LIMIT 1
+       ) cv ON true
        WHERE so.id = $1 AND so.tenant_id = $2
        LIMIT 1`,
       [offeringId, tenantId]
@@ -288,7 +487,23 @@ export async function getOfferingCoverageTree(
     const offInfo = offRes.rows[0];
     const curriculumVersionId = offInfo.curriculum_version_id || offInfo.resolved_cv_id;
 
-    // 2. Fetch Topics & Outlines joined with coverage log
+    if (!curriculumVersionId) {
+      return {
+        success: true,
+        offeringInfo: {
+          offering_id: offInfo.offering_id,
+          subject_name: offInfo.subject_name,
+          subject_code: offInfo.subject_code,
+          class_name: offInfo.class_name || 'Secondary',
+          section_name: offInfo.section_name,
+          teacher_name: offInfo.teacher_name,
+          curriculum_version_label: offInfo.version_label,
+          periods_per_week: Number(offInfo.periods_per_week) || 4,
+        },
+        topics: [],
+      };
+    }
+
     const termFilter = termNumber ? 'AND ct.term = $3' : '';
     const queryParams: unknown[] = [curriculumVersionId, offeringId];
     if (termNumber) queryParams.push(termNumber);
@@ -316,7 +531,7 @@ export async function getOfferingCoverageTree(
                 'code', lo.code,
                 'description', lo.description,
                 'cognitive_level', lo.cognitive_level
-              )
+              ) ORDER BY lo.sequence
             )
             FROM learning_outcomes lo
             WHERE lo.topic_id = ct.id
@@ -343,9 +558,9 @@ export async function getOfferingCoverageTree(
         section_name: offInfo.section_name,
         teacher_name: offInfo.teacher_name,
         curriculum_version_label: offInfo.version_label,
-        periods_per_week: offInfo.periods_per_week
+        periods_per_week: Number(offInfo.periods_per_week) || 4,
       },
-      topics: topicsRes.rows
+      topics: topicsRes.rows,
     };
   } catch (err: any) {
     return { success: false, topics: [], error: err.message };
@@ -361,14 +576,47 @@ export async function logTopicProgress(
   payload: LogTopicProgressPayload
 ): Promise<{ success: boolean; error?: string }> {
   try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    const userId = await resolveUserId();
-    if (!tenantId) return { success: false, error: 'Tenant not found.' };
+    const authorization = await authorizeOfferingCoverageWrite(tenantSlug, payload.offering_id);
+    if (!authorization.ok) {
+      return { success: false, error: authorization.error };
+    }
+
+    const tenantId = authorization.target.tenantId;
+    const actorId = authorization.user.id;
+
+    if (!VALID_PROGRESS_STATUSES.has(payload.status)) {
+      return { success: false, error: 'Invalid topic progress status.' };
+    }
 
     const pool = getPgPool();
     if (!pool) return { success: false, error: 'Database unavailable.' };
 
-    // 1. Upsert curriculum_coverage_log
+    await assertTenantOwnedRecords(pool, tenantId, [
+      { table: 'subject_offerings', id: payload.offering_id, label: 'Subject offering' },
+    ]);
+
+    const topicCheck = await pool.query(
+      `SELECT ct.id FROM curriculum_topics ct
+       JOIN curriculum_versions cv ON cv.id = ct.curriculum_version_id
+       WHERE ct.id = $1 AND cv.tenant_id = $2`,
+      [payload.topic_id, tenantId]
+    );
+    if (topicCheck.rows.length === 0) {
+      return { success: false, error: 'Topic does not belong to the authorized school.' };
+    }
+
+    if (payload.outcome_id) {
+      const outcomeCheck = await pool.query(
+        `SELECT lo.id FROM learning_outcomes lo
+         JOIN curriculum_versions cv ON cv.id = lo.curriculum_version_id
+         WHERE lo.id = $1 AND cv.tenant_id = $2`,
+        [payload.outcome_id, tenantId]
+      );
+      if (outcomeCheck.rows.length === 0) {
+        return { success: false, error: 'Learning outcome does not belong to the authorized school.' };
+      }
+    }
+
     await pool.query(
       `INSERT INTO curriculum_coverage_log (
          offering_id, topic_id, outcome_id, status, notes, logged_by, logged_at
@@ -387,11 +635,10 @@ export async function logTopicProgress(
         payload.outcome_id || null,
         payload.status,
         payload.notes || null,
-        userId
+        actorId,
       ]
     );
 
-    // 2. Update term_offerings lesson count aggregate if applicable
     await pool.query(
       `UPDATE term_offerings
        SET lesson_count = (
@@ -399,19 +646,22 @@ export async function logTopicProgress(
          WHERE offering_id = $1 AND status = 'completed'
        ),
        updated_at = NOW()
-       WHERE offering_id = $1`,
-      [payload.offering_id]
+       WHERE offering_id = $1 AND tenant_id = $2`,
+      [payload.offering_id, tenantId]
     );
 
-    // 3. Audit log
     await pool.query(
       `INSERT INTO academic_audit_logs (tenant_id, actor_id, action, entity, entity_id, new_values)
        VALUES ($1, $2, 'curriculum.topic_logged', 'curriculum_coverage_log', $3, $4)`,
       [
         tenantId,
-        userId,
+        actorId,
         payload.topic_id,
-        JSON.stringify({ offering_id: payload.offering_id, status: payload.status, notes: payload.notes })
+        JSON.stringify({
+          offering_id: payload.offering_id,
+          status: payload.status,
+          notes: payload.notes,
+        }),
       ]
     );
 
@@ -434,27 +684,97 @@ export async function batchUpdateTopicProgress(
   updates: Array<{ topic_id: string; status: TopicProgressStatus; notes?: string }>
 ): Promise<{ success: boolean; updatedCount: number; error?: string }> {
   try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    const userId = await resolveUserId();
-    if (!tenantId) return { success: false, updatedCount: 0, error: 'Tenant not found.' };
+    const authorization = await authorizeOfferingCoverageWrite(tenantSlug, offeringId);
+    if (!authorization.ok) {
+      return { success: false, updatedCount: 0, error: authorization.error };
+    }
+
+    const tenantId = authorization.target.tenantId;
+    const actorId = authorization.user.id;
+
+    if (!updates || updates.length === 0) {
+      return { success: true, updatedCount: 0 };
+    }
+
+    for (const item of updates) {
+      if (!VALID_PROGRESS_STATUSES.has(item.status)) {
+        return { success: false, updatedCount: 0, error: `Invalid progress status: ${item.status}` };
+      }
+    }
 
     const pool = getPgPool();
     if (!pool) return { success: false, updatedCount: 0, error: 'Database unavailable.' };
 
-    for (const item of updates) {
-      await pool.query(
-        `INSERT INTO curriculum_coverage_log (
-           offering_id, topic_id, status, notes, logged_by, logged_at
-         ) VALUES (
-           $1, $2, $3::topic_progress, $4, $5, NOW()
-         )
-         ON CONFLICT (offering_id, topic_id) DO UPDATE SET
-           status = EXCLUDED.status,
-           notes = COALESCE(EXCLUDED.notes, curriculum_coverage_log.notes),
-           logged_by = EXCLUDED.logged_by,
-           logged_at = NOW()`,
-        [offeringId, item.topic_id, item.status, item.notes || null, userId]
+    await assertTenantOwnedRecords(pool, tenantId, [
+      { table: 'subject_offerings', id: offeringId, label: 'Subject offering' },
+    ]);
+
+    const topicIds = Array.from(new Set(updates.map((u) => u.topic_id)));
+    const validTopicsRes = await pool.query(
+      `SELECT ct.id FROM curriculum_topics ct
+       JOIN curriculum_versions cv ON cv.id = ct.curriculum_version_id
+       WHERE ct.id = ANY($1::uuid[]) AND cv.tenant_id = $2`,
+      [topicIds, tenantId]
+    );
+    if (validTopicsRes.rows.length !== topicIds.length) {
+      return {
+        success: false,
+        updatedCount: 0,
+        error: 'One or more topics do not belong to the authorized school.',
+      };
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      for (const item of updates) {
+        await client.query(
+          `INSERT INTO curriculum_coverage_log (
+             offering_id, topic_id, status, notes, logged_by, logged_at
+           ) VALUES (
+             $1, $2, $3::topic_progress, $4, $5, NOW()
+           )
+           ON CONFLICT (offering_id, topic_id) DO UPDATE SET
+             status = EXCLUDED.status,
+             notes = COALESCE(EXCLUDED.notes, curriculum_coverage_log.notes),
+             logged_by = EXCLUDED.logged_by,
+             logged_at = NOW()`,
+          [offeringId, item.topic_id, item.status, item.notes || null, actorId]
+        );
+      }
+
+      await client.query(
+        `UPDATE term_offerings
+         SET lesson_count = (
+           SELECT COUNT(*) FROM curriculum_coverage_log
+           WHERE offering_id = $1 AND status = 'completed'
+         ),
+         updated_at = NOW()
+         WHERE offering_id = $1 AND tenant_id = $2`,
+        [offeringId, tenantId]
       );
+
+      await client.query(
+        `INSERT INTO academic_audit_logs (tenant_id, actor_id, action, entity, entity_id, new_values)
+         VALUES ($1, $2, 'curriculum.coverage_batch_logged', 'subject_offering', $3, $4)`,
+        [
+          tenantId,
+          actorId,
+          offeringId,
+          JSON.stringify({
+            updated_count: updates.length,
+            topic_ids: topicIds,
+          }),
+        ]
+      );
+
+      await client.query('COMMIT');
+    } catch (txErr) {
+      await client.query('ROLLBACK');
+      throw txErr;
+    } finally {
+      client.release();
     }
 
     revalidatePath(`/${tenantSlug}/admin/academics/coverage`);
@@ -467,16 +787,27 @@ export async function batchUpdateTopicProgress(
 }
 
 // ─────────────────────────────────────────────────────────────
-// ACTION: seedSampleCurriculumCoverage
+// ACTION: seedSampleCurriculumCoverage (dev/test only)
 // ─────────────────────────────────────────────────────────────
 
 export async function seedSampleCurriculumCoverage(
   tenantSlug: string
 ): Promise<{ success: boolean; message: string; error?: string }> {
   try {
-    const tenantId = await resolveTenantId(tenantSlug);
-    if (!tenantId) return { success: false, message: '', error: 'Tenant not found.' };
+    if (process.env.NODE_ENV === 'production') {
+      return {
+        success: false,
+        message: '',
+        error: 'Sample curriculum seeding is disabled in production.',
+      };
+    }
 
+    const authorization = await requireServerActionAuthorization({
+      permission: 'curriculum.version.create',
+      requestedTenantSlug: tenantSlug,
+    });
+
+    const tenantId = authorization.target.tenantId;
     const pool = getPgPool();
     if (!pool) return { success: false, message: '', error: 'Database unavailable.' };
 
@@ -484,63 +815,43 @@ export async function seedSampleCurriculumCoverage(
       `SELECT id FROM academic_years WHERE tenant_id = $1 AND is_current = true LIMIT 1`,
       [tenantId]
     );
-    if (yrRes.rows.length === 0) return { success: false, message: '', error: 'No active academic year found.' };
+    if (yrRes.rows.length === 0) {
+      return { success: false, message: '', error: 'No active academic year found.' };
+    }
     const yearId = yrRes.rows[0].id;
 
-    // Subjects and syllabi topic templates
     const syllabusTemplates = [
       {
         subjectCode: 'MTH-01',
         topics: [
-          { title: 'Number Base Systems & Conversion', term: 1, sequence: 1, periods: 4, outcomes: ['Convert numbers between base 10 and other bases', 'Perform basic operations in binary and octal'] },
-          { title: 'Modular Arithmetic & Applications', term: 1, sequence: 2, periods: 4, outcomes: ['Understand cyclic patterns and congruence', 'Solve real-world scheduling problems with clock arithmetic'] },
-          { title: 'Indices, Logarithms & Surds', term: 1, sequence: 3, periods: 6, outcomes: ['Apply product and quotient laws of indices', 'Simplify compound surds with rationalized denominators'] },
-          { title: 'Quadratic & Simultaneous Equations', term: 1, sequence: 4, periods: 6, outcomes: ['Solve quadratics via factorisation and formula', 'Solve simultaneous linear and non-linear systems'] },
-          { title: 'Trigonometric Ratios & Angles of Elevation', term: 2, sequence: 5, periods: 5, outcomes: ['Compute sine, cosine, tangent for acute and obtuse angles', 'Calculate heights and distances using trigonometry'] },
-          { title: 'Plane & Circle Geometry Theorems', term: 2, sequence: 6, periods: 6, outcomes: ['Prove angle at center is twice angle at circumference', 'Apply cyclic quadrilateral theorems'] },
-          { title: 'Statistics: Measures of Dispersion', term: 3, sequence: 7, periods: 5, outcomes: ['Calculate variance and standard deviation from grouped data', 'Interpret ogives and cumulative frequency percentiles'] },
-          { title: 'Theoretical & Experimental Probability', term: 3, sequence: 8, periods: 4, outcomes: ['Calculate compound event probabilities using tree diagrams', 'Understand mutually exclusive and independent events'] },
-        ]
+          {
+            title: 'Number Base Systems & Conversion',
+            term: 1,
+            sequence: 1,
+            periods: 4,
+            outcomes: [
+              'Convert numbers between base 10 and other bases',
+              'Perform basic operations in binary and octal',
+            ],
+          },
+          {
+            title: 'Modular Arithmetic & Applications',
+            term: 1,
+            sequence: 2,
+            periods: 4,
+            outcomes: [
+              'Understand cyclic patterns and congruence',
+              'Solve real-world scheduling problems with clock arithmetic',
+            ],
+          },
+        ],
       },
-      {
-        subjectCode: 'BIO-01',
-        topics: [
-          { title: 'Cell Structure, Organelles & Microscopy', term: 1, sequence: 1, periods: 4, outcomes: ['Identify plant vs animal cell structures', 'Prepare temporary wet-mount slides of onion epidermis'] },
-          { title: 'Cell Division: Mitosis & Meiosis', term: 1, sequence: 2, periods: 4, outcomes: ['Distinguish stages of mitosis under light microscope', 'Explain the significance of meiosis in gamete formation'] },
-          { title: 'Nutrition in Autotrophs & Photosynthesis', term: 1, sequence: 3, periods: 5, outcomes: ['Describe light and dark stages of photosynthesis', 'Conduct starch test on variegated leaves'] },
-          { title: 'Digestive Systems & Enzyme Catalysis', term: 1, sequence: 4, periods: 5, outcomes: ['Investigate effect of pH and temperature on salivary amylase', 'Trace digestion pathways in ruminants and humans'] },
-          { title: 'Gaseous Exchange & Respiratory Mechanisms', term: 2, sequence: 5, periods: 4, outcomes: ['Compare respiratory surfaces in fish, insects, and mammals', 'Calculate vital capacity from spirometer traces'] },
-          { title: 'Circulatory Systems & Blood Composition', term: 2, sequence: 6, periods: 5, outcomes: ['Identify cellular components of mammalian blood', 'Trace systemic and pulmonary double circulation routes'] },
-          { title: 'Ecological Concepts & Biomes', term: 3, sequence: 7, periods: 4, outcomes: ['Construct food webs and trophic energy pyramids', 'Sample local habitats using line transects and quadrats'] },
-        ]
-      },
-      {
-        subjectCode: 'PHY-01',
-        topics: [
-          { title: 'Fundamental Units & Dimensional Analysis', term: 1, sequence: 1, periods: 3, outcomes: ['Derive dimensions of force, energy, and power', 'Use vernier calipers and micrometer screw gauge'] },
-          { title: 'Kinematics: Linear Motion & Graphs', term: 1, sequence: 2, periods: 5, outcomes: ['Plot and interpret displacement-time and velocity-time graphs', 'Solve kinematic equations for free-falling bodies'] },
-          { title: 'Newtonian Dynamics & Momentum', term: 1, sequence: 3, periods: 5, outcomes: ['State and apply Newton’s three laws of motion', 'Calculate impulse and conservation of linear momentum in collisions'] },
-          { title: 'Work, Mechanical Energy & Power', term: 1, sequence: 4, periods: 4, outcomes: ['Apply work-energy theorem to inclined planes', 'Compute mechanical efficiency of pulley systems'] },
-          { title: 'Heat Transfer, Expansion & Calorimetry', term: 2, sequence: 5, periods: 5, outcomes: ['Measure specific heat capacity of copper by electrical method', 'Explain latent heat of vaporisation in steam engines'] },
-          { title: 'Geometric Optics: Reflection & Lenses', term: 2, sequence: 6, periods: 6, outcomes: ['Construct ray diagrams for concave and convex spherical mirrors', 'Determine focal length using illuminated cross-wire methods'] },
-        ]
-      },
-      {
-        subjectCode: 'ENG-01',
-        topics: [
-          { title: 'Expository & Argumentative Essays', term: 1, sequence: 1, periods: 5, outcomes: ['Structure balanced multi-paragraph arguments', 'Use transitional cohesive markers effectively'] },
-          { title: 'Grammar: Complex Clauses & Synthesis', term: 1, sequence: 2, periods: 5, outcomes: ['Identify relative, noun, and adverbial clauses', 'Synthesize compound-complex sentences with varied voice'] },
-          { title: 'Reading Comprehension & Summary Skills', term: 1, sequence: 3, periods: 5, outcomes: ['Extract main ideas and eliminate extraneous illustrations', 'Paraphrase dense analytical passages under word limits'] },
-          { title: 'Phonetics: Vowel & Consonant Contrasts', term: 2, sequence: 4, periods: 4, outcomes: ['Transcribe minimal vowel pairs in standard West African English', 'Master syllable stress placement in multisyllabic words'] },
-        ]
-      }
     ];
 
     let createdTopicsCount = 0;
     let createdLogsCount = 0;
 
     for (const tmpl of syllabusTemplates) {
-      // Find subject
       const subRes = await pool.query(
         `SELECT id FROM subjects WHERE tenant_id = $1 AND code = $2 LIMIT 1`,
         [tenantId, tmpl.subjectCode]
@@ -548,11 +859,12 @@ export async function seedSampleCurriculumCoverage(
       if (subRes.rows.length === 0) continue;
       const subjectId = subRes.rows[0].id;
 
-      // Ensure curriculum version
-      let cvId = (await pool.query(
-        `SELECT id FROM curriculum_versions WHERE tenant_id = $1 AND subject_id = $2 AND academic_year_id = $3 LIMIT 1`,
-        [tenantId, subjectId, yearId]
-      )).rows[0]?.id;
+      let cvId = (
+        await pool.query(
+          `SELECT id FROM curriculum_versions WHERE tenant_id = $1 AND subject_id = $2 AND academic_year_id = $3 LIMIT 1`,
+          [tenantId, subjectId, yearId]
+        )
+      ).rows[0]?.id;
 
       if (!cvId) {
         const cvIns = await pool.query(
@@ -564,26 +876,25 @@ export async function seedSampleCurriculumCoverage(
         cvId = cvIns.rows[0].id;
       }
 
-      // Find offerings for this subject
       const offerings = await pool.query(
         `SELECT id FROM subject_offerings WHERE tenant_id = $1 AND subject_id = $2 AND academic_year_id = $3`,
         [tenantId, subjectId, yearId]
       );
 
-      // Link curriculum version to offering
       for (const off of offerings.rows) {
         await pool.query(
-          `UPDATE subject_offerings SET curriculum_version_id = $1 WHERE id = $2`,
-          [cvId, off.id]
+          `UPDATE subject_offerings SET curriculum_version_id = $1 WHERE id = $2 AND tenant_id = $3`,
+          [cvId, off.id, tenantId]
         );
       }
 
-      // Seed topics & outcomes
       for (const t of tmpl.topics) {
-        let topicId = (await pool.query(
-          `SELECT id FROM curriculum_topics WHERE curriculum_version_id = $1 AND title = $2 LIMIT 1`,
-          [cvId, t.title]
-        )).rows[0]?.id;
+        let topicId = (
+          await pool.query(
+            `SELECT id FROM curriculum_topics WHERE curriculum_version_id = $1 AND title = $2 LIMIT 1`,
+            [cvId, t.title]
+          )
+        ).rows[0]?.id;
 
         if (!topicId) {
           const topIns = await pool.query(
@@ -595,7 +906,6 @@ export async function seedSampleCurriculumCoverage(
           topicId = topIns.rows[0].id;
           createdTopicsCount++;
 
-          // Insert learning outcomes
           for (let i = 0; i < t.outcomes.length; i++) {
             await pool.query(
               `INSERT INTO learning_outcomes (curriculum_version_id, topic_id, code, description, sequence)
@@ -605,32 +915,14 @@ export async function seedSampleCurriculumCoverage(
           }
         }
 
-        // Seed realistic coverage progress for the first offering
-        if (offerings.rows.length > 0) {
-          const targetOffId = offerings.rows[0].id;
-          // E.g. Topic 1 and 2 completed, Topic 3 started
-          let status: TopicProgressStatus = 'planned';
-          let note = '';
-          if (t.sequence === 1) {
-            status = 'completed';
-            note = 'Delivered foundational theory and lab exploration. Mastery demonstrated in quiz.';
-          } else if (t.sequence === 2) {
-            status = 'completed';
-            note = 'Worked through textbook exercises and formative assessment.';
-          } else if (t.sequence === 3) {
-            status = 'started';
-            note = 'Unit introduced this week; 2 periods remaining for practical sessions.';
-          }
-
-          if (status !== 'planned') {
-            await pool.query(
-              `INSERT INTO curriculum_coverage_log (offering_id, topic_id, status, notes, logged_at)
-               VALUES ($1, $2, $3::topic_progress, $4, NOW() - INTERVAL '2 days')
-               ON CONFLICT (offering_id, topic_id) DO UPDATE SET status = EXCLUDED.status, notes = EXCLUDED.notes`,
-              [targetOffId, topicId, status, note]
-            );
-            createdLogsCount++;
-          }
+        if (offerings.rows.length > 0 && t.sequence === 1) {
+          await pool.query(
+            `INSERT INTO curriculum_coverage_log (offering_id, topic_id, status, notes, logged_by, logged_at)
+             VALUES ($1, $2, 'completed'::topic_progress, 'Sample initial coverage log.', $3, NOW())
+             ON CONFLICT (offering_id, topic_id) DO NOTHING`,
+            [offerings.rows[0].id, topicId, authorization.user.id]
+          );
+          createdLogsCount++;
         }
       }
     }
@@ -640,7 +932,7 @@ export async function seedSampleCurriculumCoverage(
 
     return {
       success: true,
-      message: `Curriculum topics seeded (${createdTopicsCount} new topics) with ${createdLogsCount} initial progress logs!`
+      message: `Sample curriculum seeded (${createdTopicsCount} topics, ${createdLogsCount} logs).`,
     };
   } catch (err: any) {
     return { success: false, message: '', error: err.message };

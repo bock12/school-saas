@@ -7,7 +7,8 @@ import {
   Building2, Layers, Archive, RotateCcw, Pencil,
   CheckCircle2, AlertCircle, ChevronRight, BookOpen,
   GraduationCap, Sparkles, MoreHorizontal, Tag, Globe,
-  Eye, Trash2, FolderOpen, AlertTriangle, Check
+  Eye, Trash2, FolderOpen, AlertTriangle, Check, Upload,
+  ChevronLeft, LayoutGrid, Download
 } from 'lucide-react';
 import Link from 'next/link';
 import {
@@ -394,10 +395,15 @@ export default function SubjectsPage() {
   const [categoryFilter, setCategoryFilter] = useState('');
   const [examinableFilter, setExaminableFilter] = useState('');
   const [streamFilter, setStreamFilter] = useState('');
-  const [showArchived, setShowArchived] = useState(false);
+  const [showArchived, setShowArchived] = useState<'active' | 'archived' | 'all'>('active');
+  const [page, setPage] = useState(0);
+  const PAGE_SIZE = 24;
 
   // Modals
   const [isAddOpen, setIsAddOpen] = useState(false);
+  const [isBulkOpen, setIsBulkOpen] = useState(false);
+  const [bulkCsv, setBulkCsv] = useState('name,code,short_name,category,subject_type,is_examinable,is_elective,default_periods_per_week\n');
+  const [bulkResult, setBulkResult] = useState<{ created: number; errors: { row: number; error: string }[] } | null>(null);
   const [editingSubject, setEditingSubject] = useState<SubjectRecord | null>(null);
   const [archivingSubject, setArchivingSubject] = useState<SubjectRecord | null>(null);
   const [archiveError, setArchiveError] = useState('');
@@ -408,6 +414,11 @@ export default function SubjectsPage() {
     setTimeout(() => setNotification(null), 4000);
   };
 
+  // Reset pagination whenever filters change
+  useEffect(() => {
+    setPage(0);
+  }, [search, deptFilter, categoryFilter, examinableFilter, streamFilter, showArchived]);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     const [subjectsRes, deptsRes, streamsRes] = await Promise.all([
@@ -415,9 +426,11 @@ export default function SubjectsPage() {
         search: search || undefined,
         department_id: deptFilter || undefined,
         category: categoryFilter || undefined,
-        is_active: showArchived ? undefined : true,
+        is_active: showArchived === 'all' ? undefined : showArchived === 'active',
         is_examinable: examinableFilter === 'examinable' ? true : examinableFilter === 'non_examinable' ? false : undefined,
         stream_id: streamFilter || undefined,
+        limit: PAGE_SIZE,
+        offset: page * PAGE_SIZE,
       }),
       getDepartments(tenant),
       getCurriculumStreams(tenant),
@@ -427,9 +440,76 @@ export default function SubjectsPage() {
     if (deptsRes.success)    setDepartments(deptsRes.data);
     if (streamsRes.success)  setStreams(streamsRes.data);
     setLoading(false);
-  }, [tenant, search, deptFilter, categoryFilter, examinableFilter, streamFilter, showArchived]);
+  }, [tenant, search, deptFilter, categoryFilter, examinableFilter, streamFilter, showArchived, page]);
 
   useEffect(() => { loadData(); }, [loadData]);
+
+  const parseBulkCsv = (text: string): SubjectPayload[] => {
+    const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    if (lines.length === 0) return [];
+    const header = lines[0].toLowerCase().split(',').map(h => h.trim());
+    const hasHeader = header.includes('name');
+    const dataLines = hasHeader ? lines.slice(1) : lines;
+    const cols = hasHeader ? header : ['name', 'code', 'short_name', 'category', 'subject_type', 'is_examinable', 'is_elective', 'default_periods_per_week'];
+
+    return dataLines.map(line => {
+      const values = line.split(',').map(v => v.trim().replace(/^"|"$/g, ''));
+      const get = (k: string) => {
+        const idx = cols.indexOf(k);
+        return idx >= 0 ? (values[idx] || '') : '';
+      };
+      const deptName = get('department');
+      const matchedDept = deptName
+        ? departments.find(d => d.name.toLowerCase() === deptName.toLowerCase())
+        : undefined;
+      return {
+        name: get('name'),
+        code: get('code') || undefined,
+        short_name: get('short_name') || undefined,
+        category: (get('category') as SubjectCategory) || 'general',
+        subject_type: (get('subject_type') as SubjectTypeVal) || 'academic',
+        department_id: matchedDept?.id,
+        is_examinable: ['true', 'yes', '1'].includes(get('is_examinable').toLowerCase()),
+        is_elective: ['true', 'yes', '1'].includes(get('is_elective').toLowerCase()),
+        default_periods_per_week: parseInt(get('default_periods_per_week'), 10) || 4,
+      };
+    }).filter(r => r.name);
+  };
+
+  const handleBulkImport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const rows = parseBulkCsv(bulkCsv);
+    if (rows.length === 0) {
+      showNotification('error', 'No valid subject rows found in CSV.');
+      return;
+    }
+    setSaving(true);
+    const res = await bulkCreateSubjects(tenant, rows);
+    setSaving(false);
+    setBulkResult({ created: res.created, errors: res.errors });
+    if (res.created > 0) {
+      showNotification('success', `Imported ${res.created} subject(s)${res.errors.length ? ` with ${res.errors.length} error(s)` : ''}.`);
+      loadData();
+    } else {
+      showNotification('error', res.errors[0]?.error || 'Bulk import failed.');
+    }
+  };
+
+  const handleDownloadTemplate = () => {
+    const csv = [
+      'name,code,short_name,category,subject_type,department,is_examinable,is_elective,default_periods_per_week',
+      'General Mathematics,MTH101,Maths,mathematics,academic,Mathematics,true,false,5',
+      'Further Mathematics,FMT101,F. Maths,mathematics,academic,Mathematics,true,true,4',
+      'Computer Studies,CSC101,ICT,technology,academic,Technology,true,true,3',
+    ].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'subjects-import-template.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const handleCreate = async (payload: SubjectPayload) => {
     setSaving(true);
@@ -516,13 +596,25 @@ export default function SubjectsPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <Link
+            href={`/${tenant}/admin/academics/subject-groups`}
+            className="flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))] hover:border-[hsl(var(--accent))] hover:text-[hsl(var(--accent))] transition-colors"
+          >
+            <LayoutGrid className="w-3.5 h-3.5" /> Subject Groups
+          </Link>
           <Link
             href={`/${tenant}/admin/academics/streams`}
             className="flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))] hover:border-[hsl(var(--accent))] hover:text-[hsl(var(--accent))] transition-colors"
           >
-            <Layers className="w-3.5 h-3.5" /> Streams &amp; Faculty Rules
+            <Layers className="w-3.5 h-3.5" /> Streams &amp; Rules
           </Link>
+          <button
+            onClick={() => { setBulkResult(null); setIsBulkOpen(true); }}
+            className="flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))] hover:border-[hsl(var(--accent))] hover:text-[hsl(var(--accent))] transition-colors"
+          >
+            <Upload className="w-3.5 h-3.5" /> Bulk CSV
+          </button>
           <button
             onClick={() => setIsAddOpen(true)}
             className="flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-xs font-bold shadow-md hover:opacity-90 transition-opacity"
@@ -587,17 +679,16 @@ export default function SubjectsPage() {
             </select>
           )}
 
-          <button
-            onClick={() => setShowArchived(p => !p)}
-            className={`h-11 px-4 rounded-2xl border text-xs font-bold transition-colors ${
-              showArchived
-                ? 'bg-amber-500/10 border-amber-500/30 text-amber-400'
-                : 'bg-[hsl(var(--bg-tertiary))] border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] hover:border-[hsl(var(--border-hover))]'
-            }`}
+          <select
+            value={showArchived}
+            onChange={e => setShowArchived(e.target.value as 'active' | 'archived' | 'all')}
+            aria-label="Filter by archive status"
+            className="h-11 px-4 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))] focus:outline-none min-w-[140px]"
           >
-            <Archive className="w-3.5 h-3.5 inline mr-1.5" />
-            {showArchived ? 'Showing Archived' : 'Show Archived'}
-          </button>
+            <option value="active">Active Only</option>
+            <option value="archived">Archived Only</option>
+            <option value="all">All Subjects</option>
+          </select>
         </div>
       </div>
 
@@ -633,17 +724,48 @@ export default function SubjectsPage() {
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-          {subjects.map(subject => (
-            <SubjectCard
-              key={subject.id}
-              subject={subject}
-              tenant={tenant}
-              onEdit={() => setEditingSubject(subject)}
-              onArchive={() => { setArchivingSubject(subject); setArchiveError(''); }}
-              onRestore={() => handleRestore(subject)}
-            />
-          ))}
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+            {subjects.map(subject => (
+              <SubjectCard
+                key={subject.id}
+                subject={subject}
+                tenant={tenant}
+                onEdit={() => setEditingSubject(subject)}
+                onArchive={() => { setArchivingSubject(subject); setArchiveError(''); }}
+                onRestore={() => handleRestore(subject)}
+              />
+            ))}
+          </div>
+
+          {total > PAGE_SIZE && (
+            <div className="glass-card rounded-2xl px-5 py-3 flex flex-col sm:flex-row items-center justify-between gap-3">
+              <p className="text-xs font-semibold text-[hsl(var(--text-secondary))] tabular-nums">
+                Showing {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, total)} of {total} subjects
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={page === 0}
+                  onClick={() => setPage(p => Math.max(0, p - 1))}
+                  className="inline-flex items-center gap-1 h-9 px-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-tertiary))] text-xs font-bold text-[hsl(var(--text-primary))] disabled:opacity-40"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" /> Previous
+                </button>
+                <span className="text-xs font-bold text-[hsl(var(--text-tertiary))] px-2 tabular-nums">
+                  Page {page + 1} / {Math.ceil(total / PAGE_SIZE)}
+                </span>
+                <button
+                  type="button"
+                  disabled={(page + 1) * PAGE_SIZE >= total}
+                  onClick={() => setPage(p => p + 1)}
+                  className="inline-flex items-center gap-1 h-9 px-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-tertiary))] text-xs font-bold text-[hsl(var(--text-primary))] disabled:opacity-40"
+                >
+                  Next <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -726,6 +848,122 @@ export default function SubjectsPage() {
           </div>
         </div>
       )}
+
+      {/* Bulk CSV Import Modal */}
+      {isBulkOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="w-full max-w-2xl bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-3xl shadow-2xl p-6 space-y-5 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-[hsl(var(--border))] pb-4">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-[hsl(var(--accent)/0.15)]">
+                  <Upload className="w-5 h-5 text-[hsl(var(--accent))]" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-[hsl(var(--text-primary))]">Bulk Import Subjects (CSV)</h3>
+                  <p className="text-xs text-[hsl(var(--text-tertiary))]">
+                    Upload a CSV file or paste rows below to add multiple subjects at once
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsBulkOpen(false)}
+                aria-label="Close bulk import modal"
+                className="p-2 rounded-xl hover:bg-[hsl(var(--bg-tertiary))] transition-colors"
+              >
+                <X className="w-4 h-4 text-[hsl(var(--text-tertiary))]" />
+              </button>
+            </div>
+
+            <form onSubmit={handleBulkImport} className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl bg-[hsl(var(--bg-tertiary)/0.6)] border border-[hsl(var(--border))]">
+                <div className="space-y-0.5">
+                  <p className="text-xs font-bold text-[hsl(var(--text-primary))]">Upload .csv file</p>
+                  <p className="text-[11px] text-[hsl(var(--text-tertiary))]">
+                    Supported columns: name, code, short_name, category, subject_type, department, is_examinable, is_elective, default_periods_per_week
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 flex-shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleDownloadTemplate}
+                    className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-primary))] hover:border-[hsl(var(--accent))] transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" /> Template
+                  </button>
+                  <label className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-[hsl(var(--accent)/0.12)] border border-[hsl(var(--accent)/0.25)] text-xs font-bold text-[hsl(var(--accent))] hover:bg-[hsl(var(--accent)/0.2)] cursor-pointer transition-colors">
+                    <Upload className="w-3.5 h-3.5" /> Choose File
+                    <input
+                      type="file"
+                      accept=".csv,text/csv"
+                      className="hidden"
+                      onChange={e => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const reader = new FileReader();
+                        reader.onload = ev => {
+                          if (typeof ev.target?.result === 'string') {
+                            setBulkCsv(ev.target.result);
+                            setBulkResult(null);
+                          }
+                        };
+                        reader.readAsText(file);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-[hsl(var(--text-secondary))]">CSV Data</label>
+                <textarea
+                  rows={8}
+                  value={bulkCsv}
+                  onChange={e => setBulkCsv(e.target.value)}
+                  placeholder="name,code,short_name,category,subject_type,department,is_examinable,is_elective,default_periods_per_week"
+                  className="w-full px-4 py-3 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-mono text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
+                />
+              </div>
+
+              {bulkResult && (
+                <div className="space-y-2 p-3.5 rounded-2xl bg-[hsl(var(--bg-tertiary)/0.6)] border border-[hsl(var(--border))]">
+                  <p className="text-xs font-bold text-[hsl(var(--text-primary))]">
+                    Import complete: <span className="text-emerald-400">{bulkResult.created} created</span>
+                    {bulkResult.errors.length > 0 && (
+                      <span className="text-red-400"> · {bulkResult.errors.length} failed</span>
+                    )}
+                  </p>
+                  {bulkResult.errors.length > 0 && (
+                    <ul className="space-y-1 max-h-32 overflow-y-auto text-[11px] text-red-400">
+                      {bulkResult.errors.map((err, idx) => (
+                        <li key={idx}>Row {err.row}: {err.error}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+
+              <div className="flex gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setIsBulkOpen(false)}
+                  className="flex-1 h-11 rounded-2xl border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors"
+                >
+                  Close
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving || !bulkCsv.trim()}
+                  className="flex-1 h-11 rounded-2xl bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-xs font-bold hover:opacity-90 transition-opacity disabled:opacity-50"
+                >
+                  {saving ? 'Importing…' : 'Import Subjects'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -783,7 +1021,8 @@ function SubjectCard({
         <div className="relative flex-shrink-0">
           <button
             onClick={() => setMenuOpen(p => !p)}
-            className="p-1.5 rounded-xl hover:bg-[hsl(var(--bg-tertiary))] transition-colors opacity-0 group-hover:opacity-100"
+            aria-label={`Actions for ${subject.name}`}
+            className="p-1.5 rounded-xl hover:bg-[hsl(var(--bg-tertiary))] transition-colors"
           >
             <MoreHorizontal className="w-4 h-4 text-[hsl(var(--text-tertiary))]" />
           </button>

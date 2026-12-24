@@ -7,7 +7,13 @@ export type TenantOwnedTable =
   | 'sections'
   | 'curriculum_streams'
   | 'teachers'
-  | 'curriculum_versions';
+  | 'curriculum_versions'
+  | 'departments'
+  | 'stream_subject_rules'
+  | 'subject_selection_rules'
+  | 'students'
+  | 'student_stream_assignments'
+  | 'subject_offerings';
 
 export interface TenantOwnershipQueryClient {
   query(queryText: string, parameters: unknown[]): Promise<{ rows: unknown[] }>;

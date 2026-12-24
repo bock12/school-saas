@@ -8,12 +8,12 @@ import {
   GraduationCap, Sparkles, Pencil, Archive, RotateCcw,
   CheckCircle2, AlertCircle, Users, Clock, Calendar,
   ChevronRight, Shield, Award, Plus, FolderKanban,
-  FileText, Check, AlertTriangle
+  FileText, Check, AlertTriangle, X
 } from 'lucide-react';
 import {
   getSubjectById, updateSubject, archiveSubject, restoreSubject,
   getDepartments, getCurriculumStreams,
-  SubjectRecord, SubjectPayload, CurriculumStreamRecord
+  SubjectRecord, SubjectPayload, SubjectCategory, SubjectTypeVal, CurriculumStreamRecord
 } from '@/app/actions/subjects';
 import { getCurriculumVersions, CurriculumVersionRecord } from '@/app/actions/curriculum';
 import { getSubjectOfferings, SubjectOfferingRecord } from '@/app/actions/offerings';
@@ -35,6 +35,8 @@ export default function SubjectDetailsPage() {
   // Editing state
   const [isEditing, setIsEditing] = useState(false);
   const [editForm, setEditForm] = useState<SubjectPayload | null>(null);
+  const [archiveModalOpen, setArchiveModalOpen] = useState(false);
+  const [archiveError, setArchiveError] = useState('');
   const [saving, setSaving] = useState(false);
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
@@ -111,13 +113,16 @@ export default function SubjectDetailsPage() {
   };
 
   const handleArchive = async () => {
-    if (!confirm('Are you sure you want to archive this subject? Historical records will be preserved.')) return;
     setSaving(true);
+    setArchiveError('');
     const res = await archiveSubject(tenant, subjectId);
     setSaving(false);
     if (res.success) {
+      setArchiveModalOpen(false);
       showNotification('success', 'Subject archived.');
       loadData();
+    } else if (res.blocked) {
+      setArchiveError(res.reason || 'Cannot archive this subject.');
     } else {
       showNotification('error', res.error || res.reason || 'Failed to archive.');
     }
@@ -241,10 +246,11 @@ export default function SubjectDetailsPage() {
             </Link>
             {subject.is_active ? (
               <button
-                onClick={handleArchive}
+                onClick={() => { setArchiveError(''); setArchiveModalOpen(true); }}
                 disabled={saving}
                 className="p-2.5 rounded-2xl border border-[hsl(var(--border))] text-amber-400 hover:bg-amber-500/10 transition-colors"
                 title="Archive Subject"
+                aria-label="Archive Subject"
               >
                 <Archive className="w-4 h-4" />
               </button>
@@ -358,7 +364,7 @@ export default function SubjectDetailsPage() {
                     </p>
                   </div>
                   <Link
-                    href={`/${tenant}/admin/academics/curriculum?subject=${subject.id}&version=${cv.id}`}
+                    href={`/${tenant}/admin/academics/curriculum/${cv.id}`}
                     className="px-3 py-1.5 rounded-xl bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-primary))] hover:border-[hsl(var(--accent))] transition-colors"
                   >
                     View Syllabus
@@ -377,10 +383,10 @@ export default function SubjectDetailsPage() {
               <h3 className="text-base font-black text-[hsl(var(--text-primary))]">Stream &amp; Faculty Association</h3>
             </div>
             <Link
-              href={`/${tenant}/admin/academics/streams`}
+              href={`/${tenant}/admin/academics/subject-groups`}
               className="text-xs font-bold text-[hsl(var(--accent))] hover:underline flex items-center gap-1"
             >
-              Configure Streams <ChevronRight className="w-3.5 h-3.5" />
+              Manage Groups <ChevronRight className="w-3.5 h-3.5" />
             </Link>
           </div>
 
@@ -490,8 +496,8 @@ export default function SubjectDetailsPage() {
                   <p className="text-[11px] text-[hsl(var(--text-tertiary))]">Updates apply school-wide across all academic years</p>
                 </div>
               </div>
-              <button onClick={() => setIsEditing(false)} className="p-2 rounded-xl hover:bg-[hsl(var(--bg-tertiary))] transition-colors">
-                <Check className="w-4 h-4 text-[hsl(var(--text-tertiary))]" />
+              <button onClick={() => setIsEditing(false)} className="p-2 rounded-xl hover:bg-[hsl(var(--bg-tertiary))] transition-colors" aria-label="Close modal">
+                <X className="w-4 h-4 text-[hsl(var(--text-tertiary))]" />
               </button>
             </div>
 
@@ -611,6 +617,88 @@ export default function SubjectDetailsPage() {
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-[hsl(var(--text-secondary))]">Category</label>
+                  <select
+                    value={editForm.category || 'general'}
+                    onChange={e => setEditForm(p => p ? { ...p, category: e.target.value as SubjectCategory } : null)}
+                    className="w-full h-11 px-4 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm font-semibold text-[hsl(var(--text-primary))]"
+                  >
+                    {['science', 'mathematics', 'language', 'social_science', 'business', 'technology', 'vocational', 'creative_arts', 'physical_education', 'general', 'other'].map(c => (
+                      <option key={c} value={c} className="capitalize">{c.replace('_', ' ')}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-[hsl(var(--text-secondary))]">Subject Type</label>
+                  <select
+                    value={editForm.subject_type || 'academic'}
+                    onChange={e => setEditForm(p => p ? { ...p, subject_type: e.target.value as SubjectTypeVal } : null)}
+                    className="w-full h-11 px-4 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm font-semibold text-[hsl(var(--text-primary))]"
+                  >
+                    <option value="academic">Academic</option>
+                    <option value="vocational">Vocational</option>
+                    <option value="co_curricular">Co-curricular</option>
+                  </select>
+                </div>
+              </div>
+
+              {streams.length > 0 && (
+                <div className="space-y-2">
+                  <label className="text-xs font-bold text-[hsl(var(--text-secondary))]">Curriculum Streams</label>
+                  <div className="flex flex-wrap gap-2">
+                    {streams.map(s => {
+                      const selected = editForm.stream_ids?.includes(s.id);
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => setEditForm(p => {
+                            if (!p) return null;
+                            const current = p.stream_ids || [];
+                            return {
+                              ...p,
+                              stream_ids: current.includes(s.id)
+                                ? current.filter(id => id !== s.id)
+                                : [...current, s.id],
+                            };
+                          })}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
+                            selected
+                              ? 'bg-[hsl(var(--accent))] border-[hsl(var(--accent))] text-white'
+                              : 'bg-[hsl(var(--bg-tertiary))] border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] hover:border-[hsl(var(--accent)/0.5)]'
+                          }`}
+                        >
+                          {selected && <Check className="w-3 h-3 inline mr-1" />}{s.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-[hsl(var(--text-secondary))]">Description</label>
+                <textarea
+                  rows={2}
+                  value={editForm.description || ''}
+                  onChange={e => setEditForm(p => p ? { ...p, description: e.target.value } : null)}
+                  placeholder="Brief description of the subject and syllabus scope..."
+                  className="w-full px-4 py-2.5 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs text-[hsl(var(--text-primary))] resize-none"
+                />
+              </div>
+
+              <label className="flex items-center gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(editForm.is_elective)}
+                  onChange={e => setEditForm(p => p ? { ...p, is_elective: e.target.checked } : null)}
+                  className="rounded"
+                />
+                <span className="text-xs font-bold text-[hsl(var(--text-primary))]">Default classification: Elective subject</span>
+              </label>
+
               <div className="flex gap-3 pt-3 border-t border-[hsl(var(--border))]">
                 <button
                   type="button"
@@ -628,6 +716,44 @@ export default function SubjectDetailsPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Archive Confirmation Modal */}
+      {archiveModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-3xl shadow-2xl p-6 space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-amber-500/10">
+                <Archive className="w-5 h-5 text-amber-400" />
+              </div>
+              <h3 className="text-base font-black text-[hsl(var(--text-primary))]">Archive Subject</h3>
+            </div>
+            <p className="text-xs sm:text-sm text-[hsl(var(--text-secondary))]">
+              Archive <strong className="text-[hsl(var(--text-primary))]">{subject.name}</strong>? Historical grades and attendance records will be preserved.
+            </p>
+            {archiveError && (
+              <div className="flex items-start gap-2 p-3 rounded-2xl bg-red-500/10 border border-red-500/20 text-xs font-semibold text-red-400">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                {archiveError}
+              </div>
+            )}
+            <div className="flex gap-3">
+              <button
+                onClick={() => { setArchiveModalOpen(false); setArchiveError(''); }}
+                className="flex-1 h-11 rounded-2xl border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))]"
+              >
+                Cancel
+              </button>
+              <button
+                disabled={saving}
+                onClick={handleArchive}
+                className="flex-1 h-11 rounded-2xl bg-amber-500/20 border border-amber-500/30 text-amber-400 text-xs font-bold hover:bg-amber-500/30 disabled:opacity-50"
+              >
+                {saving ? 'Archiving…' : 'Archive Subject'}
+              </button>
+            </div>
           </div>
         </div>
       )}

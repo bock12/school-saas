@@ -441,20 +441,60 @@ export async function getAcademicHubStats(
     // Department coverage breakdown
     let departmentProgress: AcademicHubDepartmentProgress[] = [];
     try {
-      const dpRes = await pool.query(
-        `SELECT d.id, d.name,
-                COUNT(DISTINCT s.id)::int AS subject_count,
-                COALESCE(ROUND(AVG(ccl.completion_percentage))::int, 0) AS coverage_pct
-           FROM public.departments d
-           LEFT JOIN public.subjects s ON s.department_id = d.id AND s.tenant_id = d.tenant_id AND COALESCE(s.is_active, true) = true
-           LEFT JOIN public.curriculum_versions cv ON cv.subject_id = s.id AND cv.tenant_id = d.tenant_id
-           LEFT JOIN public.curriculum_coverage_log ccl ON ccl.curriculum_version_id = cv.id AND ccl.tenant_id = d.tenant_id
-          WHERE d.tenant_id = $1
-          GROUP BY d.id, d.name
-          ORDER BY subject_count DESC, d.name ASC
-          LIMIT 6`,
-        [tenantId]
-      );
+      const dpQuery = `
+        SELECT d.id, d.name,
+               COUNT(DISTINCT s.id)::int AS subject_count,
+               COALESCE(ROUND(AVG(off_cov.pct))::int, 0) AS coverage_pct
+          FROM public.departments d
+          LEFT JOIN public.subjects s
+            ON s.department_id = d.id
+           AND s.tenant_id = d.tenant_id
+           AND COALESCE(s.is_active, true) = true
+          LEFT JOIN public.subject_offerings so
+            ON so.subject_id = s.id
+           AND so.tenant_id = d.tenant_id
+           AND so.status = 'active'
+           ${yearId ? 'AND so.academic_year_id = $2' : ''}
+          LEFT JOIN LATERAL (
+            SELECT
+              CASE
+                WHEN tc.total_topics > 0
+                  THEN LEAST(100.0, (cc.completed_topics::numeric * 100.0) / tc.total_topics)
+                ELSE NULL
+              END AS pct
+            FROM (
+              SELECT cv_inner.id
+              FROM public.curriculum_versions cv_inner
+              WHERE cv_inner.tenant_id = so.tenant_id
+                AND (
+                  cv_inner.id = so.curriculum_version_id
+                  OR (
+                    so.curriculum_version_id IS NULL
+                    AND cv_inner.subject_id = so.subject_id
+                    AND cv_inner.academic_year_id = so.academic_year_id
+                    AND cv_inner.status = 'published'
+                  )
+                )
+              ORDER BY (cv_inner.id = so.curriculum_version_id) DESC, cv_inner.version DESC
+              LIMIT 1
+            ) cv
+            CROSS JOIN LATERAL (
+              SELECT COUNT(*)::int AS total_topics
+              FROM public.curriculum_topics ct
+              WHERE ct.curriculum_version_id = cv.id
+            ) tc
+            CROSS JOIN LATERAL (
+              SELECT COUNT(*)::int AS completed_topics
+              FROM public.curriculum_coverage_log ccl
+              WHERE ccl.offering_id = so.id
+                AND ccl.status = 'completed'
+            ) cc
+          ) off_cov ON so.id IS NOT NULL
+         WHERE d.tenant_id = $1
+         GROUP BY d.id, d.name
+         ORDER BY subject_count DESC, d.name ASC
+         LIMIT 6`;
+      const dpRes = await pool.query(dpQuery, yearId ? [tenantId, yearId] : [tenantId]);
       departmentProgress = dpRes.rows.map(r => ({
         id: r.id,
         name: r.name,
@@ -2532,3 +2572,281 @@ export async function replaceTimetableEntries(
     client.release();
   }
 }
+
+// ─────────────────────────────────────────────────────────────
+// 7. ACADEMIC ANALYTICS & REPORTS
+// ─────────────────────────────────────────────────────────────
+
+export interface AcademicReportTeacherWorkload {
+  teacher_id: string;
+  teacher_name: string;
+  offering_count: number;
+  total_periods: number;
+}
+
+export interface AcademicReportDepartmentCoverage {
+  department_id: string;
+  department_name: string;
+  subject_count: number;
+  offering_count: number;
+  completed_topics: number;
+  total_topics: number;
+  coverage_pct: number;
+}
+
+export interface AcademicReportPromotionOutcome {
+  key: 'promoted' | 'repeated' | 'deferred';
+  label: string;
+  count: number;
+  percentage: number;
+}
+
+export interface AcademicReportsData {
+  academicYears: Array<{ id: string; name: string; is_current: boolean }>;
+  selectedYearId: string | null;
+  selectedYearName: string | null;
+  summary: {
+    overall_coverage_pct: number;
+    total_weekly_periods: number;
+    active_teachers_with_load: number;
+    tracked_offerings_count: number;
+    total_promotion_decisions: number;
+  };
+  teacherWorkload: AcademicReportTeacherWorkload[];
+  curriculumCoverage: AcademicReportDepartmentCoverage[];
+  promotionOutcomes: AcademicReportPromotionOutcome[];
+}
+
+export async function getAcademicReportsData(
+  tenantSlug: string,
+  academicYearId?: string
+): Promise<{ success: boolean; data: AcademicReportsData | null; error?: string }> {
+  const auth = await requireRead(tenantSlug);
+  if (!auth.ok) return { success: false, data: null, error: auth.error };
+
+  const tenantId = auth.target.tenantId;
+  if (!tenantId) return { success: false, data: null, error: 'Tenant not found.' };
+
+  const pool = getPgPool();
+  if (!pool) return { success: false, data: null, error: 'Database pool unavailable.' };
+
+  try {
+    const yearsRes = await pool.query(
+      `SELECT id, name, COALESCE(is_current, false) AS is_current
+         FROM public.academic_years
+        WHERE tenant_id = $1
+        ORDER BY is_current DESC, start_date DESC`,
+      [tenantId]
+    );
+
+    const academicYears = yearsRes.rows.map(r => ({
+      id: String(r.id),
+      name: String(r.name),
+      is_current: Boolean(r.is_current),
+    }));
+
+    const requestedYearId = toValidUuid(academicYearId);
+    const matchedYear =
+      (requestedYearId ? academicYears.find(y => y.id === requestedYearId) : undefined) ||
+      academicYears.find(y => y.is_current) ||
+      academicYears[0] ||
+      null;
+
+    const selectedYearId = matchedYear?.id ?? null;
+    const selectedYearName = matchedYear?.name ?? null;
+
+    // 1. Teacher Workload Distribution (Periods/Week)
+    let teacherWorkload: AcademicReportTeacherWorkload[] = [];
+    let totalWeeklyPeriods = 0;
+    try {
+      const wlQuery = `
+        SELECT t.id AS teacher_id,
+               COALESCE(NULLIF(TRIM(CONCAT(t.first_name, ' ', t.last_name)), ''), 'Unnamed Teacher') AS teacher_name,
+               COUNT(so.id)::int AS offering_count,
+               COALESCE(SUM(COALESCE(so.periods_per_week, 4)), 0)::int AS total_periods
+          FROM public.subject_offerings so
+          JOIN public.teachers t
+            ON t.id = so.teacher_id
+           AND t.tenant_id = so.tenant_id
+         WHERE so.tenant_id = $1
+           AND so.status = 'active'
+           ${selectedYearId ? 'AND so.academic_year_id = $2' : ''}
+         GROUP BY t.id, t.first_name, t.last_name
+         ORDER BY total_periods DESC, teacher_name ASC`;
+      const wlRes = await pool.query(wlQuery, selectedYearId ? [tenantId, selectedYearId] : [tenantId]);
+      teacherWorkload = wlRes.rows.map(r => ({
+        teacher_id: String(r.teacher_id),
+        teacher_name: String(r.teacher_name),
+        offering_count: Number(r.offering_count) || 0,
+        total_periods: Number(r.total_periods) || 0,
+      }));
+      totalWeeklyPeriods = teacherWorkload.reduce((sum, t) => sum + t.total_periods, 0);
+    } catch {
+      teacherWorkload = [];
+      totalWeeklyPeriods = 0;
+    }
+
+    // 2. Department Curriculum Completion Coverage
+    let curriculumCoverage: AcademicReportDepartmentCoverage[] = [];
+    let overallCoveragePct = 0;
+    let trackedOfferingsCount = 0;
+    try {
+      const covQuery = `
+        SELECT d.id AS department_id,
+               d.name AS department_name,
+               COUNT(DISTINCT s.id)::int AS subject_count,
+               COUNT(DISTINCT so.id)::int AS offering_count,
+               COALESCE(SUM(COALESCE(off_cov.completed_topics, 0)), 0)::int AS completed_topics,
+               COALESCE(SUM(COALESCE(off_cov.total_topics, 0)), 0)::int AS total_topics,
+               COALESCE(ROUND(AVG(off_cov.pct))::int, 0) AS coverage_pct
+          FROM public.departments d
+          LEFT JOIN public.subjects s
+            ON s.department_id = d.id
+           AND s.tenant_id = d.tenant_id
+           AND COALESCE(s.is_active, true) = true
+          LEFT JOIN public.subject_offerings so
+            ON so.subject_id = s.id
+           AND so.tenant_id = d.tenant_id
+           AND so.status = 'active'
+           ${selectedYearId ? 'AND so.academic_year_id = $2' : ''}
+          LEFT JOIN LATERAL (
+            SELECT tc.total_topics,
+                   cc.completed_topics,
+                   CASE
+                     WHEN tc.total_topics > 0
+                       THEN LEAST(100.0, (cc.completed_topics::numeric * 100.0) / tc.total_topics)
+                     ELSE NULL
+                   END AS pct
+              FROM (
+                SELECT cv_inner.id
+                  FROM public.curriculum_versions cv_inner
+                 WHERE cv_inner.tenant_id = so.tenant_id
+                   AND (
+                     cv_inner.id = so.curriculum_version_id
+                     OR (
+                       so.curriculum_version_id IS NULL
+                       AND cv_inner.subject_id = so.subject_id
+                       AND cv_inner.academic_year_id = so.academic_year_id
+                       AND cv_inner.status = 'published'
+                     )
+                   )
+                 ORDER BY (cv_inner.id = so.curriculum_version_id) DESC, cv_inner.version DESC
+                 LIMIT 1
+              ) cv
+              CROSS JOIN LATERAL (
+                SELECT COUNT(*)::int AS total_topics
+                  FROM public.curriculum_topics ct
+                 WHERE ct.curriculum_version_id = cv.id
+              ) tc
+              CROSS JOIN LATERAL (
+                SELECT COUNT(*)::int AS completed_topics
+                  FROM public.curriculum_coverage_log ccl
+                 WHERE ccl.offering_id = so.id
+                   AND ccl.status = 'completed'
+              ) cc
+          ) off_cov ON so.id IS NOT NULL
+         WHERE d.tenant_id = $1
+         GROUP BY d.id, d.name
+         ORDER BY coverage_pct DESC, subject_count DESC, d.name ASC`;
+      const covRes = await pool.query(covQuery, selectedYearId ? [tenantId, selectedYearId] : [tenantId]);
+      curriculumCoverage = covRes.rows.map(r => ({
+        department_id: String(r.department_id),
+        department_name: String(r.department_name),
+        subject_count: Number(r.subject_count) || 0,
+        offering_count: Number(r.offering_count) || 0,
+        completed_topics: Number(r.completed_topics) || 0,
+        total_topics: Number(r.total_topics) || 0,
+        coverage_pct: Math.min(100, Math.max(0, Number(r.coverage_pct) || 0)),
+      }));
+
+      const totalCompletedAll = curriculumCoverage.reduce((sum, d) => sum + d.completed_topics, 0);
+      const totalTopicsAll = curriculumCoverage.reduce((sum, d) => sum + d.total_topics, 0);
+      trackedOfferingsCount = curriculumCoverage.reduce((sum, d) => sum + d.offering_count, 0);
+      overallCoveragePct = totalTopicsAll > 0 ? Math.min(100, Math.round((totalCompletedAll / totalTopicsAll) * 100)) : 0;
+    } catch {
+      curriculumCoverage = [];
+      overallCoveragePct = 0;
+      trackedOfferingsCount = 0;
+    }
+
+    // 3. Student Promotion Ratios (excluding reversed promotion runs)
+    let promotionOutcomes: AcademicReportPromotionOutcome[] = [];
+    let totalPromotionDecisions = 0;
+    try {
+      const promoRes = await pool.query(
+        `WITH reversed_runs AS (
+           SELECT DISTINCT source_id
+             FROM public.student_lifecycle_events
+            WHERE tenant_id = $1
+              AND source_entity = 'promotion_run'
+              AND event_type = 'promotion_reversed'
+              AND source_id IS NOT NULL
+         )
+         SELECT
+           COUNT(*) FILTER (WHERE sle.event_type = 'student_promoted')::int AS promoted,
+           COUNT(*) FILTER (WHERE sle.event_type = 'student_repeated')::int AS repeated,
+           COUNT(*) FILTER (WHERE sle.event_type = 'student_deferred')::int AS deferred
+           FROM public.student_lifecycle_events sle
+          WHERE sle.tenant_id = $1
+            AND sle.source_entity = 'promotion_run'
+            AND sle.event_type IN ('student_promoted', 'student_repeated', 'student_deferred')
+            AND (sle.source_id IS NULL OR sle.source_id NOT IN (SELECT source_id FROM reversed_runs))`,
+        [tenantId]
+      );
+      const row = promoRes.rows[0] || { promoted: 0, repeated: 0, deferred: 0 };
+      const promoted = Number(row.promoted) || 0;
+      const repeated = Number(row.repeated) || 0;
+      const deferred = Number(row.deferred) || 0;
+      totalPromotionDecisions = promoted + repeated + deferred;
+
+      if (totalPromotionDecisions > 0) {
+        promotionOutcomes = [
+          {
+            key: 'promoted',
+            label: 'Promoted',
+            count: promoted,
+            percentage: Math.round((promoted / totalPromotionDecisions) * 1000) / 10,
+          },
+          {
+            key: 'deferred',
+            label: 'Deferred / Conditional',
+            count: deferred,
+            percentage: Math.round((deferred / totalPromotionDecisions) * 1000) / 10,
+          },
+          {
+            key: 'repeated',
+            label: 'Repeated Year',
+            count: repeated,
+            percentage: Math.round((repeated / totalPromotionDecisions) * 1000) / 10,
+          },
+        ];
+      }
+    } catch {
+      promotionOutcomes = [];
+      totalPromotionDecisions = 0;
+    }
+
+    return {
+      success: true,
+      data: {
+        academicYears,
+        selectedYearId,
+        selectedYearName,
+        summary: {
+          overall_coverage_pct: overallCoveragePct,
+          total_weekly_periods: totalWeeklyPeriods,
+          active_teachers_with_load: teacherWorkload.length,
+          tracked_offerings_count: trackedOfferingsCount,
+          total_promotion_decisions: totalPromotionDecisions,
+        },
+        teacherWorkload,
+        curriculumCoverage,
+        promotionOutcomes,
+      },
+    };
+  } catch (err) {
+    console.error('getAcademicReportsData error:', err);
+    return { success: false, data: null, error: 'Failed to load academic reports.' };
+  }
+}
+
