@@ -27,6 +27,8 @@ interface ApplicantDocument {
   name?: string;
   type?: string;
   url?: string;
+  verified?: boolean;
+  uploaded_at?: string;
 }
 
 interface SubjectEntry {
