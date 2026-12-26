@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Script from "next/script";
 import "./globals.css";
 import { ChunkLoadRecovery } from "@/components/chunk-load-recovery";
+import { GoogleMapsQuotaGuard } from "@/components/maps/GoogleMapsQuotaGuard";
 import { ThemeProvider } from "@/components/theme-provider";
 
 export const metadata: Metadata = {
@@ -27,6 +28,7 @@ export default function RootLayout({
           dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }}
         />
         <ChunkLoadRecovery />
+        <GoogleMapsQuotaGuard />
         <ThemeProvider>{children}</ThemeProvider>
       </body>
     </html>

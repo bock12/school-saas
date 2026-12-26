@@ -16,6 +16,10 @@ import {
   X,
 } from 'lucide-react';
 import type { PublicCalendarEvent, PublicTenant } from '@/lib/public-tenant';
+import {
+  safeCmsImageUrl,
+  type SchoolWebsiteConfig,
+} from '@/lib/types/school-website-cms';
 import { tenantPath } from '@/lib/tenant-url';
 import { submitSchoolInquiry } from '@/app/actions/school-public';
 import { SchoolSiteChrome } from './SchoolSiteChrome';
@@ -28,6 +32,7 @@ import {
 interface SchoolNewsPageProps {
   tenant: PublicTenant;
   calendarEvents: PublicCalendarEvent[];
+  websiteConfig?: SchoolWebsiteConfig | null;
 }
 
 type NewsFilterTab =
@@ -137,7 +142,9 @@ function matchesNewsSearch(textFields: string[], query: string): boolean {
 export function SchoolNewsPage({
   tenant,
   calendarEvents,
+  websiteConfig,
 }: SchoolNewsPageProps) {
+  const cmsNews = websiteConfig?.news;
   const schoolName = tenant.name || 'Greenwood High School';
   const shortName = getSchoolShortName(schoolName);
   const homeHref = tenantPath(tenant.slug, '/');
@@ -169,8 +176,35 @@ export function SchoolNewsPage({
     return () => document.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const featuredArticle: NewsArticle = useMemo(
-    () => ({
+  const publishedCmsArticles: NewsArticle[] = useMemo(() => {
+    if (!cmsNews?.articles) return [];
+    return cmsNews.articles
+      .filter((a) => a.isPublished)
+      .map((a) => ({
+        id: a.id,
+        dateLabel: a.dateLabel,
+        badge: a.badge || 'NEWS',
+        filterGroup: a.filterGroup || 'School News',
+        title: a.title,
+        excerpt: a.excerpt,
+        fullText:
+          Array.isArray(a.fullText) && a.fullText.length > 0
+            ? a.fullText
+            : [a.excerpt],
+        author: a.author || 'Administration',
+        sectionLabel: a.sectionLabel || 'School Events',
+        location: a.location || 'Main Campus',
+        image: safeCmsImageUrl(a.image, '/school-site/debate-assembly.jpg'),
+        isFeatured: Boolean(a.isFeatured),
+      }));
+  }, [cmsNews]);
+
+  const featuredArticle: NewsArticle = useMemo(() => {
+    const cmsFeatured =
+      publishedCmsArticles.find((a) => a.isFeatured) ||
+      publishedCmsArticles[0];
+    if (cmsFeatured) return cmsFeatured;
+    return {
       id: 'speech-prize-giving-2026',
       dateLabel: 'Dec 18, 2026',
       badge: 'FEATURED NEWS',
@@ -188,9 +222,8 @@ export function SchoolNewsPage({
       location: 'Main Assembly Hall',
       image: '/school-site/debate-assembly.jpg',
       isFeatured: true,
-    }),
-    [schoolName]
-  );
+    };
+  }, [schoolName, publishedCmsArticles]);
 
   const baseArticles: NewsArticle[] = useMemo(
     () => [
@@ -440,6 +473,8 @@ export function SchoolNewsPage({
               location: ev.locationLabel,
               image: '/hero/campus.jpg',
             }))
+        : publishedCmsArticles.length > 0
+        ? publishedCmsArticles
         : baseArticles;
 
     return pool.filter((article) => {
@@ -463,6 +498,7 @@ export function SchoolNewsPage({
     activeFilter,
     normalizedQuery,
     baseArticles,
+    publishedCmsArticles,
     calendarBackedNews,
     upcomingEventsList,
   ]);
@@ -517,10 +553,16 @@ export function SchoolNewsPage({
     setNewsletterEmail('');
   };
 
+  const heroImage = safeCmsImageUrl(
+    cmsNews?.heroImage,
+    '/school-site/hero-students.jpg'
+  );
+
   return (
     <SchoolSiteChrome
       tenant={tenant}
       calendarEvents={calendarEvents}
+      websiteConfig={websiteConfig}
       activeNav="news"
     >
       {({ openCalendarModal }) => (
@@ -529,7 +571,7 @@ export function SchoolNewsPage({
             {/* ── 1. News & Events Hero Banner ───────────────────────────── */}
             <section className="relative overflow-hidden bg-[#0A224E] min-h-[250px] sm:min-h-[300px] flex items-center">
               <img
-                src="/school-site/hero-students.jpg"
+                src={heroImage}
                 alt={`Students gathering for school news and events at ${schoolName}`}
                 referrerPolicy="no-referrer"
                 className="absolute right-0 top-0 h-full w-full lg:w-[74%] object-cover object-[65%_26%]"
@@ -553,15 +595,16 @@ export function SchoolNewsPage({
               <div className="relative z-10 w-full px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 py-10 sm:py-14">
                 <div className="max-w-xl">
                   <p className="font-school-serif text-[13.5px] sm:text-[15px] font-bold tracking-wide text-[#F5B82E]">
-                    News &amp; Events
+                    {cmsNews?.heroKicker || <>News &amp; Events</>}
                   </p>
                   <h1 className="font-school-serif mt-2 text-[28px] sm:text-[40px] lg:text-[48px] font-bold leading-[1.12] tracking-tight text-white [text-wrap:balance]">
-                    School News &amp; Upcoming Events
+                    {cmsNews?.heroTitle || (
+                      <>School News &amp; Upcoming Events</>
+                    )}
                   </h1>
                   <p className="mt-3 max-w-lg text-[14.5px] sm:text-[16.5px] leading-relaxed text-slate-100/95">
-                    Stay informed with the latest updates, stories,
-                    accomplishments, and upcoming events from across our school
-                    community.
+                    {cmsNews?.heroSubtitle ||
+                      'Stay informed with the latest updates, stories, accomplishments, and upcoming events from across our school community.'}
                   </p>
 
                   <nav
@@ -880,12 +923,12 @@ export function SchoolNewsPage({
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
                   <div className="max-w-xl">
                     <h2 className="font-school-serif text-[23px] sm:text-[28px] font-bold text-white leading-tight">
-                      Stay Updated with {shortName}
+                      {cmsNews?.newsletterHeading ||
+                        `Stay Updated with ${shortName}`}
                     </h2>
                     <p className="mt-2 text-[13.5px] sm:text-[14.5px] leading-relaxed text-slate-200">
-                      Subscribe to our monthly newsletter to receive school
-                      updates, student achievements, and event invitations
-                      directly to your inbox.
+                      {cmsNews?.newsletterSubtitle ||
+                        'Subscribe to our monthly newsletter to receive school updates, student achievements, and event invitations directly to your inbox.'}
                     </p>
                   </div>
 

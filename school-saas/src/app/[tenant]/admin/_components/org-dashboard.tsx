@@ -36,24 +36,53 @@ export async function OrgDashboard({ tenant, orgId, orgName }: OrgDashboardProps
   // Keep links tenant-scoped (proxy strips the slug prefix in subdomain mode).
   const basePath = tenantPath(tenant, '/admin');
 
-  // Fetch child schools
-  const { data: schools, count: schoolCount } = await supabase
-    .from('tenants')
-    .select('id, name, slug, status, student_count, teacher_count, created_at', { count: 'exact' })
-    .eq('parent_id', orgId)
-    .eq('type', 'school')
-    .order('name');
+  // Fetch child schools & admin count with safe fallbacks
+  let schools: Array<{
+    id: string;
+    name: string;
+    slug: string | null;
+    status: string;
+    student_count: number | null;
+    teacher_count: number | null;
+    created_at: string;
+  }> = [];
+  let schoolCount = 0;
+  let adminCount = 0;
+
+  if (orgId) {
+    try {
+      const [schoolsRes, adminsRes] = await Promise.allSettled([
+        supabase
+          .from('tenants')
+          .select('id, name, slug, status, student_count, teacher_count, created_at', { count: 'exact' })
+          .eq('parent_id', orgId)
+          .eq('type', 'school')
+          .order('name'),
+        supabase
+          .from('profiles')
+          .select('*', { count: 'exact', head: true })
+          .eq('tenant_id', orgId)
+          .in('role', ['org_admin', 'school_admin']),
+      ]);
+
+      if (schoolsRes.status === 'fulfilled' && !schoolsRes.value.error) {
+        schools = schoolsRes.value.data ?? [];
+        schoolCount = schoolsRes.value.count ?? schools.length;
+      }
+      if (adminsRes.status === 'fulfilled' && !adminsRes.value.error) {
+        adminCount = adminsRes.value.count ?? 0;
+      }
+    } catch (err) {
+      console.warn(
+        '[OrgDashboard] Failed to load organization metrics:',
+        err instanceof Error ? err.message : 'Unknown error'
+      );
+    }
+  }
 
   // Aggregate org-wide KPIs from child schools
-  const totalStudents = (schools ?? []).reduce((s, sc) => s + (sc.student_count ?? 0), 0);
-  const totalTeachers = (schools ?? []).reduce((s, sc) => s + (sc.teacher_count ?? 0), 0);
-
-  // Org-level admins count
-  const { count: adminCount } = await supabase
-    .from('profiles')
-    .select('*', { count: 'exact', head: true })
-    .eq('tenant_id', orgId)
-    .in('role', ['org_admin', 'school_admin']);
+  const totalStudents = schools.reduce((s, sc) => s + (sc.student_count ?? 0), 0);
+  const totalTeachers = schools.reduce((s, sc) => s + (sc.teacher_count ?? 0), 0);
 
   const kpis = [
     { title: 'Total Schools',   value: (schoolCount ?? 0).toString(), icon: School,   trend: 0,  trendLabel: 'Active schools',    accentColor: 'hsl(217, 91%, 60%)' },

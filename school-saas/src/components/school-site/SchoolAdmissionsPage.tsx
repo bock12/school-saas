@@ -12,6 +12,10 @@ import {
   X,
 } from 'lucide-react';
 import type { PublicCalendarEvent, PublicTenant } from '@/lib/public-tenant';
+import {
+  safeCmsImageUrl,
+  type SchoolWebsiteConfig,
+} from '@/lib/types/school-website-cms';
 import { tenantPath } from '@/lib/tenant-url';
 import { submitSchoolInquiry } from '@/app/actions/school-public';
 import { SchoolSiteChrome } from './SchoolSiteChrome';
@@ -19,19 +23,27 @@ import { SchoolSiteChrome } from './SchoolSiteChrome';
 interface SchoolAdmissionsPageProps {
   tenant: PublicTenant;
   calendarEvents: PublicCalendarEvent[];
+  websiteConfig?: SchoolWebsiteConfig | null;
 }
 
 export function SchoolAdmissionsPage({
   tenant,
   calendarEvents,
+  websiteConfig,
 }: SchoolAdmissionsPageProps) {
+  const cmsAdmissions = websiteConfig?.admissions;
   const schoolName = tenant.name || 'Greenwood High School';
   const schoolLocation =
     [tenant.city, tenant.country].filter(Boolean).join(', ') ||
     'Freetown, Sierra Leone';
-  const schoolPhone = tenant.contact_phone || '+232 76 123 456';
+  const schoolPhone =
+    websiteConfig?.general?.phone?.trim() ||
+    tenant.contact_phone ||
+    '+232 76 123 456';
   const schoolEmail =
-    tenant.contact_email || `info@${tenant.slug.toLowerCase()}.sl`;
+    websiteConfig?.general?.email?.trim() ||
+    tenant.contact_email ||
+    `info@${tenant.slug.toLowerCase()}.sl`;
 
   const homeHref = tenantPath(tenant.slug, '/');
   const applyHref = tenantPath(tenant.slug, '/apply');
@@ -164,7 +176,7 @@ export function SchoolAdmissionsPage({
     setPreviousSchool('');
   };
 
-  const importantDates = [
+  const defaultImportantDates = [
     {
       date: 'January 15, 2027',
       label: 'Application Window Opens (Online & On-Campus)',
@@ -190,8 +202,15 @@ export function SchoolAdmissionsPage({
       label: 'Orientation & Academic Term Commences',
     },
   ];
+  const importantDates =
+    cmsAdmissions?.importantDates && cmsAdmissions.importantDates.length > 0
+      ? cmsAdmissions.importantDates.map((d) => ({
+          date: d.date,
+          label: d.label,
+        }))
+      : defaultImportantDates;
 
-  const tuitionCards = [
+  const defaultTuitionCards = [
     {
       title: 'Transparent Tuition Fees',
       body: 'Competitive termly tuition including tuition, laboratory fees, and sports access. Payment plans available.',
@@ -205,11 +224,30 @@ export function SchoolAdmissionsPage({
       body: 'Need-based financial aid programs supporting families from diverse backgrounds. Inquire with our bursary.',
     },
   ];
+  const tuitionCards =
+    cmsAdmissions?.tuitionCards && cmsAdmissions.tuitionCards.length > 0
+      ? cmsAdmissions.tuitionCards.map((c) => ({
+          title: c.title,
+          body: c.description,
+        }))
+      : defaultTuitionCards;
+
+  const heroImage = safeCmsImageUrl(
+    cmsAdmissions?.heroImage,
+    '/school-site/hero-students.jpg'
+  );
+  const step0 = cmsAdmissions?.steps?.[0];
+  const step1 = cmsAdmissions?.steps?.[1];
+  const step2 = cmsAdmissions?.steps?.[2];
+  const step3 = cmsAdmissions?.steps?.[3];
+  const reqJss = cmsAdmissions?.requirements?.[0];
+  const reqSss = cmsAdmissions?.requirements?.[1];
 
   return (
     <SchoolSiteChrome
       tenant={tenant}
       calendarEvents={calendarEvents}
+      websiteConfig={websiteConfig}
       activeNav="admissions"
     >
       {({ openContactModal }) => (
@@ -218,7 +256,7 @@ export function SchoolAdmissionsPage({
             {/* ── 1. Admissions Hero Banner ────────────────────────────────── */}
             <section className="relative overflow-hidden bg-[#0A224E] min-h-[270px] sm:min-h-[330px] flex items-center">
               <img
-                src="/school-site/hero-students.jpg"
+                src={heroImage}
                 alt={`Students welcoming prospective applicants at ${schoolName}`}
                 referrerPolicy="no-referrer"
                 className="absolute right-0 top-0 h-full w-full lg:w-[74%] object-cover object-[65%_24%]"
@@ -242,15 +280,17 @@ export function SchoolAdmissionsPage({
               <div className="relative z-10 w-full px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 py-10 sm:py-14">
                 <div className="max-w-xl">
                   <p className="font-school-serif text-[13.5px] sm:text-[15px] font-bold tracking-wide text-[#F5B82E]">
-                    Admissions
+                    {cmsAdmissions?.heroKicker || 'Admissions'}
                   </p>
                   <h1 className="font-school-serif mt-2 text-[30px] sm:text-[42px] lg:text-[48px] font-bold leading-[1.1] tracking-tight text-white [text-wrap:balance]">
-                    Admissions 2027
-                    <span className="block">Now Open</span>
+                    {cmsAdmissions?.heroTitleLine1 || 'Admissions 2027'}
+                    <span className="block">
+                      {cmsAdmissions?.heroTitleLine2 || 'Now Open'}
+                    </span>
                   </h1>
                   <p className="mt-3 max-w-lg text-[14.5px] sm:text-[16.5px] leading-relaxed text-slate-100/95">
-                    Join a vibrant learning community dedicated to academic
-                    excellence and character.
+                    {cmsAdmissions?.heroSubtitle ||
+                      'Join a vibrant learning community dedicated to academic excellence and character.'}
                   </p>
 
                   <nav
@@ -305,15 +345,15 @@ export function SchoolAdmissionsPage({
                   <div>
                     <div className="flex items-start justify-between gap-2">
                       <h3 className="font-school-serif text-[16.5px] font-bold text-[#0A224E] leading-snug">
-                        1. Inquiry &amp; Campus Tour
+                        {step0?.title || <>1. Inquiry &amp; Campus Tour</>}
                       </h3>
                       <span className="font-school-serif text-[17px] font-bold text-[#D99B1C] tabular-nums shrink-0">
-                        01
+                        {step0?.stepNumber || '01'}
                       </span>
                     </div>
                     <p className="mt-2.5 text-[13px] leading-[1.6] text-slate-600">
-                      Schedule a visit, meet our admissions team, and explore
-                      our campus and learning facilities.
+                      {step0?.description ||
+                        'Schedule a visit, meet our admissions team, and explore our campus and learning facilities.'}
                     </p>
                   </div>
                   <button
@@ -321,7 +361,7 @@ export function SchoolAdmissionsPage({
                     onClick={() => openContactModal('Campus Visit Request')}
                     className="mt-4 inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-slate-300 hover:border-[#0A224E] hover:bg-slate-50 px-4 py-2 text-[12px] font-semibold text-[#0A224E] transition-colors self-start whitespace-nowrap cursor-pointer"
                   >
-                    <span>Book a Tour</span>
+                    <span>{step0?.buttonLabel || 'Book a Tour'}</span>
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
                 </div>
@@ -330,22 +370,22 @@ export function SchoolAdmissionsPage({
                   <div>
                     <div className="flex items-start justify-between gap-2">
                       <h3 className="font-school-serif text-[16.5px] font-bold text-[#0A224E] leading-snug">
-                        2. Application Form
+                        {step1?.title || '2. Application Form'}
                       </h3>
                       <span className="font-school-serif text-[17px] font-bold text-[#D99B1C] tabular-nums shrink-0">
-                        02
+                        {step1?.stepNumber || '02'}
                       </span>
                     </div>
                     <p className="mt-2.5 text-[13px] leading-[1.6] text-slate-600">
-                      Complete the online application form and submit required
-                      documents, transcripts, and passport photos.
+                      {step1?.description ||
+                        'Complete the online application form and submit required documents, transcripts, and passport photos.'}
                     </p>
                   </div>
                   <Link
                     href={applyHref}
                     className="mt-4 inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-slate-300 hover:border-[#0A224E] hover:bg-slate-50 px-4 py-2 text-[12px] font-semibold text-[#0A224E] transition-colors self-start whitespace-nowrap"
                   >
-                    <span>Apply Online</span>
+                    <span>{step1?.buttonLabel || 'Apply Online'}</span>
                     <ArrowRight className="h-3.5 w-3.5" />
                   </Link>
                 </div>
@@ -354,15 +394,15 @@ export function SchoolAdmissionsPage({
                   <div>
                     <div className="flex items-start justify-between gap-2">
                       <h3 className="font-school-serif text-[16.5px] font-bold text-[#0A224E] leading-snug">
-                        3. Entrance Assessment
+                        {step2?.title || '3. Entrance Assessment'}
                       </h3>
                       <span className="font-school-serif text-[17px] font-bold text-[#D99B1C] tabular-nums shrink-0">
-                        03
+                        {step2?.stepNumber || '03'}
                       </span>
                     </div>
                     <p className="mt-2.5 text-[13px] leading-[1.6] text-slate-600">
-                      Registered applicants take entrance exams in English,
-                      Mathematics, and General Science.
+                      {step2?.description ||
+                        'Registered applicants take entrance exams in English, Mathematics, and General Science.'}
                     </p>
                   </div>
                   <button
@@ -370,7 +410,7 @@ export function SchoolAdmissionsPage({
                     onClick={() => setExamDetailsModalOpen(true)}
                     className="mt-4 inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-slate-300 hover:border-[#0A224E] hover:bg-slate-50 px-4 py-2 text-[12px] font-semibold text-[#0A224E] transition-colors self-start whitespace-nowrap cursor-pointer"
                   >
-                    <span>Exam Details</span>
+                    <span>{step2?.buttonLabel || 'Exam Details'}</span>
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
                 </div>
@@ -379,15 +419,15 @@ export function SchoolAdmissionsPage({
                   <div>
                     <div className="flex items-start justify-between gap-2">
                       <h3 className="font-school-serif text-[16.5px] font-bold text-[#0A224E] leading-snug">
-                        4. Interview &amp; Enrollment
+                        {step3?.title || <>4. Interview &amp; Enrollment</>}
                       </h3>
                       <span className="font-school-serif text-[17px] font-bold text-[#D99B1C] tabular-nums shrink-0">
-                        04
+                        {step3?.stepNumber || '04'}
                       </span>
                     </div>
                     <p className="mt-2.5 text-[13px] leading-[1.6] text-slate-600">
-                      Successful candidates and parents attend an interview,
-                      followed by an official offer and enrollment.
+                      {step3?.description ||
+                        'Successful candidates and parents attend an interview, followed by an official offer and enrollment.'}
                     </p>
                   </div>
                   <button
@@ -395,7 +435,7 @@ export function SchoolAdmissionsPage({
                     onClick={scrollToRequirements}
                     className="mt-4 inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-slate-300 hover:border-[#0A224E] hover:bg-slate-50 px-4 py-2 text-[12px] font-semibold text-[#0A224E] transition-colors self-start whitespace-nowrap cursor-pointer"
                   >
-                    <span>View Requirements</span>
+                    <span>{step3?.buttonLabel || 'View Requirements'}</span>
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
                 </div>
@@ -414,56 +454,61 @@ export function SchoolAdmissionsPage({
               <div className="mt-5 grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-6">
                   <h3 className="font-school-serif text-[18px] font-bold text-[#0A224E]">
-                    Junior Secondary School (JSS 1 - JSS 3)
+                    {reqJss?.title || 'Junior Secondary School (JSS 1 - JSS 3)'}
                   </h3>
                   <div className="mt-4 space-y-2.5 text-[13.5px] leading-[1.65] text-slate-600">
                     <p>
                       <span className="font-bold text-[#0A224E]">
                         Age Requirement:
                       </span>{' '}
-                      <span className="tabular-nums">10 - 13 years old</span>
+                      <span className="tabular-nums">
+                        {reqJss?.ageRange || '10 - 13 years old'}
+                      </span>
                     </p>
                     <p>
                       <span className="font-bold text-[#0A224E]">
                         Required Documents:
                       </span>{' '}
-                      NPSE Result Slip / Primary 6 Report, Birth Certificate, 2
-                      Passport Photos, Recommendation Letter from previous
-                      school
+                      {reqJss?.requiredDocuments ||
+                        'NPSE Result Slip / Primary 6 Report, Birth Certificate, 2 Passport Photos, Recommendation Letter from previous school'}
                     </p>
                     <p>
                       <span className="font-bold text-[#0A224E]">
                         Assessment:
                       </span>{' '}
-                      Entrance examinations in English &amp; Mathematics
+                      {reqJss?.assessment || (
+                        <>Entrance examinations in English &amp; Mathematics</>
+                      )}
                     </p>
                   </div>
                 </div>
 
                 <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-6">
                   <h3 className="font-school-serif text-[18px] font-bold text-[#0A224E]">
-                    Senior Secondary School (SSS 1 - SSS 3)
+                    {reqSss?.title || 'Senior Secondary School (SSS 1 - SSS 3)'}
                   </h3>
                   <div className="mt-4 space-y-2.5 text-[13.5px] leading-[1.65] text-slate-600">
                     <p>
                       <span className="font-bold text-[#0A224E]">
                         Age Requirement:
                       </span>{' '}
-                      <span className="tabular-nums">14 - 17 years old</span>
+                      <span className="tabular-nums">
+                        {reqSss?.ageRange || '14 - 17 years old'}
+                      </span>
                     </p>
                     <p>
                       <span className="font-bold text-[#0A224E]">
                         Required Documents:
                       </span>{' '}
-                      BECE Result Slip, JSS 3 Report Cards, Birth Certificate, 2
-                      Passport Photos, School Leaving Certificate
+                      {reqSss?.requiredDocuments ||
+                        'BECE Result Slip, JSS 3 Report Cards, Birth Certificate, 2 Passport Photos, School Leaving Certificate'}
                     </p>
                     <p>
                       <span className="font-bold text-[#0A224E]">
                         Assessment:
                       </span>{' '}
-                      Entrance examinations in core subjects based on selected
-                      stream (Science, Arts, or Commercial).
+                      {reqSss?.assessment ||
+                        'Entrance examinations in core subjects based on selected stream (Science, Arts, or Commercial).'}
                     </p>
                   </div>
                 </div>
@@ -477,7 +522,9 @@ export function SchoolAdmissionsPage({
                 <div className="lg:col-span-6 space-y-10">
                   <div>
                     <h2 className="font-school-serif text-[25px] sm:text-[28px] font-bold text-[#0A224E] leading-tight">
-                      Important Dates &amp; Deadlines 2027
+                      {cmsAdmissions?.importantDatesHeading || (
+                        <>Important Dates &amp; Deadlines 2027</>
+                      )}
                     </h2>
 
                     <div className="mt-4 divide-y divide-slate-200 border-y border-slate-200">

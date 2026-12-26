@@ -18,6 +18,10 @@ import {
   X,
 } from 'lucide-react';
 import type { PublicCalendarEvent, PublicTenant } from '@/lib/public-tenant';
+import {
+  safeCmsImageUrl,
+  type SchoolWebsiteConfig,
+} from '@/lib/types/school-website-cms';
 import { tenantPath } from '@/lib/tenant-url';
 import { SchoolCrestLogo } from './SchoolCrestLogo';
 import { SchoolSiteChrome } from './SchoolSiteChrome';
@@ -61,12 +65,15 @@ interface TestimonialItem {
 interface SchoolWebsiteHomepageProps {
   tenant: PublicTenant;
   calendarEvents: PublicCalendarEvent[];
+  websiteConfig?: SchoolWebsiteConfig | null;
 }
 
 export function SchoolWebsiteHomepage({
   tenant,
   calendarEvents,
+  websiteConfig,
 }: SchoolWebsiteHomepageProps) {
+  const cmsHome = websiteConfig?.home;
   const schoolName = tenant.name || 'Greenwood High School';
   const shortName = getSchoolShortName(schoolName);
   const schoolLocation =
@@ -79,8 +86,8 @@ export function SchoolWebsiteHomepage({
   );
 
   // Hero carousel state
-  const heroSlides: HeroSlide[] = useMemo(
-    () => [
+  const heroSlides: HeroSlide[] = useMemo(() => {
+    const defaults: HeroSlide[] = [
       {
         image: '/school-site/hero-students.jpg',
         headlineLine1: 'Inspiring Excellence.',
@@ -105,9 +112,22 @@ export function SchoolWebsiteHomepage({
         subtitle:
           'Hands-on STEM discovery, sports, debate, and service shaping tomorrow’s civic and global leaders.',
       },
-    ],
-    []
-  );
+    ];
+    if (cmsHome?.heroSlides && cmsHome.heroSlides.length > 0) {
+      return cmsHome.heroSlides.map((s, idx) => ({
+        image: safeCmsImageUrl(
+          s.image,
+          defaults[idx % defaults.length].image
+        ),
+        headlineLine1:
+          s.headlineLine1 || defaults[idx % defaults.length].headlineLine1,
+        headlineAccentStart: s.headlineAccentStart ?? '',
+        headlineGold: s.headlineGold ?? '',
+        subtitle: s.subtitle || defaults[idx % defaults.length].subtitle,
+      }));
+    }
+    return defaults;
+  }, [cmsHome]);
   const [activeSlide, setActiveSlide] = useState(0);
   const [carouselPaused, setCarouselPaused] = useState(false);
   const touchStartX = useRef<number | null>(null);
@@ -119,8 +139,8 @@ export function SchoolWebsiteHomepage({
   const [selectedStory, setSelectedStory] = useState<NewsStory | null>(null);
 
   // Testimonial switcher state
-  const testimonials: TestimonialItem[] = useMemo(
-    () => [
+  const testimonials: TestimonialItem[] = useMemo(() => {
+    const defaults: TestimonialItem[] = [
       {
         quote: `${schoolName} has given my child the best education, excellent teachers and a supportive environment.`,
         author: 'Mr. Ibrahim Kamara, Parent',
@@ -135,9 +155,15 @@ export function SchoolWebsiteHomepage({
           'From debate competitions to science laboratories, every student is encouraged to discover and refine their unique gifts.',
         author: 'Dr. Joseph Bangura, Alumni Association',
       },
-    ],
-    [schoolName]
-  );
+    ];
+    if (cmsHome?.testimonials && cmsHome.testimonials.length > 0) {
+      return cmsHome.testimonials.map((t, idx) => ({
+        quote: t.quote || defaults[idx % defaults.length].quote,
+        author: t.author || defaults[idx % defaults.length].author,
+      }));
+    }
+    return defaults;
+  }, [schoolName, cmsHome]);
   const [activeTestimonial, setActiveTestimonial] = useState(0);
 
   useEffect(() => {
@@ -160,8 +186,8 @@ export function SchoolWebsiteHomepage({
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  const discoverCards: DiscoverCardItem[] = useMemo(
-    () => [
+  const discoverCards: DiscoverCardItem[] = useMemo(() => {
+    const defaults: DiscoverCardItem[] = [
       {
         key: 'academics',
         label: 'Academics',
@@ -204,9 +230,27 @@ export function SchoolWebsiteHomepage({
         ],
         ctaLabel: 'Schedule a Visit',
       },
-    ],
-    [shortName, schoolLocation, path]
-  );
+    ];
+    if (cmsHome?.discoverCards && cmsHome.discoverCards.length > 0) {
+      return defaults.map((def) => {
+        const override = cmsHome.discoverCards.find((c) => c.key === def.key);
+        if (!override) return def;
+        return {
+          ...def,
+          label: override.label || def.label,
+          image: safeCmsImageUrl(override.image, def.image),
+          headline: override.headline || def.headline,
+          summary: override.summary || def.summary,
+          highlights:
+            Array.isArray(override.highlights) && override.highlights.length > 0
+              ? override.highlights
+              : def.highlights,
+          ctaLabel: override.ctaLabel || def.ctaLabel,
+        };
+      });
+    }
+    return defaults;
+  }, [shortName, schoolLocation, path, cmsHome]);
 
   const defaultStories: NewsStory[] = useMemo(
     () => [
@@ -288,12 +332,28 @@ export function SchoolWebsiteHomepage({
     }
   };
 
-  const currentHero = heroSlides[activeSlide];
+  const currentHero = heroSlides[activeSlide % heroSlides.length];
+  const currentTestimonial = testimonials[activeTestimonial % testimonials.length];
+  const principalPhoto = safeCmsImageUrl(
+    cmsHome?.principalPhoto,
+    '/school-site/principal.jpg'
+  );
+  const admissionsBannerImage = safeCmsImageUrl(
+    cmsHome?.admissionsBannerImage,
+    '/school-site/admissions-banner.jpg'
+  );
+  const coreValueTokens = cmsHome?.coreValuesText
+    ? cmsHome.coreValuesText
+        .split(/[·•,]/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
 
   return (
     <SchoolSiteChrome
       tenant={tenant}
       calendarEvents={calendarEvents}
+      websiteConfig={websiteConfig}
       activeNav="home"
       onPrincipalWelcome={() => setPrincipalModalOpen(true)}
       onDiscoverSelect={(key) => {
@@ -487,14 +547,14 @@ export function SchoolWebsiteHomepage({
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-0 items-start">
                   <div className="lg:col-span-5 pb-8 border-b border-slate-200 lg:pb-0 lg:border-b-0 lg:pr-9 lg:border-r lg:border-slate-200">
                     <h2 className="font-school-serif text-[24px] sm:text-[28px] font-bold text-[#0A224E] leading-tight">
-                      Welcome to {shortName}
+                      {cmsHome?.principalHeading || `Welcome to ${shortName}`}
                     </h2>
                     <div className="mt-2 h-[3px] w-14 bg-[#F5B82E]" />
 
                     <div className="mt-6 grid grid-cols-1 sm:grid-cols-[170px_1fr] xl:grid-cols-[195px_1fr] gap-5 items-start">
                       <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100 shadow-xs aspect-[3/4] w-full max-w-[200px] sm:max-w-none">
                         <img
-                          src="/school-site/principal.jpg"
+                          src={principalPhoto}
                           alt={`Principal of ${schoolName}`}
                           referrerPolicy="no-referrer"
                           className="h-full w-full object-cover object-[50%_18%] scale-[1.12]"
@@ -503,20 +563,17 @@ export function SchoolWebsiteHomepage({
 
                       <div>
                         <p className="text-[13.5px] leading-[1.68] text-slate-600">
-                          At {schoolName}, we are committed to providing quality
-                          education in a safe, supportive and nurturing
-                          environment. Our goal is to develop confident,
-                          disciplined and well-rounded individuals who will
-                          contribute positively to our community and the nation.
+                          {cmsHome?.principalExcerpt ||
+                            `At ${schoolName}, we are committed to providing quality education in a safe, supportive and nurturing environment. Our goal is to develop confident, disciplined and well-rounded individuals who will contribute positively to our community and the nation.`}
                         </p>
 
                         <div className="mt-4 flex flex-wrap items-end justify-between gap-3">
                           <div>
                             <p className="font-school-serif italic font-bold text-[14.5px] text-[#0A224E]">
-                              Dr. Samuel K. Davies
+                              {cmsHome?.principalName || 'Dr. Samuel K. Davies'}
                             </p>
                             <p className="text-[12.5px] text-slate-500">
-                              Principal
+                              {cmsHome?.principalRole || 'Principal'}
                             </p>
                           </div>
 
@@ -535,7 +592,7 @@ export function SchoolWebsiteHomepage({
 
                   <div id="discover" className="lg:col-span-7 lg:pl-9">
                     <h2 className="font-school-serif text-[25px] sm:text-[28px] font-bold text-[#0A224E] leading-tight">
-                      Discover Our School
+                      {cmsHome?.discoverTitle || 'Discover Our School'}
                     </h2>
                     <div className="mt-2 h-[3px] w-14 bg-[#F5B82E]" />
 
@@ -584,7 +641,7 @@ export function SchoolWebsiteHomepage({
             >
               <div className="relative overflow-hidden rounded-2xl bg-[#0A224E] shadow-md min-h-[210px] sm:min-h-[235px] flex items-center">
                 <img
-                  src="/school-site/admissions-banner.jpg"
+                  src={admissionsBannerImage}
                   alt={`Students at ${schoolName}`}
                   referrerPolicy="no-referrer"
                   className="absolute right-0 top-0 h-full w-full sm:w-[74%] object-cover object-center"
@@ -603,16 +660,17 @@ export function SchoolWebsiteHomepage({
 
                 <div className="relative z-10 px-6 py-8 sm:px-10 sm:py-10 max-w-lg">
                   <h2 className="font-school-serif text-[30px] sm:text-[36px] font-bold text-white leading-tight">
-                    Admissions 2027
+                    {cmsHome?.admissionsBannerTitle || 'Admissions 2027'}
                   </h2>
                   <p className="mt-1.5 text-[14.5px] sm:text-[16px] text-slate-100">
-                    Join our growing family of learners and achievers.
+                    {cmsHome?.admissionsBannerSubtitle ||
+                      'Join our growing family of learners and achievers.'}
                   </p>
                   <Link
                     href={path('/apply')}
                     className="mt-5 inline-flex items-center gap-2 rounded-full bg-[#F5B82E] hover:bg-[#E5A71E] px-6 py-2.5 text-[14px] font-bold text-[#0A224E] shadow-sm transition-colors"
                   >
-                    <span>Apply Now</span>
+                    <span>{cmsHome?.admissionsBannerCta || 'Apply Now'}</span>
                     <ArrowRight className="h-4 w-4" />
                   </Link>
                 </div>
@@ -695,21 +753,21 @@ export function SchoolWebsiteHomepage({
                     </span>
                     <div className="flex-1 min-w-0">
                       <p className="font-school-serif italic text-[15.5px] sm:text-[18px] leading-relaxed text-slate-100">
-                        &ldquo;{testimonials[activeTestimonial].quote}&rdquo;
+                        &ldquo;{currentTestimonial.quote}&rdquo;
                       </p>
                       <div className="mt-3 flex flex-wrap items-center justify-between gap-4">
                         <p className="text-[13px] sm:text-[13.5px] font-medium text-slate-200">
-                          &mdash; {testimonials[activeTestimonial].author}
+                          &mdash; {currentTestimonial.author}
                         </p>
                         <div className="flex items-center gap-2">
                           {testimonials.map((item, idx) => (
                             <button
-                              key={item.author}
+                              key={`${item.author}-${idx}`}
                               type="button"
                               aria-label={`View testimonial ${idx + 1}`}
                               onClick={() => setActiveTestimonial(idx)}
                               className={`h-2.5 rounded-full transition-all cursor-pointer ${
-                                idx === activeTestimonial
+                                idx === activeTestimonial % testimonials.length
                                   ? 'w-6 bg-[#F5B82E]'
                                   : 'w-2.5 bg-white/40 hover:bg-white/75'
                               }`}
@@ -722,22 +780,25 @@ export function SchoolWebsiteHomepage({
 
                   <div className="pt-6 border-t border-white/15 lg:pt-0 lg:border-t-0 lg:border-l-2 lg:border-[#F5B82E] lg:pl-8">
                     <h2 className="font-school-serif text-[21px] sm:text-[23px] font-bold text-[#F5B82E]">
-                      Our Core Values
+                      {cmsHome?.coreValuesHeading || 'Our Core Values'}
                     </h2>
                     <p className="mt-2.5 text-[14.5px] sm:text-[15.5px] font-semibold tracking-wide text-white flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                      <span>Excellence</span>
-                      <span className="text-[#F5B82E]" aria-hidden="true">
-                        &bull;
-                      </span>
-                      <span>Integrity</span>
-                      <span className="text-[#F5B82E]" aria-hidden="true">
-                        &bull;
-                      </span>
-                      <span>Discipline</span>
-                      <span className="text-[#F5B82E]" aria-hidden="true">
-                        &bull;
-                      </span>
-                      <span>Service</span>
+                      {(coreValueTokens.length > 0
+                        ? coreValueTokens
+                        : ['Excellence', 'Integrity', 'Discipline', 'Service']
+                      ).map((val, idx, arr) => (
+                        <React.Fragment key={`${val}-${idx}`}>
+                          <span>{val}</span>
+                          {idx < arr.length - 1 && (
+                            <span
+                              className="text-[#F5B82E]"
+                              aria-hidden="true"
+                            >
+                              &bull;
+                            </span>
+                          )}
+                        </React.Fragment>
+                      ))}
                     </p>
                   </div>
                 </div>

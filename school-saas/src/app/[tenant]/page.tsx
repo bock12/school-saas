@@ -1,8 +1,10 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ArrowRight, ChevronRight, LogIn, MapPin, Sparkles } from 'lucide-react';
 import {
   getPublicSchoolCalendarHighlights,
+  getPublicSchoolWebsiteConfig,
   getPublicTenant,
   getPublicTenantChildren,
 } from '@/lib/public-tenant';
@@ -11,6 +13,24 @@ import { SchoolWebsiteHomepage } from '@/components/school-site/SchoolWebsiteHom
 import { tenantPath } from '@/lib/tenant-url';
 
 export const dynamic = 'force-dynamic';
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ tenant: string }>;
+}): Promise<Metadata> {
+  const tenant = await getPublicTenant((await params).tenant);
+  if (!tenant) return {};
+  const websiteConfig = await getPublicSchoolWebsiteConfig(tenant.id);
+  const seo = websiteConfig?.seo?.pages?.find((p) => p.slug === '/');
+  return {
+    title: seo?.metaTitle || `${tenant.name}`,
+    description: seo?.metaDescription || undefined,
+    keywords: seo?.focusKeywords
+      ? seo.focusKeywords.split(',').map((k) => k.trim()).filter(Boolean)
+      : undefined,
+  };
+}
 
 export default async function PublicTenantLanding({
   params,
@@ -22,9 +42,16 @@ export default async function PublicTenantLanding({
 
   const isOrganization = tenant.type === 'organization';
   if (!isOrganization) {
-    const calendarEvents = await getPublicSchoolCalendarHighlights(tenant.id);
+    const [calendarEvents, websiteConfig] = await Promise.all([
+      getPublicSchoolCalendarHighlights(tenant.id),
+      getPublicSchoolWebsiteConfig(tenant.id),
+    ]);
     return (
-      <SchoolWebsiteHomepage tenant={tenant} calendarEvents={calendarEvents} />
+      <SchoolWebsiteHomepage
+        tenant={tenant}
+        calendarEvents={calendarEvents}
+        websiteConfig={websiteConfig}
+      />
     );
   }
 

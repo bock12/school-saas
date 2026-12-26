@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
+import { tenantPath } from '@/lib/tenant-url';
 import { DashboardCharts } from './_components/dashboard-charts';
 import { OrgDashboard } from './_components/org-dashboard';
 
@@ -101,67 +102,140 @@ export default async function SchoolDashboardPage({
 }) {
   const resolvedParams = await params;
   const tenant = resolvedParams.tenant;
-  const basePath = `/admin`;
+  const basePath = tenantPath(tenant, '/admin');
 
-  const supabase = await createClient();
+  let tenantData: { id: string; name: string | null; type: string | null } | null = null;
+  let studentCount = 0;
+  let teacherCount = 0;
+  let sectionCount = 0;
+  let feePayments: Array<{ amount: number | string | null }> = [];
+  let attendancePresentCount = 0;
+  let recentStudents: Array<{
+    id: string;
+    first_name: string | null;
+    last_name: string | null;
+    is_active: boolean | null;
+    admitted_at: string | null;
+  }> = [];
+  let dataLoadWarning = false;
 
-  const { data: tenantData } = await supabase
-    .from('tenants')
-    .select('id, name, type')
-    .eq('slug', tenant)
-    .single();
+  let isOrgPortal = false;
+  let orgTenantId = '';
 
-  const tenantId = tenantData?.id;
+  try {
+    const supabase = await createClient();
+
+    const { data: fetchedTenant, error: tenantError } = await supabase
+      .from('tenants')
+      .select('id, name, type')
+      .eq('slug', tenant)
+      .maybeSingle();
+
+    if (tenantError) {
+      console.warn('[SchoolDashboardPage] Tenant lookup error:', tenantError.message);
+      dataLoadWarning = true;
+    } else if (fetchedTenant) {
+      tenantData = fetchedTenant;
+    }
+
+    const tenantId = tenantData?.id;
+
+    if (tenantData?.type === 'organization' && tenantId) {
+      isOrgPortal = true;
+      orgTenantId = tenantId;
+    } else if (tenantId) {
+      const todayIso = new Date().toISOString().split('T')[0];
+      const [
+        studentsRes,
+        teachersRes,
+        sectionsRes,
+        feesRes,
+        attendanceRes,
+        recentStudentsRes,
+      ] = await Promise.allSettled([
+        supabase
+          .from('students')
+          .select('*', { count: 'exact', head: true })
+          .eq('tenant_id', tenantId)
+          .eq('is_active', true),
+        supabase
+          .from('teachers')
+          .select('*', { count: 'exact', head: true })
+          .eq('tenant_id', tenantId)
+          .eq('is_active', true),
+        supabase
+          .from('sections')
+          .select('*', { count: 'exact', head: true })
+          .eq('tenant_id', tenantId),
+        supabase.from('fee_payments').select('amount').eq('tenant_id', tenantId),
+        supabase
+          .from('attendance')
+          .select('*', { count: 'exact', head: true })
+          .eq('tenant_id', tenantId)
+          .eq('date', todayIso)
+          .eq('status', 'present'),
+        supabase
+          .from('students')
+          .select('id, first_name, last_name, is_active, admitted_at')
+          .eq('tenant_id', tenantId)
+          .order('admitted_at', { ascending: false })
+          .limit(5),
+      ]);
+
+      if (studentsRes.status === 'fulfilled' && !studentsRes.value.error) {
+        studentCount = studentsRes.value.count ?? 0;
+      } else {
+        dataLoadWarning = true;
+      }
+
+      if (teachersRes.status === 'fulfilled' && !teachersRes.value.error) {
+        teacherCount = teachersRes.value.count ?? 0;
+      } else {
+        dataLoadWarning = true;
+      }
+
+      if (sectionsRes.status === 'fulfilled' && !sectionsRes.value.error) {
+        sectionCount = sectionsRes.value.count ?? 0;
+      } else {
+        dataLoadWarning = true;
+      }
+
+      if (feesRes.status === 'fulfilled' && !feesRes.value.error) {
+        feePayments = feesRes.value.data ?? [];
+      } else {
+        dataLoadWarning = true;
+      }
+
+      if (attendanceRes.status === 'fulfilled' && !attendanceRes.value.error) {
+        attendancePresentCount = attendanceRes.value.count ?? 0;
+      } else {
+        dataLoadWarning = true;
+      }
+
+      if (recentStudentsRes.status === 'fulfilled' && !recentStudentsRes.value.error) {
+        recentStudents = recentStudentsRes.value.data ?? [];
+      } else {
+        dataLoadWarning = true;
+      }
+    }
+  } catch (err) {
+    console.warn(
+      '[SchoolDashboardPage] Failed to load dashboard data:',
+      err instanceof Error ? err.message : 'Unknown error'
+    );
+    dataLoadWarning = true;
+  }
 
   // ── Branch: if this is an Organization portal, render Org Dashboard ──────
-  if (tenantData?.type === 'organization') {
+  if (isOrgPortal && orgTenantId) {
     return (
       <OrgDashboard
         tenant={tenant}
-        orgId={tenantId ?? ''}
-        orgName={tenantData.name ?? tenant}
+        orgId={orgTenantId}
+        orgName={tenantData?.name ?? tenant}
       />
     );
   }
-
-  // ── Below: School Dashboard (unchanged) ──────────────────────────────────
-  // Parallel fetches for core KPIs
-  const [
-    { count: studentCount },
-    { count: teacherCount },
-    { count: sectionCount },
-    { data: feePayments },
-    { count: attendancePresentCount },
-  ] = await Promise.all([
-    supabase
-      .from('students')
-      .select('*', { count: 'exact', head: true })
-      .eq('tenant_id', tenantId)
-      .eq('is_active', true),
-    supabase
-      .from('teachers')
-      .select('*', { count: 'exact', head: true })
-      .eq('tenant_id', tenantId)
-      .eq('is_active', true),
-    supabase
-      .from('sections')
-      .select('*', { count: 'exact', head: true })
-      .eq('tenant_id', tenantId),
-    supabase.from('fee_payments').select('amount').eq('tenant_id', tenantId),
-    supabase
-      .from('attendance')
-      .select('*', { count: 'exact', head: true })
-      .eq('tenant_id', tenantId)
-      .eq('date', new Date().toISOString().split('T')[0])
-      .eq('status', 'present'),
-  ]);
-
-  const { data: recentStudents } = await supabase
-    .from('students')
-    .select('id, first_name, last_name, is_active, admitted_at')
-    .eq('tenant_id', tenantId)
-    .order('admitted_at', { ascending: false })
-    .limit(5);
 
   const totalFeesCollected = (feePayments || []).reduce(
     (sum, p) => sum + Number(p.amount),
@@ -328,6 +402,16 @@ export default async function SchoolDashboardPage({
         </div>
       </div>
 
+      {dataLoadWarning && (
+        <div
+          role="status"
+          className="flex items-center gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-700 dark:text-amber-300"
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>Some live school metrics could not be loaded right now. Showing available data.</span>
+        </div>
+      )}
+
       {/* ── KPI Grid — 2 cols mobile, 3 tablet, 4 desktop, 6 xl ─── */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3">
         {kpiCards.map((card, i) => (
@@ -381,19 +465,21 @@ export default async function SchoolDashboardPage({
                   className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-[hsl(var(--bg-tertiary)/0.5)] transition-colors"
                 >
                   <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[hsl(var(--accent)/0.2)] to-[hsl(var(--info)/0.2)] flex items-center justify-center text-[hsl(var(--accent))] text-xs font-bold flex-shrink-0">
-                    {student.first_name[0]}
-                    {student.last_name[0]}
+                    {(student.first_name?.[0] ?? '?')}
+                    {(student.last_name?.[0] ?? '')}
                   </div>
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-medium text-[hsl(var(--text-primary))] truncate">
-                      {student.first_name} {student.last_name}
+                      {student.first_name || 'Student'} {student.last_name || ''}
                     </p>
                     <p className="text-xs text-[hsl(var(--text-tertiary))] flex items-center gap-1 mt-0.5">
                       <Clock className="w-3 h-3" />
-                      {new Date(student.admitted_at).toLocaleDateString('en-US', {
-                        month: 'short',
-                        day: 'numeric',
-                      })}
+                      {student.admitted_at
+                        ? new Date(student.admitted_at).toLocaleDateString('en-US', {
+                            month: 'short',
+                            day: 'numeric',
+                          })
+                        : 'Pending'}
                     </p>
                   </div>
                   <StatusBadge status={student.is_active ? 'active' : 'inactive'} />

@@ -16,6 +16,10 @@ import {
   X,
 } from 'lucide-react';
 import type { PublicCalendarEvent, PublicTenant } from '@/lib/public-tenant';
+import {
+  safeCmsImageUrl,
+  type SchoolWebsiteConfig,
+} from '@/lib/types/school-website-cms';
 import { tenantPath } from '@/lib/tenant-url';
 import { SchoolSiteChrome } from './SchoolSiteChrome';
 import { getSchoolShortName } from './school-site-utils';
@@ -23,6 +27,7 @@ import { getSchoolShortName } from './school-site-utils';
 interface SchoolStudentLifePageProps {
   tenant: PublicTenant;
   calendarEvents: PublicCalendarEvent[];
+  websiteConfig?: SchoolWebsiteConfig | null;
 }
 
 interface SportItem {
@@ -46,15 +51,22 @@ interface ClubItem {
 export function SchoolStudentLifePage({
   tenant,
   calendarEvents,
+  websiteConfig,
 }: SchoolStudentLifePageProps) {
+  const cmsLife = websiteConfig?.studentLife;
   const schoolName = tenant.name || 'Greenwood High School';
   const shortName = getSchoolShortName(schoolName);
   const schoolLocation =
     [tenant.city, tenant.country].filter(Boolean).join(', ') ||
     'Freetown, Sierra Leone';
-  const schoolPhone = tenant.contact_phone || '+232 76 123 456';
+  const schoolPhone =
+    websiteConfig?.general?.phone?.trim() ||
+    tenant.contact_phone ||
+    '+232 76 123 456';
   const schoolEmail =
-    tenant.contact_email || `info@${tenant.slug.toLowerCase()}.sl`;
+    websiteConfig?.general?.email?.trim() ||
+    tenant.contact_email ||
+    `info@${tenant.slug.toLowerCase()}.sl`;
 
   const homeHref = tenantPath(tenant.slug, '/');
 
@@ -116,7 +128,7 @@ export function SchoolStudentLifePage({
     URL.revokeObjectURL(url);
   };
 
-  const sportsPrograms: SportItem[] = [
+  const defaultSportsPrograms: SportItem[] = [
     {
       id: 'football',
       title: 'Football & Athletics',
@@ -153,8 +165,22 @@ export function SchoolStudentLifePage({
       venue: 'Student Recreation Hall',
     },
   ];
+  const sportsPrograms: SportItem[] =
+    cmsLife?.sports && cmsLife.sports.length > 0
+      ? cmsLife.sports.map((sp, idx) => ({
+          id: sp.id || `sp-${idx}`,
+          title: sp.title,
+          image: safeCmsImageUrl(
+            sp.image,
+            defaultSportsPrograms[idx % defaultSportsPrograms.length].image
+          ),
+          summary: sp.summary,
+          schedule: sp.schedule,
+          venue: sp.venue,
+        }))
+      : defaultSportsPrograms;
 
-  const clubs: ClubItem[] = [
+  const defaultClubs: ClubItem[] = [
     {
       id: 'debate',
       title: 'Debate & Public Speaking Society',
@@ -209,33 +235,86 @@ export function SchoolStudentLifePage({
       icon: 'service',
     },
   ];
+  const clubs: ClubItem[] =
+    cmsLife?.clubs && cmsLife.clubs.length > 0
+      ? cmsLife.clubs.map((cl, idx) => ({
+          id: cl.id || `cl-${idx}`,
+          title: cl.title,
+          summary: cl.summary,
+          meetingTime: cl.meetingTime,
+          advisor: cl.advisor,
+          icon: cl.icon,
+        }))
+      : defaultClubs;
 
-  const houses = [
+  const defaultHouses = [
     {
       name: 'Kono House',
       motto: 'Courage & Determination',
       bg: 'bg-[#B91C1C]',
       text: 'text-white',
+      hex: undefined as string | undefined,
     },
     {
       name: 'Bonthe House',
       motto: 'Wisdom & Integrity',
       bg: 'bg-[#1D4ED8]',
       text: 'text-white',
+      hex: undefined as string | undefined,
     },
     {
       name: 'Gola House',
       motto: 'Growth & Resilience',
       bg: 'bg-[#15803D]',
       text: 'text-white',
+      hex: undefined as string | undefined,
     },
     {
       name: 'Loko House',
       motto: 'Excellence & Honor',
       bg: 'bg-[#EAB308]',
       text: 'text-[#0A224E]',
+      hex: undefined as string | undefined,
     },
   ];
+  const houses =
+    cmsLife?.houses && cmsLife.houses.length > 0
+      ? cmsLife.houses.map((h) => {
+          const hex = /^#[0-9a-fA-F]{6}$/.test(h.color) ? h.color : undefined;
+          const isLight =
+            hex &&
+            (parseInt(hex.slice(1, 3), 16) * 299 +
+              parseInt(hex.slice(3, 5), 16) * 587 +
+              parseInt(hex.slice(5, 7), 16) * 114) /
+              1000 >
+              165;
+          return {
+            name: h.name,
+            motto: h.motto,
+            bg: hex ? '' : 'bg-[#0A224E]',
+            text: isLight ? 'text-[#0A224E]' : 'text-white',
+            hex,
+          };
+        })
+      : defaultHouses;
+
+  const experienceStats =
+    cmsLife?.stats && cmsLife.stats.length > 0
+      ? cmsLife.stats
+      : [
+          { id: 'st-1', value: '25+', label: 'Student Clubs' },
+          { id: 'st-2', value: '12', label: 'Competitive Sports' },
+          { id: 'st-3', value: '4', label: 'House System Competition' },
+        ];
+
+  const heroImage = safeCmsImageUrl(
+    cmsLife?.heroImage,
+    '/school-site/hero-students.jpg'
+  );
+  const councilImage = safeCmsImageUrl(
+    cmsLife?.councilImage,
+    '/school-site/debate-assembly.jpg'
+  );
 
   const renderClubIcon = (icon: ClubItem['icon']) => {
     switch (icon) {
@@ -258,6 +337,7 @@ export function SchoolStudentLifePage({
     <SchoolSiteChrome
       tenant={tenant}
       calendarEvents={calendarEvents}
+      websiteConfig={websiteConfig}
       activeNav="student-life"
     >
       {({ openCalendarModal, openContactModal }) => (
@@ -266,7 +346,7 @@ export function SchoolStudentLifePage({
             {/* ── 1. Student Life Hero Banner ──────────────────────────────── */}
             <section className="relative overflow-hidden bg-[#0A224E] min-h-[270px] sm:min-h-[330px] flex items-center">
               <img
-                src="/school-site/hero-students.jpg"
+                src={heroImage}
                 alt={`Students enjoying campus life at ${schoolName}`}
                 referrerPolicy="no-referrer"
                 className="absolute right-0 top-0 h-full w-full lg:w-[74%] object-cover object-[65%_24%]"
@@ -290,14 +370,14 @@ export function SchoolStudentLifePage({
               <div className="relative z-10 w-full px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 py-10 sm:py-14">
                 <div className="max-w-xl">
                   <p className="font-school-serif text-[13.5px] sm:text-[15px] font-bold tracking-wide text-[#F5B82E]">
-                    Student Life
+                    {cmsLife?.heroKicker || 'Student Life'}
                   </p>
                   <h1 className="font-school-serif mt-2 text-[30px] sm:text-[42px] lg:text-[48px] font-bold leading-[1.12] tracking-tight text-white [text-wrap:balance]">
-                    Life Beyond the Classroom
+                    {cmsLife?.heroTitle || 'Life Beyond the Classroom'}
                   </h1>
                   <p className="mt-3 max-w-lg text-[14.5px] sm:text-[16.5px] leading-relaxed text-slate-100/95">
-                    Discover a vibrant campus community filled with opportunities
-                    to explore talents, build friendships, and lead with purpose.
+                    {cmsLife?.heroSubtitle ||
+                      'Discover a vibrant campus community filled with opportunities to explore talents, build friendships, and lead with purpose.'}
                   </p>
 
                   <nav
@@ -344,43 +424,29 @@ export function SchoolStudentLifePage({
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 sm:gap-8 items-center">
                 <div className="lg:col-span-6">
                   <h2 className="font-school-serif text-[24px] sm:text-[28px] font-bold text-[#0A224E] leading-tight">
-                    The {shortName} Student Experience
+                    {cmsLife?.experienceHeading ||
+                      `The ${shortName} Student Experience`}
                   </h2>
                   <p className="mt-3 text-[14px] leading-[1.7] text-slate-600">
-                    Nurturing the Whole Person &mdash; At {schoolName}, learning
-                    goes far beyond textbooks. Our vibrant student life fosters
-                    creativity, leadership, physical fitness, and service
-                    through diverse clubs, competitive sports, and rich
-                    extracurricular opportunities that allow every student to
-                    discover their passions.
+                    {cmsLife?.experienceText ||
+                      `Nurturing the Whole Person — At ${schoolName}, learning goes far beyond textbooks. Our vibrant student life fosters creativity, leadership, physical fitness, and service through diverse clubs, competitive sports, and rich extracurricular opportunities that allow every student to discover their passions.`}
                   </p>
                 </div>
 
                 <div className="lg:col-span-6 grid grid-cols-3 gap-2 sm:gap-4">
-                  <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] px-2 py-4 sm:px-3 sm:py-5 text-center shadow-2xs">
-                    <p className="font-school-serif text-[24px] sm:text-[34px] font-bold text-[#D99B1C] leading-none tabular-nums">
-                      25+
-                    </p>
-                    <p className="mt-2 text-[11px] sm:text-[13px] font-semibold text-[#0A224E] leading-snug break-words">
-                      Student Clubs
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] px-2 py-4 sm:px-3 sm:py-5 text-center shadow-2xs">
-                    <p className="font-school-serif text-[24px] sm:text-[34px] font-bold text-[#D99B1C] leading-none tabular-nums">
-                      12
-                    </p>
-                    <p className="mt-2 text-[11px] sm:text-[13px] font-semibold text-[#0A224E] leading-snug break-words">
-                      Competitive Sports
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] px-2 py-4 sm:px-3 sm:py-5 text-center shadow-2xs">
-                    <p className="font-school-serif text-[24px] sm:text-[34px] font-bold text-[#D99B1C] leading-none tabular-nums">
-                      4
-                    </p>
-                    <p className="mt-2 text-[11px] sm:text-[13px] font-semibold text-[#0A224E] leading-snug break-words">
-                      House System Competition
-                    </p>
-                  </div>
+                  {experienceStats.slice(0, 3).map((stat) => (
+                    <div
+                      key={stat.id}
+                      className="rounded-xl border border-slate-200 bg-[#F8FAFC] px-2 py-4 sm:px-3 sm:py-5 text-center shadow-2xs"
+                    >
+                      <p className="font-school-serif text-[24px] sm:text-[34px] font-bold text-[#D99B1C] leading-none tabular-nums">
+                        {stat.value}
+                      </p>
+                      <p className="mt-2 text-[11px] sm:text-[13px] font-semibold text-[#0A224E] leading-snug break-words">
+                        {stat.label}
+                      </p>
+                    </div>
+                  ))}
                 </div>
               </div>
             </section>
@@ -498,6 +564,9 @@ export function SchoolStudentLifePage({
                       {houses.map((house) => (
                         <div
                           key={house.name}
+                          style={
+                            house.hex ? { backgroundColor: house.hex } : undefined
+                          }
                           className={`rounded-lg px-3.5 py-4 sm:py-5 text-center shadow-xs ${house.bg} ${house.text}`}
                         >
                           <h3 className="font-school-serif text-[14.5px] sm:text-[15px] font-bold leading-snug">
@@ -523,7 +592,7 @@ export function SchoolStudentLifePage({
                   <div className="h-full overflow-hidden rounded-xl border border-slate-200 bg-[#F8FAFC] grid grid-cols-1 sm:grid-cols-[1.05fr_1fr] lg:grid-cols-1 xl:grid-cols-[1.05fr_1fr] shadow-xs">
                     <div className="aspect-[16/9] sm:aspect-auto lg:aspect-[16/9] xl:aspect-auto min-h-[200px] overflow-hidden bg-slate-200">
                       <img
-                        src="/school-site/debate-assembly.jpg"
+                        src={councilImage}
                         alt={`Student Council prefects at ${schoolName}`}
                         referrerPolicy="no-referrer"
                         className="h-full w-full object-cover object-center"
@@ -531,13 +600,13 @@ export function SchoolStudentLifePage({
                     </div>
                     <div className="p-5 sm:p-6 flex flex-col justify-center">
                       <h3 className="font-school-serif text-[20px] font-bold text-[#0A224E] leading-snug">
-                        Student Council &amp; Leadership Council
+                        {cmsLife?.councilTitle || (
+                          <>Student Council &amp; Leadership Council</>
+                        )}
                       </h3>
                       <p className="mt-2.5 text-[13px] leading-[1.65] text-slate-600">
-                        Empowering student voices through elected prefects,
-                        house captains, and student representatives.
-                        Opportunities include leadership workshops, community
-                        assemblies, and peer mentoring.
+                        {cmsLife?.councilDescription ||
+                          'Empowering student voices through elected prefects, house captains, and student representatives. Opportunities include leadership workshops, community assemblies, and peer mentoring.'}
                       </p>
                     </div>
                   </div>
@@ -562,11 +631,11 @@ export function SchoolStudentLifePage({
                 <div className="relative z-10 w-full px-5 py-6 sm:px-10 sm:py-7 flex flex-col lg:flex-row lg:items-center justify-between gap-5 sm:gap-6">
                   <div>
                     <h2 className="font-school-serif text-[23px] sm:text-[28px] font-bold text-white leading-tight">
-                      Experience {shortName} Firsthand
+                      {cmsLife?.ctaTitle || `Experience ${shortName} Firsthand`}
                     </h2>
                     <p className="mt-1 text-[13.5px] sm:text-[14px] text-slate-200">
-                      Schedule a campus visit or speak with our student affairs
-                      team.
+                      {cmsLife?.ctaSubtitle ||
+                        'Schedule a campus visit or speak with our student affairs team.'}
                     </p>
                   </div>
 

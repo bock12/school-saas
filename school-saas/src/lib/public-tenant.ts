@@ -243,5 +243,46 @@ export async function getPublicAcademicOverview(
     return [];
   }
 }
+export async function getPublicSchoolWebsiteConfig(
+  tenantId: string
+): Promise<import('@/lib/types/school-website-cms').SchoolWebsiteConfig | null> {
+  const pool = getPgPool();
+  if (pool) {
+    try {
+      const result = await pool.query(
+        `SELECT config, is_published
+         FROM public.school_website_configs
+         WHERE tenant_id = $1 AND is_published = true
+         LIMIT 1`,
+        [tenantId]
+      );
+      if (result.rows.length > 0 && result.rows[0].config) {
+        return {
+          ...(result.rows[0].config as import('@/lib/types/school-website-cms').SchoolWebsiteConfig),
+          isPublished: true,
+        };
+      }
+      return null;
+    } catch {
+      // Table may not be initialized yet or pool unavailable
+    }
+  }
 
+  try {
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from('school_website_configs')
+      .select('config, is_published')
+      .eq('tenant_id', tenantId)
+      .eq('is_published', true)
+      .maybeSingle();
 
+    if (error || !data || !data.config) return null;
+    return {
+      ...(data.config as import('@/lib/types/school-website-cms').SchoolWebsiteConfig),
+      isPublished: true,
+    };
+  } catch {
+    return null;
+  }
+}

@@ -8,38 +8,30 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
-  Crosshair,
   Download,
   HelpCircle,
   Mail,
   MapPin,
-  Maximize2,
-  Minimize2,
-  Minus,
-  Navigation,
   Phone,
-  Plus,
-  Search,
   Send,
   X,
 } from 'lucide-react';
 import type { PublicCalendarEvent, PublicTenant } from '@/lib/public-tenant';
+import {
+  safeCmsImageUrl,
+  type SchoolWebsiteConfig,
+} from '@/lib/types/school-website-cms';
 import { tenantPath } from '@/lib/tenant-url';
 import { submitSchoolInquiry } from '@/app/actions/school-public';
+import { CampusGoogleMap } from './CampusGoogleMap';
 import { SchoolSiteChrome } from './SchoolSiteChrome';
 import { getSchoolShortName } from './school-site-utils';
 
 interface SchoolContactPageProps {
   tenant: PublicTenant;
   calendarEvents: PublicCalendarEvent[];
-}
-
-interface CampusLandmark {
-  id: string;
-  name: string;
-  detail: string;
-  xPercent: number;
-  yPercent: number;
+  websiteConfig?: SchoolWebsiteConfig | null;
+  mapsApiKey?: string;
 }
 
 const INQUIRY_TYPES = [
@@ -53,7 +45,11 @@ const INQUIRY_TYPES = [
 export function SchoolContactPage({
   tenant,
   calendarEvents,
+  websiteConfig,
+  mapsApiKey = '',
 }: SchoolContactPageProps) {
+  const cmsGeneral = websiteConfig?.general;
+  const cmsContact = websiteConfig?.contact;
   const schoolName = tenant.name || 'Greenwood High School';
   const shortName = getSchoolShortName(schoolName);
   const schoolLocation =
@@ -61,9 +57,18 @@ export function SchoolContactPage({
     'Freetown, Sierra Leone';
   const schoolCity = tenant.city || 'Freetown';
   const schoolCountry = tenant.country || 'Sierra Leone';
-  const schoolPhone = tenant.contact_phone || '+232 76 123 456';
+  const schoolPhone =
+    cmsGeneral?.phone?.trim() || tenant.contact_phone || '+232 76 123 456';
+  const schoolAltPhone = cmsGeneral?.altPhone?.trim() || '+232 33 456 789';
+  const schoolWorkingHours =
+    cmsGeneral?.workingHours?.trim() || 'Monday - Friday: 8:00 AM - 4:00 PM';
+  const schoolWorkingHoursNote =
+    cmsGeneral?.workingHoursNote?.trim() ||
+    `Closed on weekends and ${schoolCountry} public holidays`;
   const schoolEmail =
-    tenant.contact_email || `info@${tenant.slug.toLowerCase()}.sl`;
+    cmsGeneral?.email?.trim() ||
+    tenant.contact_email ||
+    `info@${tenant.slug.toLowerCase()}.sl`;
   const emailDomain = schoolEmail.includes('@')
     ? schoolEmail.split('@')[1]
     : `${tenant.slug.toLowerCase()}.sl`;
@@ -71,6 +76,7 @@ export function SchoolContactPage({
   const principalEmail = `principal@${emailDomain}`;
   const bursarEmail = `bursar@${emailDomain}`;
   const schoolAddress =
+    cmsGeneral?.address?.trim() ||
     [tenant.address, tenant.city, tenant.country].filter(Boolean).join(', ') ||
     `12 Education Drive, ${schoolLocation}`;
 
@@ -90,14 +96,6 @@ export function SchoolContactPage({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [referenceCode, setReferenceCode] = useState<string | null>(null);
 
-  // Interactive Map State
-  const [mapQuery, setMapQuery] = useState('');
-  const [mapZoom, setMapZoom] = useState(1);
-  const [mapExpanded, setMapExpanded] = useState(false);
-  const [showDirections, setShowDirections] = useState(false);
-  const [selectedLandmarkId, setSelectedLandmarkId] =
-    useState<string>('main-gate');
-
   // Quick Questions FAQ Modal + Prospectus Download State
   const [faqModalOpen, setFaqModalOpen] = useState(false);
   const [openFaqIdx, setOpenFaqIdx] = useState<number>(0);
@@ -113,51 +111,19 @@ export function SchoolContactPage({
     return () => document.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const campusLandmarks: CampusLandmark[] = useMemo(
-    () => [
-      {
-        id: 'main-gate',
-        name: schoolName,
-        detail: `${schoolAddress} · Main Administrative Office & Visitor Reception`,
-        xPercent: 50,
-        yPercent: 54,
-      },
-      {
-        id: 'admissions-block',
-        name: 'Admissions & Registrar Wing',
-        detail: 'First floor right of the main entrance archway (Ext. 101)',
-        xPercent: 58,
-        yPercent: 45,
-      },
-      {
-        id: 'assembly-hall',
-        name: 'Main Assembly Hall & Sports Field',
-        detail: 'South campus courtyard · Visitor drop-off bay',
-        xPercent: 41,
-        yPercent: 64,
-      },
-    ],
-    [schoolName, schoolAddress]
+  const campusLandmarks = useMemo(
+    () => cmsContact?.landmarks ?? [],
+    [cmsContact?.landmarks]
   );
 
-  const activeLandmark = useMemo(() => {
-    const q = mapQuery.trim().toLowerCase();
-    if (q) {
-      const match = campusLandmarks.find(
-        (lm) =>
-          lm.name.toLowerCase().includes(q) ||
-          lm.detail.toLowerCase().includes(q)
-      );
-      if (match) return match;
+  const faqs = useMemo(() => {
+    if (cmsContact?.faqs && cmsContact.faqs.length > 0) {
+      return cmsContact.faqs.map((f) => ({
+        question: f.question,
+        answer: f.answer,
+      }));
     }
-    return (
-      campusLandmarks.find((lm) => lm.id === selectedLandmarkId) ||
-      campusLandmarks[0]
-    );
-  }, [mapQuery, campusLandmarks, selectedLandmarkId]);
-
-  const faqs = useMemo(
-    () => [
+    return [
       {
         question: `What are the Admissions 2027 deadlines and entry requirements?`,
         answer: `Applications for the 2027 academic session open January 15, 2027, with Round 1 assessments on May 15, 2027. Applicants for Junior Secondary (JSS 1–3) require NPSE/Primary 6 records, while Senior Secondary (SSS 1–3) candidates require BECE/JSS 3 transcripts.`,
@@ -174,9 +140,8 @@ export function SchoolContactPage({
         question: `How quickly does ${shortName} respond to online messages?`,
         answer: `Our administrative and admissions staff review every inquiry Monday to Friday and aim to respond within 24–48 business hours.`,
       },
-    ],
-    [schoolPhone, bursarEmail, shortName]
-  );
+    ];
+  }, [schoolPhone, bursarEmail, shortName, cmsContact]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -258,10 +223,16 @@ export function SchoolContactPage({
     setProspectusDownloaded(true);
   };
 
+  const heroImage = safeCmsImageUrl(
+    cmsContact?.heroImage,
+    '/school-site/campus-grounds.jpg'
+  );
+
   return (
     <SchoolSiteChrome
       tenant={tenant}
       calendarEvents={calendarEvents}
+      websiteConfig={websiteConfig}
       activeNav="contact"
     >
       {() => (
@@ -270,7 +241,7 @@ export function SchoolContactPage({
             {/* ── 1. Contact Us Hero Banner ───────────────────────────────── */}
             <section className="relative overflow-hidden bg-[#0A224E] min-h-[250px] sm:min-h-[300px] flex items-center">
               <img
-                src="/school-site/campus-grounds.jpg"
+                src={heroImage}
                 alt={`${schoolName} campus entrance and students`}
                 referrerPolicy="no-referrer"
                 className="absolute right-0 top-0 h-full w-full lg:w-[74%] object-cover object-center"
@@ -294,14 +265,14 @@ export function SchoolContactPage({
               <div className="relative z-10 w-full px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 py-10 sm:py-14">
                 <div className="max-w-xl">
                   <p className="font-school-serif text-[13.5px] sm:text-[15px] font-bold tracking-wide text-[#F5B82E]">
-                    Contact Us
+                    {cmsContact?.heroKicker || 'Contact Us'}
                   </p>
                   <h1 className="font-school-serif mt-2 text-[28px] sm:text-[40px] lg:text-[48px] font-bold leading-[1.12] tracking-tight text-white [text-wrap:balance]">
-                    Get in Touch with Us
+                    {cmsContact?.heroTitle || 'Get in Touch with Us'}
                   </h1>
                   <p className="mt-3 max-w-lg text-[14.5px] sm:text-[16.5px] leading-relaxed text-slate-100/95">
-                    We welcome your inquiries, visits, and feedback. Our
-                    administrative team is here to assist you.
+                    {cmsContact?.heroSubtitle ||
+                      'We welcome your inquiries, visits, and feedback. Our administrative team is here to assist you.'}
                   </p>
 
                   <nav
@@ -362,7 +333,7 @@ export function SchoolContactPage({
                           {schoolPhone}
                         </a>
                         <p className="mt-1 text-[11.5px] text-slate-500 tabular-nums">
-                          Alternative: +232 33 456 789
+                          Alternative: {schoolAltPhone}
                         </p>
                         <p className="text-[11px] text-slate-500 tabular-nums">
                           (Mon - Fri, 8:00 AM - 4:00 PM)
@@ -401,10 +372,10 @@ export function SchoolContactPage({
                           School Working Hours
                         </h3>
                         <p className="mt-1 text-[13px] font-medium text-slate-700 tabular-nums">
-                          Monday - Friday: 8:00 AM - 4:00 PM
+                          {schoolWorkingHours}
                         </p>
                         <p className="mt-1 text-[11.5px] text-slate-500">
-                          Closed on weekends and {schoolCountry} public holidays
+                          {schoolWorkingHoursNote}
                         </p>
                       </div>
                     </div>
@@ -416,56 +387,94 @@ export function SchoolContactPage({
                       Specific Office Contacts
                     </h2>
 
-                    <div className="mt-4 divide-y divide-slate-200 border-y border-slate-200">
-                      <div className="py-3.5">
-                        <h3 className="font-school-serif text-[15px] font-bold text-[#0A224E]">
-                          Admissions Office
-                        </h3>
-                        <p className="mt-1 text-[13px] text-slate-600 break-words">
-                          <a
-                            href={`tel:${schoolPhone.replace(/\s+/g, '')}`}
-                            className="font-medium text-slate-700 hover:text-[#0A224E] tabular-nums"
-                          >
-                            {schoolPhone} (Ext. 101)
-                          </a>{' '}
-                          <span className="text-slate-400 mx-1">|</span>{' '}
-                          <a
-                            href={`mailto:${admissionsEmail}`}
-                            className="font-medium text-[#0A224E] hover:underline break-all"
-                          >
-                            {admissionsEmail}
-                          </a>
-                        </p>
+                    {cmsContact?.officeContacts &&
+                    cmsContact.officeContacts.length > 0 ? (
+                      <div className="mt-4 divide-y divide-slate-200 border-y border-slate-200">
+                        {cmsContact.officeContacts.map((office) => (
+                          <div key={office.id} className="py-3.5">
+                            <h3 className="font-school-serif text-[15px] font-bold text-[#0A224E]">
+                              {office.name}
+                            </h3>
+                            <p className="mt-1 text-[13px] text-slate-600 break-words">
+                              {office.phone && (
+                                <>
+                                  <a
+                                    href={`tel:${office.phone.replace(/[^\d+]/g, '')}`}
+                                    className="font-medium text-slate-700 hover:text-[#0A224E] tabular-nums"
+                                  >
+                                    {office.phone}
+                                  </a>
+                                  {office.email && (
+                                    <span className="text-slate-400 mx-1.5">
+                                      |
+                                    </span>
+                                  )}
+                                </>
+                              )}
+                              {office.email && (
+                                <a
+                                  href={`mailto:${office.email}`}
+                                  className="font-medium text-[#0A224E] hover:underline break-all"
+                                >
+                                  {office.email}
+                                </a>
+                              )}
+                            </p>
+                          </div>
+                        ))}
                       </div>
+                    ) : (
+                      <div className="mt-4 divide-y divide-slate-200 border-y border-slate-200">
+                        <div className="py-3.5">
+                          <h3 className="font-school-serif text-[15px] font-bold text-[#0A224E]">
+                            Admissions Office
+                          </h3>
+                          <p className="mt-1 text-[13px] text-slate-600 break-words">
+                            <a
+                              href={`tel:${schoolPhone.replace(/\s+/g, '')}`}
+                              className="font-medium text-slate-700 hover:text-[#0A224E] tabular-nums"
+                            >
+                              {schoolPhone} (Ext. 101)
+                            </a>{' '}
+                            <span className="text-slate-400 mx-1">|</span>{' '}
+                            <a
+                              href={`mailto:${admissionsEmail}`}
+                              className="font-medium text-[#0A224E] hover:underline break-all"
+                            >
+                              {admissionsEmail}
+                            </a>
+                          </p>
+                        </div>
 
-                      <div className="py-3.5">
-                        <h3 className="font-school-serif text-[15px] font-bold text-[#0A224E]">
-                          Principal&apos;s Office
-                        </h3>
-                        <p className="mt-1 text-[13px]">
-                          <a
-                            href={`mailto:${principalEmail}`}
-                            className="font-medium text-[#0A224E] hover:underline break-all"
-                          >
-                            {principalEmail}
-                          </a>
-                        </p>
-                      </div>
+                        <div className="py-3.5">
+                          <h3 className="font-school-serif text-[15px] font-bold text-[#0A224E]">
+                            Principal&apos;s Office
+                          </h3>
+                          <p className="mt-1 text-[13px]">
+                            <a
+                              href={`mailto:${principalEmail}`}
+                              className="font-medium text-[#0A224E] hover:underline break-all"
+                            >
+                              {principalEmail}
+                            </a>
+                          </p>
+                        </div>
 
-                      <div className="py-3.5">
-                        <h3 className="font-school-serif text-[15px] font-bold text-[#0A224E]">
-                          Accounts &amp; Bursary
-                        </h3>
-                        <p className="mt-1 text-[13px]">
-                          <a
-                            href={`mailto:${bursarEmail}`}
-                            className="font-medium text-[#0A224E] hover:underline break-all"
-                          >
-                            {bursarEmail}
-                          </a>
-                        </p>
+                        <div className="py-3.5">
+                          <h3 className="font-school-serif text-[15px] font-bold text-[#0A224E]">
+                            Accounts &amp; Bursary
+                          </h3>
+                          <p className="mt-1 text-[13px]">
+                            <a
+                              href={`mailto:${bursarEmail}`}
+                              className="font-medium text-[#0A224E] hover:underline break-all"
+                            >
+                              {bursarEmail}
+                            </a>
+                          </p>
+                        </div>
                       </div>
-                    </div>
+                    )}
                   </div>
                 </div>
 
@@ -677,255 +686,20 @@ export function SchoolContactPage({
                 Located at {schoolAddress}
               </p>
 
-              <div className="mt-5 overflow-hidden rounded-xl border border-slate-200 bg-[#DFECF4] shadow-xs">
-                <div
-                  className={`relative w-full overflow-hidden transition-all duration-300 ${
-                    mapExpanded
-                      ? 'h-[360px] sm:h-[430px]'
-                      : 'h-[270px] sm:h-[310px]'
-                  }`}
-                >
-                  {/* Interactive Scalable Vector Campus Map Canvas */}
-                  <div
-                    className="absolute inset-0 transition-transform duration-300 ease-out origin-center"
-                    style={{ transform: `scale(${mapZoom})` }}
-                  >
-                    <svg
-                      viewBox="0 0 1200 420"
-                      preserveAspectRatio="xMidYMid slice"
-                      className="h-full w-full"
-                      aria-hidden="true"
-                    >
-                      <rect width="1200" height="420" fill="#BBDDF0" />
-                      <path
-                        d="M0 135 Q 240 165, 360 110 T 680 140 T 1020 125 L 1200 135 L 1200 420 L 0 420 Z"
-                        fill="#ECEEEB"
-                      />
-                      <path
-                        d="M170 215 Q 320 205, 450 245 T 790 270 L 1040 240 L 1080 390 L 210 385 Z"
-                        fill="#DCE6DC"
-                      />
-                      {/* Primary & Secondary Roads */}
-                      <path
-                        d="M80 185 C 240 160, 410 195, 595 232 C 780 268, 960 245, 1140 205"
-                        fill="none"
-                        stroke="#FFFFFF"
-                        strokeWidth="12"
-                        strokeLinecap="round"
-                      />
-                      <path
-                        d="M80 185 C 240 160, 410 195, 595 232 C 780 268, 960 245, 1140 205"
-                        fill="none"
-                        stroke="#F2D08A"
-                        strokeWidth="6"
-                        strokeLinecap="round"
-                      />
-                      <path
-                        d="M270 130 L 395 365 M480 145 L 440 385 M745 140 L 685 390 M220 290 L 820 330"
-                        fill="none"
-                        stroke="#FFFFFF"
-                        strokeWidth="6"
-                        strokeLinecap="round"
-                      />
-                      {/* Campus Buildings Footprint */}
-                      <rect
-                        x="548"
-                        y="178"
-                        width="104"
-                        height="42"
-                        rx="6"
-                        fill="#CBD5E1"
-                        stroke="#94A3B8"
-                        strokeWidth="1.5"
-                      />
-                      <rect
-                        x="570"
-                        y="236"
-                        width="64"
-                        height="26"
-                        rx="4"
-                        fill="#CBD5E1"
-                      />
-                      {/* Map Typography */}
-                      <text
-                        x="335"
-                        y="182"
-                        fill="#475569"
-                        fontSize="24"
-                        fontWeight="700"
-                        fontFamily="sans-serif"
-                      >
-                        {schoolCity}
-                      </text>
-                      <text
-                        x="455"
-                        y="318"
-                        fill="#64748B"
-                        fontSize="16"
-                        fontWeight="600"
-                        fontFamily="sans-serif"
-                      >
-                        Hill Station
-                      </text>
-                      <text
-                        x="622"
-                        y="246"
-                        fill="#0A224E"
-                        fontSize="13"
-                        fontWeight="800"
-                        fontFamily="sans-serif"
-                      >
-                        {schoolName.toUpperCase()}
-                      </text>
-                    </svg>
-
-                    {/* Active Campus Marker Pin */}
-                    <button
-                      type="button"
-                      aria-label={`Focus marker for ${activeLandmark.name}`}
-                      onClick={() => setShowDirections(true)}
-                      style={{
-                        left: `${activeLandmark.xPercent}%`,
-                        top: `${activeLandmark.yPercent}%`,
-                      }}
-                      className="absolute -translate-x-1/2 -translate-y-full flex flex-col items-center cursor-pointer"
-                    >
-                      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#DC2626] text-white shadow-lg ring-4 ring-white/90">
-                        <MapPin className="h-5 w-5" />
-                      </span>
-                    </button>
-                  </div>
-
-                  {/* Top-left Map Search Box */}
-                  <div className="absolute left-3 right-14 sm:right-auto sm:w-72 top-3 z-10">
-                    <div className="relative">
-                      <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-                      <input
-                        type="search"
-                        aria-label="Search campus landmarks or gates"
-                        value={mapQuery}
-                        onChange={(e) => setMapQuery(e.target.value)}
-                        placeholder="Search campus landmarks..."
-                        className="w-full min-h-[40px] rounded-lg border border-slate-200 bg-white/95 pl-9 pr-3 py-1.5 text-base sm:text-xs text-slate-900 placeholder:text-slate-400 shadow-sm focus:border-[#0A224E] focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Top-right Expand Toggle */}
-                  <button
-                    type="button"
-                    aria-label={
-                      mapExpanded ? 'Collapse campus map' : 'Expand campus map'
-                    }
-                    onClick={() => setMapExpanded((prev) => !prev)}
-                    className="absolute right-3 top-3 z-10 flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 bg-white/95 text-[#0A224E] shadow-sm hover:bg-white cursor-pointer"
-                  >
-                    {mapExpanded ? (
-                      <Minimize2 className="h-4 w-4" />
-                    ) : (
-                      <Maximize2 className="h-4 w-4" />
-                    )}
-                  </button>
-
-                  {/* Floating Campus Callout Card */}
-                  <div className="absolute left-3 right-14 sm:right-auto sm:left-1/2 sm:-translate-x-1/2 bottom-3 sm:bottom-auto sm:top-5 z-10 sm:w-72 rounded-xl border border-slate-200 bg-white/98 p-3.5 shadow-lg">
-                    <p className="font-school-serif text-[13.5px] font-bold text-[#0A224E] leading-snug truncate">
-                      {activeLandmark.name}
-                    </p>
-                    <p className="mt-0.5 text-[11.5px] text-slate-600 line-clamp-2">
-                      {activeLandmark.detail}
-                    </p>
-                    <div className="mt-2 flex flex-wrap items-center gap-3">
-                      <button
-                        type="button"
-                        onClick={() => setShowDirections((prev) => !prev)}
-                        className="inline-flex items-center gap-1 text-[11.5px] font-bold text-[#1D4ED8] hover:underline cursor-pointer"
-                      >
-                        <Navigation className="h-3 w-3" />
-                        <span>
-                          {showDirections ? 'Hide Directions' : 'Get Directions'}
-                        </span>
-                      </button>
-
-                      <div className="flex items-center gap-1.5">
-                        {campusLandmarks.map((lm, idx) => (
-                          <button
-                            key={lm.id}
-                            type="button"
-                            aria-label={`Select ${lm.name}`}
-                            onClick={() => {
-                              setSelectedLandmarkId(lm.id);
-                              setMapQuery('');
-                            }}
-                            className={`h-2 w-2 rounded-full transition-colors cursor-pointer ${
-                              activeLandmark.id === lm.id
-                                ? 'bg-[#0A224E]'
-                                : 'bg-slate-300 hover:bg-slate-400'
-                            }`}
-                            title={`${idx + 1}. ${lm.name}`}
-                          />
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Bottom-right Map Zoom & Re-center Controls */}
-                  <div className="absolute right-3 bottom-3 z-10 flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white/95 shadow-sm">
-                    <button
-                      type="button"
-                      aria-label="Reset map center"
-                      onClick={() => {
-                        setMapZoom(1);
-                        setSelectedLandmarkId('main-gate');
-                        setMapQuery('');
-                      }}
-                      className="flex h-9 w-9 items-center justify-center border-b border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer"
-                    >
-                      <Crosshair className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Zoom in map"
-                      onClick={() =>
-                        setMapZoom((z) => Math.min(1.45, +(z + 0.15).toFixed(2)))
-                      }
-                      className="flex h-9 w-9 items-center justify-center border-b border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer"
-                    >
-                      <Plus className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Zoom out map"
-                      onClick={() =>
-                        setMapZoom((z) => Math.max(0.85, +(z - 0.15).toFixed(2)))
-                      }
-                      className="flex h-9 w-9 items-center justify-center text-slate-700 hover:bg-slate-100 cursor-pointer"
-                    >
-                      <Minus className="h-4 w-4" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Expandable Directions Strip */}
-                {showDirections && (
-                  <div className="border-t border-slate-200 bg-white px-4 sm:px-6 py-4 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs text-slate-600">
-                    <div>
-                      <p className="font-bold text-[#0A224E]">
-                        Directions to {schoolName} ({schoolAddress})
-                      </p>
-                      <p className="mt-0.5">
-                        From central {schoolCity}, follow the main Education
-                        Drive hillside road past Hill Station junction; visitor
-                        parking and reception security are immediately inside the
-                        Main Gate.
-                      </p>
-                    </div>
-                    <span className="shrink-0 font-semibold text-[#0A224E] tabular-nums">
-                      Gate Reception: {schoolPhone}
-                    </span>
-                  </div>
-                )}
-              </div>
+              <CampusGoogleMap
+                mapsApiKey={mapsApiKey}
+                schoolName={schoolName}
+                schoolAddress={schoolAddress}
+                schoolCity={schoolCity}
+                schoolCountry={schoolCountry}
+                schoolPhone={schoolPhone}
+                configuredLat={cmsContact?.mapLat}
+                configuredLng={cmsContact?.mapLng}
+                configuredZoom={cmsContact?.mapZoom ?? 15}
+                mapAddressLabel={cmsContact?.mapAddressLabel}
+                directionsText={cmsContact?.directionsText}
+                landmarks={campusLandmarks}
+              />
             </section>
 
             {/* ── 4. Have Quick Questions? Navy CTA Strip ─────────────────── */}
@@ -934,11 +708,11 @@ export function SchoolContactPage({
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
                   <div>
                     <h2 className="font-school-serif text-[23px] sm:text-[28px] font-bold text-white leading-tight">
-                      Have Quick Questions?
+                      {cmsContact?.faqTitle || 'Have Quick Questions?'}
                     </h2>
                     <p className="mt-1.5 text-[13.5px] sm:text-[14.5px] text-slate-200">
-                      Check our Admissions Guide or FAQ page for immediate
-                      answers to common questions.
+                      {cmsContact?.faqSubtitle ||
+                        'Check our Admissions Guide or FAQ page for immediate answers to common questions.'}
                     </p>
                   </div>
 

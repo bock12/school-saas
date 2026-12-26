@@ -3,10 +3,12 @@ import Link from 'next/link';
 import { ArrowRight, Mail, MapPin, Phone } from 'lucide-react';
 import {
   getPublicSchoolCalendarHighlights,
+  getPublicSchoolWebsiteConfig,
   getPublicTenant,
 } from '@/lib/public-tenant';
 import { PublicSiteShell } from '@/components/public-site/public-site-shell';
 import { SchoolContactPage } from '@/components/school-site/SchoolContactPage';
+import { getGoogleMapsApiKey } from '@/lib/google-maps-config';
 import { tenantPath } from '@/lib/tenant-url';
 
 export const dynamic = 'force-dynamic';
@@ -20,9 +22,17 @@ export default async function PublicContactPage({
   if (!tenant) return notFound();
 
   if (tenant.type !== 'organization') {
-    const calendarEvents = await getPublicSchoolCalendarHighlights(tenant.id);
+    const [calendarEvents, websiteConfig] = await Promise.all([
+      getPublicSchoolCalendarHighlights(tenant.id),
+      getPublicSchoolWebsiteConfig(tenant.id),
+    ]);
     return (
-      <SchoolContactPage tenant={tenant} calendarEvents={calendarEvents} />
+      <SchoolContactPage
+        tenant={tenant}
+        calendarEvents={calendarEvents}
+        websiteConfig={websiteConfig}
+        mapsApiKey={getGoogleMapsApiKey()}
+      />
     );
   }
 

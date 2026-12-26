@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { ArrowRight, Trophy, Users } from 'lucide-react';
 import {
   getPublicSchoolCalendarHighlights,
+  getPublicSchoolWebsiteConfig,
   getPublicTenant,
 } from '@/lib/public-tenant';
 import { PublicSiteShell } from '@/components/public-site/public-site-shell';
@@ -20,9 +21,16 @@ export default async function PublicStudentLifePage({
   if (!tenant) return notFound();
 
   if (tenant.type !== 'organization') {
-    const calendarEvents = await getPublicSchoolCalendarHighlights(tenant.id);
+    const [calendarEvents, websiteConfig] = await Promise.all([
+      getPublicSchoolCalendarHighlights(tenant.id),
+      getPublicSchoolWebsiteConfig(tenant.id),
+    ]);
     return (
-      <SchoolStudentLifePage tenant={tenant} calendarEvents={calendarEvents} />
+      <SchoolStudentLifePage
+        tenant={tenant}
+        calendarEvents={calendarEvents}
+        websiteConfig={websiteConfig}
+      />
     );
   }
 

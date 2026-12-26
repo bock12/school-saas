@@ -1,8 +1,11 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import {
+  Globe,
+  Image as ImageIcon,
+  Newspaper,
   LayoutDashboard,
   Users,
   GraduationCap,
@@ -84,6 +87,7 @@ interface NavSection {
 
 export function TenantSidebar({ tenantSlug, tenantName, primaryColor }: TenantSidebarProps) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const { isCollapsed, toggleCollapsed, isMobileOpen, closeMobile } = useSidebar();
   const [openSubMenus, setOpenSubMenus] = useState<Record<string, boolean>>({
     Students: true,
@@ -93,6 +97,7 @@ export function TenantSidebar({ tenantSlug, tenantName, primaryColor }: TenantSi
     'Academic Operations': true,
     Examinations: true,
     Communication: true,
+    'Website CMS': true,
   });
 
   const basePath = '/admin';
@@ -322,6 +327,25 @@ export function TenantSidebar({ tenantSlug, tenantName, primaryColor }: TenantSi
       ],
     },
     {
+      label: 'Website CMS',
+      items: [],
+      subSections: [
+        {
+          label: 'Website CMS',
+          icon: Globe,
+          items: [
+            { label: 'Pages', href: `${basePath}/website`, icon: FileText, exact: true },
+            { label: 'Media Library', href: `${basePath}/website?tab=media`, icon: ImageIcon },
+            { label: 'News & Events Manager', href: `${basePath}/website?tab=news-manager`, icon: Newspaper },
+            { label: 'Admissions Portal', href: `${basePath}/website?tab=admissions-portal`, icon: UserPlus },
+            { label: 'Navigation & Menus', href: `${basePath}/website?tab=navigation`, icon: LayoutGrid },
+            { label: 'SEO & Analytics', href: `${basePath}/website?tab=seo`, icon: TrendingUp },
+            { label: 'System Settings', href: `${basePath}/website?tab=settings`, icon: Settings },
+          ],
+        },
+      ],
+    },
+    {
       label: 'Administration',
       items: [
         { label: 'Users & Roles', href: `${basePath}/users-roles`, icon: UsersRound },
@@ -339,8 +363,22 @@ export function TenantSidebar({ tenantSlug, tenantName, primaryColor }: TenantSi
     },
   ];
 
-  const isActive = (href: string, exact = false) =>
-    exact ? pathname === href : pathname === href || pathname.startsWith(href + '/');
+  const currentTab = searchParams.get('tab');
+  const isActive = (href: string, exact = false) => {
+    const [hrefPath, hrefQuery] = href.split('?');
+    const pathMatch = exact
+      ? pathname === hrefPath
+      : pathname === hrefPath || pathname.startsWith(hrefPath + '/');
+    if (!pathMatch) return false;
+    if (hrefQuery) {
+      const targetTab = new URLSearchParams(hrefQuery).get('tab');
+      return targetTab ? currentTab === targetTab : true;
+    }
+    if (hrefPath === `${basePath}/website` || hrefPath === `/${tenantSlug}${basePath}/website`) {
+      return !currentTab || currentTab === 'overview' || currentTab === 'pages';
+    }
+    return true;
+  };
 
   const accentStyle = primaryColor
     ? ({ '--tenant-accent': primaryColor } as React.CSSProperties)

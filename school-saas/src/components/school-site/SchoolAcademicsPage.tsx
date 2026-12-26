@@ -19,6 +19,10 @@ import type {
   PublicCalendarEvent,
   PublicTenant,
 } from '@/lib/public-tenant';
+import {
+  safeCmsImageUrl,
+  type SchoolWebsiteConfig,
+} from '@/lib/types/school-website-cms';
 import { tenantPath } from '@/lib/tenant-url';
 import { SchoolSiteChrome } from './SchoolSiteChrome';
 import {
@@ -31,6 +35,7 @@ interface SchoolAcademicsPageProps {
   tenant: PublicTenant;
   calendarEvents: PublicCalendarEvent[];
   departments: PublicAcademicDepartment[];
+  websiteConfig?: SchoolWebsiteConfig | null;
 }
 
 interface AcademicPathway {
@@ -237,7 +242,9 @@ export function SchoolAcademicsPage({
   tenant,
   calendarEvents,
   departments,
+  websiteConfig,
 }: SchoolAcademicsPageProps) {
+  const cmsAcademics = websiteConfig?.academics;
   const schoolName = tenant.name || 'Greenwood High School';
   const shortName = getSchoolShortName(schoolName);
   const schoolLocation =
@@ -247,8 +254,8 @@ export function SchoolAcademicsPage({
   const homeHref = tenantPath(tenant.slug, '/');
   const applyHref = tenantPath(tenant.slug, '/apply');
 
-  const pathways: AcademicPathway[] = useMemo(
-    () => [
+  const pathways: AcademicPathway[] = useMemo(() => {
+    const defaults: AcademicPathway[] = [
       {
         key: 'junior',
         tabLabel: 'Junior Secondary',
@@ -322,9 +329,34 @@ export function SchoolAcademicsPage({
           'Geography',
         ],
       },
-    ],
-    [schoolName, shortName]
-  );
+    ];
+    if (cmsAcademics?.pathways && cmsAcademics.pathways.length > 0) {
+      return defaults.map((def) => {
+        const override = cmsAcademics.pathways.find((p) => p.key === def.key);
+        if (!override) return def;
+        return {
+          ...def,
+          tabLabel: override.tabLabel || def.tabLabel,
+          stageLabel: override.stageLabel || def.stageLabel,
+          title: override.title || def.title,
+          summary: override.summary || def.summary,
+          image: safeCmsImageUrl(override.image, def.image),
+          imageAlt: override.imageAlt || def.imageAlt,
+          focusAreas:
+            Array.isArray(override.focusAreas) && override.focusAreas.length > 0
+              ? override.focusAreas
+              : def.focusAreas,
+          assessment: override.assessment || def.assessment,
+          coreSubjects:
+            Array.isArray(override.coreSubjects) &&
+            override.coreSubjects.length > 0
+              ? override.coreSubjects
+              : def.coreSubjects,
+        };
+      });
+    }
+    return defaults;
+  }, [schoolName, shortName, cmsAcademics]);
 
   const [activePathwayKey, setActivePathwayKey] =
     useState<AcademicPathway['key']>('junior');
@@ -429,11 +461,16 @@ export function SchoolAcademicsPage({
 
   const activePathway =
     pathways.find((p) => p.key === activePathwayKey) || pathways[0];
+  const heroImage = safeCmsImageUrl(
+    cmsAcademics?.heroImage,
+    '/hero/classroom.jpg'
+  );
 
   return (
     <SchoolSiteChrome
       tenant={tenant}
       calendarEvents={calendarEvents}
+      websiteConfig={websiteConfig}
       activeNav="academics"
     >
       {({ openCalendarModal, openContactModal }) => (
@@ -442,7 +479,7 @@ export function SchoolAcademicsPage({
             {/* ── 1. Academics Hero Banner ─────────────────────────────────── */}
             <section className="relative overflow-hidden bg-[#0A224E] min-h-[240px] sm:min-h-[300px] flex items-center">
               <img
-                src="/hero/classroom.jpg"
+                src={heroImage}
                 alt={`Classroom instruction at ${schoolName}`}
                 referrerPolicy="no-referrer"
                 className="absolute right-0 top-0 h-full w-full lg:w-[72%] object-cover object-center"
@@ -466,15 +503,16 @@ export function SchoolAcademicsPage({
               <div className="relative z-10 w-full px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 py-10 sm:py-14">
                 <div className="max-w-2xl">
                   <p className="font-school-serif text-[13.5px] sm:text-[15px] font-bold tracking-wide text-[#F5B82E]">
-                    Academics
+                    {cmsAcademics?.heroKicker || 'Academics'}
                   </p>
                   <h1 className="font-school-serif mt-2 text-[28px] sm:text-[40px] lg:text-[46px] font-bold leading-[1.12] tracking-tight text-white [text-wrap:balance]">
-                    Curriculum, Departments &amp; Academic Excellence
+                    {cmsAcademics?.heroTitle || (
+                      <>Curriculum, Departments &amp; Academic Excellence</>
+                    )}
                   </h1>
                   <p className="mt-3 max-w-xl text-[14.5px] sm:text-[17px] leading-relaxed text-slate-100/95">
-                    Rigorous teaching, practical laboratories, and structured
-                    mentorship preparing learners in {schoolLocation} for
-                    national examinations and lifelong achievement.
+                    {cmsAcademics?.heroSubtitle ||
+                      `Rigorous teaching, practical laboratories, and structured mentorship preparing learners in ${schoolLocation} for national examinations and lifelong achievement.`}
                   </p>
 
                   <nav
@@ -699,61 +737,92 @@ export function SchoolAcademicsPage({
 
                 <div className="lg:col-span-7 flex flex-col justify-center">
                   <h2 className="font-school-serif text-[25px] sm:text-[28px] font-bold text-[#0A224E] leading-tight">
-                    How We Support Every Learner
+                    {cmsAcademics?.supportHeading ||
+                      'How We Support Every Learner'}
                   </h2>
                   <div className="mt-2 h-[3px] w-14 bg-[#F5B82E]" />
                   <p className="mt-3 max-w-2xl text-[14.5px] leading-relaxed text-slate-600">
-                    Strong examination outcomes come from disciplined daily
-                    routines, attentive faculty feedback, and timely academic
-                    guidance.
+                    {cmsAcademics?.supportSubtitle ||
+                      'Strong examination outcomes come from disciplined daily routines, attentive faculty feedback, and timely academic guidance.'}
                   </p>
 
-                  <div className="mt-7 grid grid-cols-1 sm:grid-cols-2 gap-6">
-                    <div className="border-t border-slate-200 pt-4">
-                      <BookOpen className="h-5 w-5 text-[#0A224E]" />
-                      <h3 className="font-school-serif mt-2.5 text-[17px] font-bold text-[#0A224E]">
-                        Structured Lesson Planning
-                      </h3>
-                      <p className="mt-1.5 text-[13.5px] leading-relaxed text-slate-600">
-                        Syllabi are paced across each term so learners master
-                        foundations before advancing into examination revision.
-                      </p>
+                  {cmsAcademics?.supportItems &&
+                  cmsAcademics.supportItems.length > 0 ? (
+                    <div className="mt-7 grid grid-cols-1 sm:grid-cols-2 gap-6">
+                      {cmsAcademics.supportItems.map((item, idx) => {
+                        const Icons = [
+                          BookOpen,
+                          FlaskConical,
+                          GraduationCap,
+                          Users,
+                        ];
+                        const Icon = Icons[idx % Icons.length];
+                        return (
+                          <div
+                            key={item.id || idx}
+                            className="border-t border-slate-200 pt-4"
+                          >
+                            <Icon className="h-5 w-5 text-[#0A224E]" />
+                            <h3 className="font-school-serif mt-2.5 text-[17px] font-bold text-[#0A224E]">
+                              {item.title}
+                            </h3>
+                            <p className="mt-1.5 text-[13.5px] leading-relaxed text-slate-600">
+                              {item.description}
+                            </p>
+                          </div>
+                        );
+                      })}
                     </div>
+                  ) : (
+                    <div className="mt-7 grid grid-cols-1 sm:grid-cols-2 gap-6">
+                      <div className="border-t border-slate-200 pt-4">
+                        <BookOpen className="h-5 w-5 text-[#0A224E]" />
+                        <h3 className="font-school-serif mt-2.5 text-[17px] font-bold text-[#0A224E]">
+                          Structured Lesson Planning
+                        </h3>
+                        <p className="mt-1.5 text-[13.5px] leading-relaxed text-slate-600">
+                          Syllabi are paced across each term so learners master
+                          foundations before advancing into examination revision.
+                        </p>
+                      </div>
 
-                    <div className="border-t border-slate-200 pt-4">
-                      <FlaskConical className="h-5 w-5 text-[#0A224E]" />
-                      <h3 className="font-school-serif mt-2.5 text-[17px] font-bold text-[#0A224E]">
-                        Practical &amp; Digital Fluency
-                      </h3>
-                      <p className="mt-1.5 text-[13.5px] leading-relaxed text-slate-600">
-                        Science practicals and guided ICT sessions connect
-                        classroom theory to real investigation and computing
-                        skills.
-                      </p>
-                    </div>
+                      <div className="border-t border-slate-200 pt-4">
+                        <FlaskConical className="h-5 w-5 text-[#0A224E]" />
+                        <h3 className="font-school-serif mt-2.5 text-[17px] font-bold text-[#0A224E]">
+                          Practical &amp; Digital Fluency
+                        </h3>
+                        <p className="mt-1.5 text-[13.5px] leading-relaxed text-slate-600">
+                          Science practicals and guided ICT sessions connect
+                          classroom theory to real investigation and computing
+                          skills.
+                        </p>
+                      </div>
 
-                    <div className="border-t border-slate-200 pt-4">
-                      <GraduationCap className="h-5 w-5 text-[#0A224E]" />
-                      <h3 className="font-school-serif mt-2.5 text-[17px] font-bold text-[#0A224E]">
-                        Assessment &amp; Reporting
-                      </h3>
-                      <p className="mt-1.5 text-[13.5px] leading-relaxed text-slate-600">
-                        Continuous classwork, mock examinations, and clear
-                        report cards keep families informed throughout the year.
-                      </p>
-                    </div>
+                      <div className="border-t border-slate-200 pt-4">
+                        <GraduationCap className="h-5 w-5 text-[#0A224E]" />
+                        <h3 className="font-school-serif mt-2.5 text-[17px] font-bold text-[#0A224E]">
+                          Assessment &amp; Reporting
+                        </h3>
+                        <p className="mt-1.5 text-[13.5px] leading-relaxed text-slate-600">
+                          Continuous classwork, mock examinations, and clear
+                          report cards keep families informed throughout the
+                          year.
+                        </p>
+                      </div>
 
-                    <div className="border-t border-slate-200 pt-4">
-                      <Users className="h-5 w-5 text-[#0A224E]" />
-                      <h3 className="font-school-serif mt-2.5 text-[17px] font-bold text-[#0A224E]">
-                        Tutoring &amp; Co-Curricular Life
-                      </h3>
-                      <p className="mt-1.5 text-[13.5px] leading-relaxed text-slate-600">
-                        After-school study support, debate societies, science
-                        clubs, and athletics reinforce confidence and teamwork.
-                      </p>
+                      <div className="border-t border-slate-200 pt-4">
+                        <Users className="h-5 w-5 text-[#0A224E]" />
+                        <h3 className="font-school-serif mt-2.5 text-[17px] font-bold text-[#0A224E]">
+                          Tutoring &amp; Co-Curricular Life
+                        </h3>
+                        <p className="mt-1.5 text-[13.5px] leading-relaxed text-slate-600">
+                          After-school study support, debate societies, science
+                          clubs, and athletics reinforce confidence and
+                          teamwork.
+                        </p>
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
               </div>
             </section>

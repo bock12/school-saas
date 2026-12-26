@@ -12,12 +12,17 @@ import {
   X,
 } from 'lucide-react';
 import type { PublicCalendarEvent, PublicTenant } from '@/lib/public-tenant';
+import {
+  safeCmsImageUrl,
+  type SchoolWebsiteConfig,
+} from '@/lib/types/school-website-cms';
 import { tenantPath } from '@/lib/tenant-url';
 import { SchoolSiteChrome } from './SchoolSiteChrome';
 
 interface SchoolAboutPageProps {
   tenant: PublicTenant;
   calendarEvents: PublicCalendarEvent[];
+  websiteConfig?: SchoolWebsiteConfig | null;
 }
 
 interface LeadershipMember {
@@ -34,7 +39,9 @@ interface LeadershipMember {
 export function SchoolAboutPage({
   tenant,
   calendarEvents,
+  websiteConfig,
 }: SchoolAboutPageProps) {
+  const cmsAbout = websiteConfig?.about;
   const schoolName = tenant.name || 'Greenwood High School';
   const schoolLocation =
     [tenant.city, tenant.country].filter(Boolean).join(', ') ||
@@ -58,7 +65,7 @@ export function SchoolAboutPage({
     return () => document.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const leadershipTeam: LeadershipMember[] = [
+  const defaultLeadershipTeam: LeadershipMember[] = [
     {
       id: 'samuel-davies',
       name: 'Dr. Samuel K. Davies',
@@ -113,11 +120,31 @@ export function SchoolAboutPage({
       ],
     },
   ];
+  const leadershipTeam: LeadershipMember[] =
+    cmsAbout?.leadership && cmsAbout.leadership.length > 0
+      ? cmsAbout.leadership.map((member) => ({
+          ...member,
+          photo: member.photo
+            ? safeCmsImageUrl(member.photo, '')
+            : undefined,
+        }))
+      : defaultLeadershipTeam;
+
+  const heroImage = safeCmsImageUrl(cmsAbout?.heroImage, '/hero/campus.jpg');
+  const principalPhoto = safeCmsImageUrl(
+    cmsAbout?.principalPhoto,
+    '/school-site/principal.jpg'
+  );
+  const historyImage = safeCmsImageUrl(
+    cmsAbout?.historyImage,
+    '/school-site/campus-grounds.jpg'
+  );
 
   return (
     <SchoolSiteChrome
       tenant={tenant}
       calendarEvents={calendarEvents}
+      websiteConfig={websiteConfig}
       activeNav="about"
     >
       {({ openContactModal }) => (
@@ -126,7 +153,7 @@ export function SchoolAboutPage({
             {/* ── 1. About Us Hero Banner ──────────────────────────────────── */}
             <section className="relative overflow-hidden bg-[#0A224E] min-h-[240px] sm:min-h-[300px] flex items-center">
               <img
-                src="/hero/campus.jpg"
+                src={heroImage}
                 alt={`${schoolName} campus`}
                 referrerPolicy="no-referrer"
                 className="absolute right-0 top-0 h-full w-full lg:w-[72%] object-cover object-center"
@@ -150,14 +177,16 @@ export function SchoolAboutPage({
               <div className="relative z-10 w-full px-4 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 py-10 sm:py-14">
                 <div className="max-w-2xl">
                   <p className="font-school-serif text-[13.5px] sm:text-[15px] font-bold tracking-wide text-[#F5B82E]">
-                    About Us
+                    {cmsAbout?.heroKicker || 'About Us'}
                   </p>
                   <h1 className="font-school-serif mt-2 text-[28px] sm:text-[40px] lg:text-[46px] font-bold leading-[1.12] tracking-tight text-white">
-                    Our History, Mission &amp; Values
+                    {cmsAbout?.heroTitle || (
+                      <>Our History, Mission &amp; Values</>
+                    )}
                   </h1>
                   <p className="mt-3 max-w-xl text-[14.5px] sm:text-[17px] leading-relaxed text-slate-100/95">
-                    Inspiring excellence, nurturing character, and educating
-                    leaders in {heroRegion} since 1994.
+                    {cmsAbout?.heroSubtitle ||
+                      `Inspiring excellence, nurturing character, and educating leaders in ${heroRegion} since 1994.`}
                   </p>
 
                   <nav
@@ -187,7 +216,7 @@ export function SchoolAboutPage({
                   <div className="grid grid-cols-1 sm:grid-cols-[190px_1fr] xl:grid-cols-[210px_1fr] gap-5 sm:gap-6 items-start">
                     <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100 shadow-xs aspect-[4/4.4] w-full max-w-[200px] sm:max-w-none">
                       <img
-                        src="/school-site/principal.jpg"
+                        src={principalPhoto}
                         alt={`Principal of ${schoolName}`}
                         referrerPolicy="no-referrer"
                         className="h-full w-full object-cover object-[50%_18%] scale-[1.12]"
@@ -196,15 +225,18 @@ export function SchoolAboutPage({
 
                     <div className="pt-1">
                       <h2 className="font-school-serif text-[23px] sm:text-[27px] font-bold text-[#0A224E] leading-tight">
-                        Welcome from the Principal
+                        {cmsAbout?.principalHeading ||
+                          'Welcome from the Principal'}
                       </h2>
                       <div className="mt-2.5 h-[3px] w-14 bg-[#F5B82E]" />
 
                       <div className="mt-4 sm:mt-5">
                         <p className="font-school-serif italic font-bold text-[15px] text-[#0A224E]">
-                          Dr. Samuel K. Davies
+                          {cmsAbout?.principalName || 'Dr. Samuel K. Davies'}
                         </p>
-                        <p className="text-[13px] text-slate-600">Principal</p>
+                        <p className="text-[13px] text-slate-600">
+                          {cmsAbout?.principalRole || 'Principal'}
+                        </p>
                       </div>
                     </div>
                   </div>
@@ -215,25 +247,39 @@ export function SchoolAboutPage({
                     Principal&apos;s Welcome
                   </h2>
                   <div className="mt-4 space-y-3.5 text-[14.5px] leading-[1.72] text-slate-600">
-                    <p>
-                      Welcome to {schoolName}. Since our founding, we have
-                      committed ourselves to fostering academic excellence,
-                      moral integrity, and social responsibility. Our students
-                      are empowered to explore their potential, embrace diverse
-                      perspectives, and grow into thoughtful leaders who remain
-                      deeply rooted in our community.
-                    </p>
-                    <p>
-                      I invite you to discover what makes {schoolName} a
-                      remarkable place to learn, grow, and achieve.
-                    </p>
+                    {cmsAbout?.principalParagraphs &&
+                    cmsAbout.principalParagraphs.length > 0 ? (
+                      cmsAbout.principalParagraphs.map((para, idx) => (
+                        <p key={`p-para-${idx}`}>{para}</p>
+                      ))
+                    ) : (
+                      <>
+                        <p>
+                          Welcome to {schoolName}. Since our founding, we have
+                          committed ourselves to fostering academic excellence,
+                          moral integrity, and social responsibility. Our
+                          students are empowered to explore their potential,
+                          embrace diverse perspectives, and grow into thoughtful
+                          leaders who remain deeply rooted in our community.
+                        </p>
+                        <p>
+                          I invite you to discover what makes {schoolName} a
+                          remarkable place to learn, grow, and achieve.
+                        </p>
+                      </>
+                    )}
                   </div>
 
                   <div className="mt-5">
                     <p className="font-school-serif italic text-[20px] font-semibold text-[#0A224E] tracking-tight">
-                      Samuel K. Davies
+                      {(cmsAbout?.principalName || 'Samuel K. Davies').replace(
+                        /^Dr\.\s*/i,
+                        ''
+                      )}
                     </p>
-                    <p className="text-[12.5px] text-slate-500">Principal</p>
+                    <p className="text-[12.5px] text-slate-500">
+                      {cmsAbout?.principalRole || 'Principal'}
+                    </p>
                   </div>
                 </div>
               </div>
@@ -254,13 +300,12 @@ export function SchoolAboutPage({
                   <div className="flex items-center gap-2.5 text-[#0A224E]">
                     <Target className="h-5 w-5 shrink-0 text-[#0A224E]" />
                     <h3 className="font-school-serif text-[18px] font-bold">
-                      Our Mission
+                      {cmsAbout?.missionTitle || 'Our Mission'}
                     </h3>
                   </div>
                   <p className="mt-3 text-[13.5px] leading-[1.68] text-slate-600">
-                    To provide a rigorous, holistic education that nurtures
-                    intellectual curiosity, critical thinking, and character in
-                    a safe and supportive learning environment.
+                    {cmsAbout?.missionText ||
+                      'To provide a rigorous, holistic education that nurtures intellectual curiosity, critical thinking, and character in a safe and supportive learning environment.'}
                   </p>
                 </div>
 
@@ -268,13 +313,12 @@ export function SchoolAboutPage({
                   <div className="flex items-center gap-2.5 text-[#0A224E]">
                     <Eye className="h-5 w-5 shrink-0 text-[#0A224E]" />
                     <h3 className="font-school-serif text-[18px] font-bold">
-                      Our Vision
+                      {cmsAbout?.visionTitle || 'Our Vision'}
                     </h3>
                   </div>
                   <p className="mt-3 text-[13.5px] leading-[1.68] text-slate-600">
-                    To be a premier institution of learning in {visionRegion},
-                    recognized for academic excellence, moral leadership, and
-                    meaningful community impact.
+                    {cmsAbout?.visionText ||
+                      `To be a premier institution of learning in ${visionRegion}, recognized for academic excellence, moral leadership, and meaningful community impact.`}
                   </p>
                 </div>
 
@@ -282,15 +326,21 @@ export function SchoolAboutPage({
                   <div className="flex items-center gap-2.5 text-[#0A224E]">
                     <Star className="h-5 w-5 shrink-0 fill-[#0A224E] text-[#0A224E]" />
                     <h3 className="font-school-serif text-[18px] font-bold">
-                      Our Core Values
+                      {cmsAbout?.valuesTitle || 'Our Core Values'}
                     </h3>
                   </div>
                   <p className="mt-3 text-[13.5px] leading-[1.68] text-slate-600">
-                    <span className="font-semibold text-[#0A224E]">
-                      Excellence, Integrity, Discipline, Service.
-                    </span>{' '}
-                    Empowering every learner to contribute meaningfully to
-                    society.
+                    {cmsAbout?.valuesText ? (
+                      cmsAbout.valuesText
+                    ) : (
+                      <>
+                        <span className="font-semibold text-[#0A224E]">
+                          Excellence, Integrity, Discipline, Service.
+                        </span>{' '}
+                        Empowering every learner to contribute meaningfully to
+                        society.
+                      </>
+                    )}
                   </p>
                 </div>
               </div>
@@ -304,32 +354,44 @@ export function SchoolAboutPage({
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
                 <div className="lg:col-span-6">
                   <h2 className="font-school-serif text-[25px] sm:text-[28px] font-bold text-[#0A224E] leading-tight">
-                    Our History &amp; Heritage
+                    {cmsAbout?.historyHeading || (
+                      <>Our History &amp; Heritage</>
+                    )}
                   </h2>
                   <div className="mt-2 h-[3px] w-14 bg-[#F5B82E]" />
 
                   <div className="mt-6 space-y-4 text-[14.5px] leading-[1.72] text-slate-600">
-                    <p>
-                      Founded in {schoolLocation} in 1994, {schoolName} traces
-                      its roots to educators and civic leaders dedicated to
-                      building a disciplined, value-centered secondary school
-                      open to ambitious students from every neighborhood.
-                    </p>
-                    <p>
-                      Over three decades, our journey grew from a modest
-                      founding campus into a respected institution equipped with
-                      modern science laboratories, digital learning suites,
-                      dedicated athletics grounds, and a proud alumni network
-                      serving across medicine, engineering, law, education, and
-                      public leadership.
-                    </p>
+                    {cmsAbout?.historyParagraphs &&
+                    cmsAbout.historyParagraphs.length > 0 ? (
+                      cmsAbout.historyParagraphs.map((para, idx) => (
+                        <p key={`h-para-${idx}`}>{para}</p>
+                      ))
+                    ) : (
+                      <>
+                        <p>
+                          Founded in {schoolLocation} in 1994, {schoolName}{' '}
+                          traces its roots to educators and civic leaders
+                          dedicated to building a disciplined, value-centered
+                          secondary school open to ambitious students from every
+                          neighborhood.
+                        </p>
+                        <p>
+                          Over three decades, our journey grew from a modest
+                          founding campus into a respected institution equipped
+                          with modern science laboratories, digital learning
+                          suites, dedicated athletics grounds, and a proud
+                          alumni network serving across medicine, engineering,
+                          law, education, and public leadership.
+                        </p>
+                      </>
+                    )}
                   </div>
                 </div>
 
                 <div className="lg:col-span-6">
                   <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-100 shadow-xs aspect-[16/9.5]">
                     <img
-                      src="/school-site/campus-grounds.jpg"
+                      src={historyImage}
                       alt={`Students and faculty on the grounds of ${schoolName}`}
                       referrerPolicy="no-referrer"
                       className="h-full w-full object-cover object-center"
@@ -415,11 +477,11 @@ export function SchoolAboutPage({
 
                 <div className="relative z-10 px-5 py-8 sm:px-10 sm:py-10 max-w-xl">
                   <h2 className="font-school-serif text-[26px] sm:text-[34px] font-bold text-white leading-tight">
-                    Join Our Community
+                    {cmsAbout?.ctaTitle || 'Join Our Community'}
                   </h2>
                   <p className="mt-1.5 text-[14.5px] sm:text-[16px] text-slate-100">
-                    Discover how {schoolName} can help shape your child&apos;s
-                    future.
+                    {cmsAbout?.ctaSubtitle ||
+                      `Discover how ${schoolName} can help shape your child’s future.`}
                   </p>
                   <div className="mt-5 flex flex-wrap items-center gap-3 sm:gap-3.5">
                     <Link

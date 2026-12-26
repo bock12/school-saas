@@ -20,6 +20,10 @@ import {
   X,
 } from 'lucide-react';
 import type { PublicCalendarEvent, PublicTenant } from '@/lib/public-tenant';
+import {
+  isSafeCmsLinkUrl,
+  type SchoolWebsiteConfig,
+} from '@/lib/types/school-website-cms';
 import { tenantPath } from '@/lib/tenant-url';
 import { submitSchoolInquiry } from '@/app/actions/school-public';
 import { SchoolCrestLogo } from './SchoolCrestLogo';
@@ -33,6 +37,7 @@ export interface SchoolSiteChromeControls {
 interface SchoolSiteChromeProps {
   tenant: PublicTenant;
   calendarEvents: PublicCalendarEvent[];
+  websiteConfig?: SchoolWebsiteConfig | null;
   activeNav:
     | 'home'
     | 'about'
@@ -49,21 +54,55 @@ interface SchoolSiteChromeProps {
 export function SchoolSiteChrome({
   tenant,
   calendarEvents,
+  websiteConfig,
   activeNav,
   onPrincipalWelcome,
   onDiscoverSelect,
   children,
 }: SchoolSiteChromeProps) {
+  const general = websiteConfig?.general;
   const schoolName = tenant.name || 'Greenwood High School';
   const schoolLocation =
     [tenant.city, tenant.country].filter(Boolean).join(', ') ||
     'Freetown, Sierra Leone';
-  const schoolPhone = tenant.contact_phone || '+232 76 123 456';
+  const schoolPhone =
+    general?.phone?.trim() || tenant.contact_phone || '+232 76 123 456';
   const schoolEmail =
-    tenant.contact_email || `info@${tenant.slug.toLowerCase()}.sl`;
+    general?.email?.trim() ||
+    tenant.contact_email ||
+    `info@${tenant.slug.toLowerCase()}.sl`;
   const schoolAddress =
+    general?.address?.trim() ||
     [tenant.address, tenant.city, tenant.country].filter(Boolean).join(', ') ||
     `12 Education Drive, ${schoolLocation}`;
+  const ctaLabel = general?.ctaLabel?.trim() || 'Apply Now';
+  const footerTagline =
+    general?.tagline?.trim() || 'Educating Today. Empowering Tomorrow.';
+  const announcementText =
+    general?.announcementEnabled && general?.announcementBanner?.trim()
+      ? general.announcementBanner.trim()
+      : null;
+  const cmsFooterItems = useMemo(() => {
+    const menu = websiteConfig?.navigation?.menus?.find(
+      (m) => m.location === 'footer'
+    );
+    if (!menu || !Array.isArray(menu.items) || menu.items.length === 0) {
+      return [];
+    }
+    return menu.items.filter((item) => item.label?.trim() && isSafeCmsLinkUrl(item.href));
+  }, [websiteConfig]);
+  const safeFacebookUrl =
+    general?.facebookUrl && isSafeCmsLinkUrl(general.facebookUrl)
+      ? general.facebookUrl.trim()
+      : null;
+  const safeYoutubeUrl =
+    general?.youtubeUrl && isSafeCmsLinkUrl(general.youtubeUrl)
+      ? general.youtubeUrl.trim()
+      : null;
+  const safeLinkedinUrl =
+    general?.linkedinUrl && isSafeCmsLinkUrl(general.linkedinUrl)
+      ? general.linkedinUrl.trim()
+      : null;
 
   const [openDropdown, setOpenDropdown] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -372,6 +411,13 @@ export function SchoolSiteChrome({
       id="top"
       className="font-school-sans min-h-screen bg-white text-[#1E293B] antialiased selection:bg-[#F5B82E]/30 selection:text-[#0A224E]"
     >
+      {announcementText && (
+        <div className="bg-[#F5B82E] text-[#0A224E]">
+          <div className="w-full px-4 sm:px-8 lg:px-10 xl:px-16 2xl:px-20 py-2 text-center text-[12.5px] font-semibold">
+            {announcementText}
+          </div>
+        </div>
+      )}
       {/* ── Top Utility Bar (#0A224E) ───────────────────────────────────────── */}
       <div className="bg-[#0A224E] text-white border-b border-[#16366B]">
         <div className="flex min-h-10 py-1.5 w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 sm:px-8 lg:px-10 xl:px-16 2xl:px-20 text-[11.5px] sm:text-[12.5px]">
@@ -560,7 +606,7 @@ export function SchoolSiteChrome({
               href={applyHref}
               className="hidden sm:inline-flex items-center justify-center rounded-full bg-[#F5B82E] hover:bg-[#E5A71E] px-4 lg:px-5 xl:px-6 min-h-[40px] py-2 text-[13px] xl:text-[14px] font-bold text-[#0A224E] shadow-xs transition-colors whitespace-nowrap shrink-0"
             >
-              Apply Now
+              {ctaLabel}
             </Link>
             <button
               type="button"
@@ -700,7 +746,7 @@ export function SchoolSiteChrome({
                 onClick={() => setMobileMenuOpen(false)}
                 className="inline-flex min-h-[44px] items-center justify-center rounded-full bg-[#F5B82E] hover:bg-[#E5A71E] px-5 py-2.5 text-sm font-bold text-[#0A224E]"
               >
-                Apply Now
+                {ctaLabel}
               </Link>
               <Link
                 href={statusHref}
@@ -776,42 +822,71 @@ export function SchoolSiteChrome({
                 Quick Links
               </h3>
               <div className="grid grid-cols-2 gap-x-6 gap-y-2.5 text-[13px] text-slate-200">
-                <Link
-                  href={aboutHref}
-                  className="py-0.5 hover:text-[#F5B82E] transition-colors"
-                >
-                  About Us
-                </Link>
-                <Link
-                  href={newsHref}
-                  className="py-0.5 hover:text-[#F5B82E] transition-colors"
-                >
-                  News &amp; Events
-                </Link>
-                <Link
-                  href={academicsHref}
-                  className="py-0.5 hover:text-[#F5B82E] transition-colors"
-                >
-                  Academics
-                </Link>
-                <Link
-                  href={contactHref}
-                  className="py-0.5 hover:text-[#F5B82E] transition-colors"
-                >
-                  Contact
-                </Link>
-                <Link
-                  href={admissionsHref}
-                  className="py-0.5 hover:text-[#F5B82E] transition-colors"
-                >
-                  Admissions
-                </Link>
-                <Link
-                  href={tenantPath(tenant.slug, '/login?portal=parent')}
-                  className="py-0.5 hover:text-[#F5B82E] transition-colors"
-                >
-                  Parent Portal
-                </Link>
+                {cmsFooterItems.length > 0 ? (
+                  cmsFooterItems.map((item) => {
+                    const resolvedHref = item.href.startsWith('/')
+                      ? tenantPath(tenant.slug, item.href)
+                      : item.href;
+                    return item.openInNewTab ? (
+                      <a
+                        key={item.id}
+                        href={resolvedHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="py-0.5 hover:text-[#F5B82E] transition-colors"
+                      >
+                        {item.label}
+                      </a>
+                    ) : (
+                      <Link
+                        key={item.id}
+                        href={resolvedHref}
+                        className="py-0.5 hover:text-[#F5B82E] transition-colors"
+                      >
+                        {item.label}
+                      </Link>
+                    );
+                  })
+                ) : (
+                  <>
+                    <Link
+                      href={aboutHref}
+                      className="py-0.5 hover:text-[#F5B82E] transition-colors"
+                    >
+                      About Us
+                    </Link>
+                    <Link
+                      href={newsHref}
+                      className="py-0.5 hover:text-[#F5B82E] transition-colors"
+                    >
+                      News &amp; Events
+                    </Link>
+                    <Link
+                      href={academicsHref}
+                      className="py-0.5 hover:text-[#F5B82E] transition-colors"
+                    >
+                      Academics
+                    </Link>
+                    <Link
+                      href={contactHref}
+                      className="py-0.5 hover:text-[#F5B82E] transition-colors"
+                    >
+                      Contact
+                    </Link>
+                    <Link
+                      href={admissionsHref}
+                      className="py-0.5 hover:text-[#F5B82E] transition-colors"
+                    >
+                      Admissions
+                    </Link>
+                    <Link
+                      href={tenantPath(tenant.slug, '/login?portal=parent')}
+                      className="py-0.5 hover:text-[#F5B82E] transition-colors"
+                    >
+                      Parent Portal
+                    </Link>
+                  </>
+                )}
               </div>
             </div>
 
@@ -821,35 +896,77 @@ export function SchoolSiteChrome({
                   Follow Us
                 </h3>
                 <div className="flex items-center gap-2.5">
-                  <button
-                    type="button"
-                    aria-label="Contact school via social or inquiry"
-                    onClick={() => openContactModal()}
-                    className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#0A224E] hover:bg-[#F5B82E] transition-colors cursor-pointer"
-                  >
-                    <svg viewBox="0 0 24 24" className="h-4 w-4 fill-current">
-                      <path d="M13.5 22v-8h2.7l.4-3h-3.1V9.1c0-.9.3-1.5 1.6-1.5h1.7V4.9c-.3 0-1.3-.1-2.4-.1-2.4 0-4 1.5-4 4.1V11H8v3h2.4v8h3.1z" />
-                    </svg>
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="View school media & highlights"
-                    onClick={() => scrollToSection('news', `${homeHref}#news`)}
-                    className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#0A224E] hover:bg-[#F5B82E] transition-colors cursor-pointer"
-                  >
-                    <svg viewBox="0 0 24 24" className="h-4 w-4 fill-current">
-                      <path d="M21.6 7.2a2.7 2.7 0 0 0-1.9-1.9C18 4.8 12 4.8 12 4.8s-6 0-7.7.5a2.7 2.7 0 0 0-1.9 1.9C2 8.9 2 12 2 12s0 3.1.4 4.8a2.7 2.7 0 0 0 1.9 1.9c1.7.5 7.7.5 7.7.5s6 0 7.7-.5a2.7 2.7 0 0 0 1.9-1.9c.4-1.7.4-4.8.4-4.8s0-3.1-.4-4.8zM10 15.2V8.8L15.5 12 10 15.2z" />
-                    </svg>
-                  </button>
-                  <Link
-                    href={academicsHref}
-                    aria-label="View academics"
-                    className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#0A224E] hover:bg-[#F5B82E] transition-colors"
-                  >
-                    <svg viewBox="0 0 24 24" className="h-4 w-4 fill-current">
-                      <path d="M6.9 8.3a1.9 1.9 0 1 1 0-3.8 1.9 1.9 0 0 1 0 3.8zM5.3 9.8h3.2V20H5.3V9.8zm5.3 0h3.1v1.4h.1c.4-.8 1.5-1.7 3.1-1.7 3.3 0 3.9 2.2 3.9 5V20h-3.2v-4.8c0-1.1 0-2.6-1.6-2.6s-1.9 1.2-1.9 2.5V20h-3.2V9.8z" />
-                    </svg>
-                  </Link>
+                  {safeFacebookUrl ? (
+                    <a
+                      href={safeFacebookUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="Follow school on Facebook"
+                      className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#0A224E] hover:bg-[#F5B82E] transition-colors"
+                    >
+                      <svg viewBox="0 0 24 24" className="h-4 w-4 fill-current">
+                        <path d="M13.5 22v-8h2.7l.4-3h-3.1V9.1c0-.9.3-1.5 1.6-1.5h1.7V4.9c-.3 0-1.3-.1-2.4-.1-2.4 0-4 1.5-4 4.1V11H8v3h2.4v8h3.1z" />
+                      </svg>
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      aria-label="Contact school via social or inquiry"
+                      onClick={() => openContactModal()}
+                      className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#0A224E] hover:bg-[#F5B82E] transition-colors cursor-pointer"
+                    >
+                      <svg viewBox="0 0 24 24" className="h-4 w-4 fill-current">
+                        <path d="M13.5 22v-8h2.7l.4-3h-3.1V9.1c0-.9.3-1.5 1.6-1.5h1.7V4.9c-.3 0-1.3-.1-2.4-.1-2.4 0-4 1.5-4 4.1V11H8v3h2.4v8h3.1z" />
+                      </svg>
+                    </button>
+                  )}
+                  {safeYoutubeUrl ? (
+                    <a
+                      href={safeYoutubeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="Watch school videos on YouTube"
+                      className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#0A224E] hover:bg-[#F5B82E] transition-colors"
+                    >
+                      <svg viewBox="0 0 24 24" className="h-4 w-4 fill-current">
+                        <path d="M21.6 7.2a2.7 2.7 0 0 0-1.9-1.9C18 4.8 12 4.8 12 4.8s-6 0-7.7.5a2.7 2.7 0 0 0-1.9 1.9C2 8.9 2 12 2 12s0 3.1.4 4.8a2.7 2.7 0 0 0 1.9 1.9c1.7.5 7.7.5 7.7.5s6 0 7.7-.5a2.7 2.7 0 0 0 1.9-1.9c.4-1.7.4-4.8.4-4.8s0-3.1-.4-4.8zM10 15.2V8.8L15.5 12 10 15.2z" />
+                      </svg>
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      aria-label="View school media & highlights"
+                      onClick={() => scrollToSection('news', `${homeHref}#news`)}
+                      className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#0A224E] hover:bg-[#F5B82E] transition-colors cursor-pointer"
+                    >
+                      <svg viewBox="0 0 24 24" className="h-4 w-4 fill-current">
+                        <path d="M21.6 7.2a2.7 2.7 0 0 0-1.9-1.9C18 4.8 12 4.8 12 4.8s-6 0-7.7.5a2.7 2.7 0 0 0-1.9 1.9C2 8.9 2 12 2 12s0 3.1.4 4.8a2.7 2.7 0 0 0 1.9 1.9c1.7.5 7.7.5 7.7.5s6 0 7.7-.5a2.7 2.7 0 0 0 1.9-1.9c.4-1.7.4-4.8.4-4.8s0-3.1-.4-4.8zM10 15.2V8.8L15.5 12 10 15.2z" />
+                      </svg>
+                    </button>
+                  )}
+                  {safeLinkedinUrl ? (
+                    <a
+                      href={safeLinkedinUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="Follow school on LinkedIn"
+                      className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#0A224E] hover:bg-[#F5B82E] transition-colors"
+                    >
+                      <svg viewBox="0 0 24 24" className="h-4 w-4 fill-current">
+                        <path d="M6.9 8.3a1.9 1.9 0 1 1 0-3.8 1.9 1.9 0 0 1 0 3.8zM5.3 9.8h3.2V20H5.3V9.8zm5.3 0h3.1v1.4h.1c.4-.8 1.5-1.7 3.1-1.7 3.3 0 3.9 2.2 3.9 5V20h-3.2v-4.8c0-1.1 0-2.6-1.6-2.6s-1.9 1.2-1.9 2.5V20h-3.2V9.8z" />
+                      </svg>
+                    </a>
+                  ) : (
+                    <Link
+                      href={academicsHref}
+                      aria-label="View academics"
+                      className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#0A224E] hover:bg-[#F5B82E] transition-colors"
+                    >
+                      <svg viewBox="0 0 24 24" className="h-4 w-4 fill-current">
+                        <path d="M6.9 8.3a1.9 1.9 0 1 1 0-3.8 1.9 1.9 0 0 1 0 3.8zM5.3 9.8h3.2V20H5.3V9.8zm5.3 0h3.1v1.4h.1c.4-.8 1.5-1.7 3.1-1.7 3.3 0 3.9 2.2 3.9 5V20h-3.2v-4.8c0-1.1 0-2.6-1.6-2.6s-1.9 1.2-1.9 2.5V20h-3.2V9.8z" />
+                      </svg>
+                    </Link>
+                  )}
                   <a
                     href={`tel:${schoolPhone.replace(/\s+/g, '')}`}
                     aria-label="Call school admissions office"
@@ -883,7 +1000,7 @@ export function SchoolSiteChrome({
               reserved.
             </p>
             <p className="font-school-serif italic font-semibold text-[#F5B82E]">
-              Educating Today. Empowering Tomorrow.
+              {footerTagline}
             </p>
           </div>
         </div>

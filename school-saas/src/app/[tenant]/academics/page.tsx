@@ -3,6 +3,7 @@ import { BookOpen, FlaskConical, Globe2, Trophy } from 'lucide-react';
 import {
   getPublicAcademicOverview,
   getPublicSchoolCalendarHighlights,
+  getPublicSchoolWebsiteConfig,
   getPublicTenant,
 } from '@/lib/public-tenant';
 import { PublicSiteShell } from '@/components/public-site/public-site-shell';
@@ -19,15 +20,17 @@ export default async function PublicAcademicsPage({
   if (!tenant) return notFound();
 
   if (tenant.type !== 'organization') {
-    const [calendarEvents, departments] = await Promise.all([
+    const [calendarEvents, departments, websiteConfig] = await Promise.all([
       getPublicSchoolCalendarHighlights(tenant.id),
       getPublicAcademicOverview(tenant.id),
+      getPublicSchoolWebsiteConfig(tenant.id),
     ]);
     return (
       <SchoolAcademicsPage
         tenant={tenant}
         calendarEvents={calendarEvents}
         departments={departments}
+        websiteConfig={websiteConfig}
       />
     );
   }
