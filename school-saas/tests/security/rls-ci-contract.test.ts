@@ -1,0 +1,34 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const appRoot = process.cwd();
+const workflow = fs.readFileSync(path.join(appRoot, '..', '.github/workflows/node.js.yml'), 'utf8');
+const rlsTest = fs.readFileSync(path.join(appRoot, 'tests/security/rls-database-boundary.test.ts'), 'utf8');
+const bootstrap = fs.readFileSync(path.join(appRoot, 'tests/security/postgres-ci-bootstrap.sql'), 'utf8');
+
+test('TASK-0009: CI provisions PostgreSQL 17 and applies repository migrations before tests', () => {
+  assert.match(workflow, /image:\s*postgres:17/);
+  assert.match(workflow, /TASK_0007_TEST_DATABASE_URL:\s*postgresql:\/\/postgres:postgres@localhost:5432\/school_saas_security_test/);
+  assert.match(workflow, /psql "\$TASK_0007_TEST_DATABASE_URL".*-f tests\/security\/postgres-ci-bootstrap\.sql/);
+  assert.match(workflow, /DATABASE_URL="\$TASK_0007_TEST_DATABASE_URL" node scripts\/run-migrations\.cjs/);
+  assert.match(workflow, /CI:\s*"true"/);
+});
+
+test('TASK-0009: broad RLS test uses canonical CI URL and rejects remote databases', () => {
+  assert.match(rlsTest, /process\.env\.TASK_0007_TEST_DATABASE_URL/);
+  assert.match(rlsTest, /isCi && !dbUrl/);
+  assert.match(rlsTest, /only permits a loopback disposable PostgreSQL database/);
+  assert.doesNotMatch(rlsTest, /\.env\.local/);
+  assert.match(rlsTest, /server_version_num/);
+});
+
+test('TASK-0009: bootstrap creates only required Supabase Auth primitives', () => {
+  assert.match(bootstrap, /CREATE SCHEMA IF NOT EXISTS auth/);
+  assert.match(bootstrap, /CREATE TABLE IF NOT EXISTS auth\.users/);
+  assert.match(bootstrap, /CREATE OR REPLACE FUNCTION auth\.uid\(\)/);
+  assert.match(bootstrap, /CREATE OR REPLACE FUNCTION auth\.role\(\)/);
+  assert.match(bootstrap, /CREATE ROLE service_role NOLOGIN BYPASSRLS/);
+  assert.doesNotMatch(bootstrap, /CREATE POLICY|ENABLE ROW LEVEL SECURITY/i);
+});
