@@ -3552,7 +3552,7 @@ export async function getTranscriptsWorkspace(
   }
 
   try {
-    const [tenantRes, studentsRes, marksRes, gradeConfig, officerSigs] = await Promise.all([
+    const [tenantRes, studentsRes, marksRes, gradeConfig] = await Promise.all([
       pool.query(`SELECT name, address FROM public.tenants WHERE id = $1 LIMIT 1`, [tenantId]),
       pool.query(
         `SELECT s.id,
@@ -3588,6 +3588,7 @@ export async function getTranscriptsWorkspace(
       ),
       loadTenantDefaultGradeBands(pool, tenantId),
     ]);
+    const officerSigs = await readOfficerSignaturesByTenantId(tenantId);
 
     const docsByStudent = new Map<string, { id: string; document_number: string; issued_on: string | null }>();
     try {
