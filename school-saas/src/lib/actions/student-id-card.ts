@@ -1977,7 +1977,7 @@ export async function scanStudentIdForFacilityAccessAction(
           matchedSerial,
           facilityName,
           actorId,
-          authorization.user.fullName || 'Campus Checkpoint',
+          'Campus Checkpoint',
           `${headline}: ${reason}`,
         ],
       );
