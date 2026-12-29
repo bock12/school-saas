@@ -8,6 +8,7 @@ const workflow = fs.readFileSync(path.join(appRoot, '..', '.github/workflows/nod
 const rlsTest = fs.readFileSync(path.join(appRoot, 'tests/security/rls-database-boundary.test.ts'), 'utf8');
 const bootstrap = fs.readFileSync(path.join(appRoot, 'tests/security/postgres-ci-bootstrap.sql'), 'utf8');
 const hierarchyMigration = fs.readFileSync(path.join(appRoot, 'supabase/migrations/011_hierarchy_columns.sql'), 'utf8');
+const migrationRunner = fs.readFileSync(path.join(appRoot, 'scripts/run-migrations.cjs'), 'utf8');
 
 test('TASK-0009: CI provisions PostgreSQL 17 and applies repository migrations before tests', () => {
   assert.match(workflow, /image:\s*postgres:17/);
@@ -24,6 +25,10 @@ test('TASK-0009: broad RLS test uses canonical CI URL and rejects remote databas
   assert.equal(rlsTest.includes('const envFile'), false);
   assert.equal(rlsTest.includes('readFileSync(envFile'), false);
   assert.match(rlsTest, /server_version_num/);
+});
+
+test('TASK-0009: migration runner strips a leading UTF-8 BOM before SQL execution', () => {
+  assert.ok(migrationRunner.includes(".replace(/^\\uFEFF/, '')"));
 });
 
 test('TASK-0009: clean migration path handles the tenant slug unique constraint correctly', () => {
