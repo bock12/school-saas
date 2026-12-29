@@ -317,7 +317,13 @@ export async function submitPublicApplication(formData: FormData) {
     first_name: String(formData.get('first_name') || '').trim(),
     last_name: String(formData.get('last_name') || '').trim(),
     dob: String(formData.get('dob') || '').trim() || null,
-    gender: String(formData.get('gender') || '').trim() || null,
+    gender: (() => {
+      const g = String(formData.get('gender') || '').trim().toLowerCase();
+      if (g === 'male' || g === 'm') return 'male';
+      if (g === 'female' || g === 'f') return 'female';
+      if (g === 'other') return 'other';
+      return null;
+    })(),
     blood_group: String(formData.get('blood_group') || '').trim() || null,
     nin: String(formData.get('nin') || '').trim() || null,
     email: String(formData.get('email') || '').trim() || null,

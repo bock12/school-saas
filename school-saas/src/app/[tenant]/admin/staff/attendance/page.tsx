@@ -169,11 +169,11 @@ export default function StaffAttendancePage() {
         actionButton={
           <div className="flex items-center gap-2 flex-wrap">
             <Link
-              href={`/${tenant}/admin/staff/attendance/kiosk`}
+              href={`/${tenant}/admin/security/checkin`}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] hover:bg-[hsl(var(--bg-tertiary))] text-xs font-bold text-[hsl(var(--text-primary))] transition-colors shadow-sm"
             >
               <QrCode className="w-4 h-4 text-[hsl(var(--accent))]" />
-              <span className="hidden sm:inline">Launch Kiosk Mode</span>
+              <span className="hidden sm:inline">Security Check-In Kiosk</span>
             </Link>
             <button
               type="button"

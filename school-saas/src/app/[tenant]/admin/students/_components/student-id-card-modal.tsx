@@ -1,7 +1,71 @@
 'use client';
 
-import { useRef, useState } from 'react';
-import { X, Printer, CreditCard, RotateCcw } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
+import {
+  X,
+  Printer,
+  CreditCard,
+  RotateCcw,
+  CheckCircle2,
+  Download,
+  SlidersHorizontal,
+  RectangleVertical,
+  RectangleHorizontal,
+  Columns2,
+  Loader2,
+  ShieldCheck,
+  AlertCircle,
+  Save,
+  FileSpreadsheet,
+  Eye,
+  Palette,
+  Upload,
+  Sparkles,
+  ArrowLeftRight,
+  Ban,
+  Copy,
+  History,
+  BadgeCheck,
+  ChevronDown,
+  ChevronUp,
+  RefreshCw,
+  PenTool,
+} from 'lucide-react';
+import DigitalSignatureModal from '@/components/shared/DigitalSignatureModal';
+import { sanitizeSignatureDataUrl } from '@/lib/types/officer-signatures';
+import {
+  CARD_REVOCATION_REASONS,
+  CR80_DIMENSIONS,
+  buildDefaultStudentIdCardConfig,
+  type StudentIdCardConfig,
+  type StudentIdCardData,
+  type StudentIdCardIssuanceRecord,
+  type StudentIdCardOrientation,
+  type StudentIdCardSchoolInfo,
+  type StudentIdCardThemeMode,
+} from '@/lib/types/student-id-card';
+import {
+  getStudentIdCardConfigAction,
+  getStudentIdCardHistoryAction,
+  issueStudentIdCardAction,
+  revokeStudentIdCardAction,
+  saveStudentIdCardConfigAction,
+  setActiveStudentIdCardOrientationAction,
+} from '@/lib/actions/student-id-card';
+import { buildStudentVerifyUrl } from '@/components/shared/student-id-card/id-card-codes';
+import { StudentCr80IdCard } from '@/components/shared/student-id-card/StudentCr80IdCard';
+import {
+  downloadCr80Pdf,
+  downloadCr80Png,
+} from '@/components/shared/student-id-card/cr80-export';
+import {
+  ID_CARD_THEME_PRESETS,
+  extractThemeColorsFromFile,
+  extractThemeColorsFromImageUrl,
+  normalizeHexColor,
+  resolveIdCardTheme,
+} from '@/components/shared/student-id-card/id-card-theme';
+import { cn } from '@/lib/utils';
 
 export interface StudentForCard {
   id: string;
@@ -14,6 +78,10 @@ export interface StudentForCard {
   sectionName: string;
   guardian_name: string | null;
   guardian_phone: string | null;
+  guardian_relationship?: string | null;
+  address?: string | null;
+  blood_group?: string | null;
+  house_name?: string | null;
   avatar_url: string | null;
   admitted_at: string;
 }
@@ -22,424 +90,1522 @@ interface StudentIdCardModalProps {
   student: StudentForCard;
   orgName: string;
   orgLogoUrl?: string | null;
+  tenantSlug?: string;
+  schoolInfo?: Partial<StudentIdCardSchoolInfo>;
+  initialConfig?: StudentIdCardConfig;
+  onConfigUpdated?: (config: StudentIdCardConfig) => void;
   onClose: () => void;
 }
 
-/** Generates a decorative QR-like SVG pattern from a seed string. */
-function MiniQR({ value, size = 48 }: { value: string; size?: number }) {
-  const cells = 7;
-  const cell = size / cells;
-  const seed = value.split('').reduce((a, c) => a + c.charCodeAt(0), 0);
-  const grid: boolean[][] = Array.from({ length: cells }, (_, r) =>
-    Array.from({ length: cells }, (_, c) => {
-      const inFinder =
-        (r < 2 && c < 2) || (r < 2 && c >= cells - 2) || (r >= cells - 2 && c < 2);
-      if (inFinder) return true;
-      return ((seed * (r + 1) * (c + 1) * 13) % 7) > 2;
-    })
-  );
-  return (
-    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} xmlns="http://www.w3.org/2000/svg">
-      {grid.map((row, r) =>
-        row.map((on, c) =>
-          on ? (
-            <rect
-              key={`${r}-${c}`}
-              x={c * cell + 0.5}
-              y={r * cell + 0.5}
-              width={cell - 1}
-              height={cell - 1}
-              rx={0.5}
-              fill="currentColor"
-            />
-          ) : null
-        )
-      )}
-    </svg>
-  );
-}
-
-function GoldWave({ flip = false }: { flip?: boolean }) {
-  return (
-    <svg
-      viewBox="0 0 160 28"
-      xmlns="http://www.w3.org/2000/svg"
-      className="w-full"
-      style={{ transform: flip ? 'scaleY(-1)' : undefined }}
-      preserveAspectRatio="none"
-    >
-      <defs>
-        <linearGradient id="gwS" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stopColor="#b8860b" />
-          <stop offset="40%" stopColor="#ffd700" />
-          <stop offset="70%" stopColor="#daa520" />
-          <stop offset="100%" stopColor="#b8860b" />
-        </linearGradient>
-      </defs>
-      <path d="M0,18 Q40,4 80,18 Q120,32 160,18 L160,28 L0,28 Z" fill="#1a1a2e" opacity="0.9" />
-      <path d="M0,16 Q40,2 80,16 Q120,30 160,16 L160,20 Q120,34 80,20 Q40,6 0,20 Z" fill="url(#gwS)" />
-      <path d="M0,14 Q40,0 80,14 Q120,28 160,14 L160,15.5 Q120,29.5 80,15.5 Q40,1.5 0,15.5 Z" fill="#ffd700" opacity="0.5" />
-    </svg>
-  );
-}
+type ViewMode = 'front' | 'back' | 'both';
+type MobilePane = 'preview' | 'settings';
 
 export function StudentIdCardModal({
   student,
   orgName,
   orgLogoUrl,
+  tenantSlug,
+  schoolInfo,
+  initialConfig,
+  onConfigUpdated,
   onClose,
 }: StudentIdCardModalProps) {
-  const [showBack, setShowBack] = useState(false);
+  const effectiveSlug = tenantSlug || schoolInfo?.slug || orgName;
+  const school: StudentIdCardSchoolInfo = useMemo(
+    () => ({
+      name: schoolInfo?.name || orgName,
+      slug: effectiveSlug,
+      logoUrl: schoolInfo?.logoUrl ?? orgLogoUrl ?? null,
+      primaryColor: schoolInfo?.primaryColor ?? '#0D2C68',
+      secondaryColor: schoolInfo?.secondaryColor ?? '#F4C129',
+      location: schoolInfo?.location ?? null,
+      contactEmail: schoolInfo?.contactEmail ?? null,
+      contactPhone: schoolInfo?.contactPhone ?? null,
+      domain: schoolInfo?.domain ?? null,
+      address: schoolInfo?.address ?? null,
+      city: schoolInfo?.city ?? null,
+      country: schoolInfo?.country ?? null,
+    }),
+    [schoolInfo, orgName, effectiveSlug, orgLogoUrl],
+  );
 
-  const fullName = `${student.first_name} ${student.last_name}`;
-  const initials = `${student.first_name[0]}${student.last_name[0]}`.toUpperCase();
-  const classLabel = student.className ? `${student.className}${student.sectionName ? ` — ${student.sectionName}` : ''}` : 'Unassigned';
+  const defaultConfig = useMemo(
+    () => initialConfig || buildDefaultStudentIdCardConfig(school),
+    [initialConfig, school],
+  );
 
-  const admittedDate = student.admitted_at
-    ? new Date(student.admitted_at).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' })
-    : '—';
-  const today = new Date();
-  const expireDate = new Date(today.getFullYear() + 1, today.getMonth(), today.getDate())
-    .toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  const [config, setConfig] = useState<StudentIdCardConfig>(defaultConfig);
+  const [draftConfig, setDraftConfig] = useState<StudentIdCardConfig>(defaultConfig);
+  const [sigModalOpen, setSigModalOpen] = useState(false);
+  const [previewOrientation, setPreviewOrientation] = useState<StudentIdCardOrientation>(
+    defaultConfig.activeOrientation,
+  );
+  const [viewMode, setViewMode] = useState<ViewMode>('front');
+  const [showSettings, setShowSettings] = useState(false);
+  const [mobilePane, setMobilePane] = useState<MobilePane>('preview');
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [exporting, setExporting] = useState<'png' | 'a4' | 'pdf' | null>(null);
+  const [extractingColors, setExtractingColors] = useState(false);
+  const [extractError, setExtractError] = useState<string | null>(null);
+  const [swatchTarget, setSwatchTarget] = useState<'primary' | 'accent'>('primary');
+  const [samplePreviewUrl, setSamplePreviewUrl] = useState<string | null>(null);
+  const samplePreviewRef = useRef<string | null>(null);
+  const colorFileInputRef = useRef<HTMLInputElement>(null);
+  const [isPending, startTransition] = useTransition();
 
-  const avatarBg = student.gender === 'female' ? '#6d1b7b' : '#0d3b6e';
+  // Issuance & Revocation Tracking State
+  const [cardHistory, setCardHistory] = useState<StudentIdCardIssuanceRecord[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(true);
+  const [issuingCard, setIssuingCard] = useState(false);
+  const [expiryDateInput, setExpiryDateInput] = useState('');
+  const [showRevokeForm, setShowRevokeForm] = useState(false);
+  const [revokeReason, setRevokeReason] = useState<string>(CARD_REVOCATION_REASONS[0]);
+  const [revokeNotes, setRevokeNotes] = useState('');
+  const [revokingCard, setRevokingCard] = useState(false);
+  const [showHistoryList, setShowHistoryList] = useState(false);
 
-  const handlePrint = () => {
-    const escapeHtml = (value: string | null | undefined): string =>
-      String(value ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-    const safeAvatarUrl =
-      student.avatar_url &&
-      (student.avatar_url.startsWith('https://') ||
-        student.avatar_url.startsWith('http://') ||
-        student.avatar_url.startsWith('data:image/') ||
-        student.avatar_url.startsWith('/'))
-        ? student.avatar_url
-        : null;
+  useEffect(() => {
+    return () => {
+      if (samplePreviewRef.current) {
+        URL.revokeObjectURL(samplePreviewRef.current);
+      }
+    };
+  }, []);
 
-    const safeFullName = escapeHtml(fullName);
-    const safeOrgName = escapeHtml(orgName);
-    const safeClassLabel = escapeHtml(classLabel);
-    const safeClassName = escapeHtml(student.className ?? 'Unassigned');
-    const safeAdmission = escapeHtml(student.admission_number ?? '—');
-    const safeGuardian = escapeHtml(student.guardian_name ?? '—');
-    const safeGuardianPhone = escapeHtml(student.guardian_phone ?? '—');
-    const safeEmail = escapeHtml(student.email ?? '—');
-    const safeInitials = escapeHtml(initials);
-    const safeAdmitted = escapeHtml(admittedDate);
-    const safeExpire = escapeHtml(expireDate);
+  // Fetch latest saved config if modal opened without initialConfig
+  useEffect(() => {
+    if (initialConfig) return;
+    let active = true;
+    void getStudentIdCardConfigAction(effectiveSlug).then((res) => {
+      if (!active || !res.success) return;
+      setConfig(res.config);
+      setDraftConfig(res.config);
+      setPreviewOrientation(res.config.activeOrientation);
+    });
+    return () => {
+      active = false;
+    };
+  }, [effectiveSlug, initialConfig]);
 
-    const printWindow = window.open('', '_blank', 'width=600,height=900');
-    if (!printWindow) return;
+  // Fetch card issuance & revocation history for this student
+  useEffect(() => {
+    let active = true;
+    void getStudentIdCardHistoryAction(effectiveSlug, student.id).then((res) => {
+      if (!active) return;
+      if (res.success) {
+        setCardHistory(res.records);
+      }
+      setLoadingHistory(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [effectiveSlug, student.id]);
 
-    printWindow.document.write(`
-<!DOCTYPE html>
-<html>
-<head>
-  <title>Student ID Card — ${safeFullName}</title>
-  <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&display=swap');
-    @page { size: 85.6mm 54mm portrait; margin: 0; }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { font-family: 'Inter', 'Segoe UI', sans-serif; background: #fff; }
-    .page { width: 85.6mm; min-height: 108mm; display: flex; flex-direction: column; gap: 4mm; padding: 4mm; }
-    .card { width: 85.6mm; height: 54mm; border-radius: 3mm; overflow: hidden; position: relative; display: flex; flex-direction: column; page-break-inside: avoid; }
-    .front { background: #1a1a2e; }
-    .front-top { padding: 4mm 4mm 0; display: flex; flex-direction: column; align-items: center; }
-    .org-name { font-size: 8pt; font-weight: 900; letter-spacing: 0.8px; text-transform: uppercase; color: #ffffff; }
-    .slogan { font-size: 5pt; color: #d4af37; letter-spacing: 1px; text-transform: uppercase; margin-top: 0.5mm; }
-    .wave-container { position: relative; margin-top: 1mm; }
-    .avatar-ring { position: absolute; left: 50%; top: -9mm; transform: translateX(-50%); width: 18mm; height: 18mm; border-radius: 50%; border: 1.5px solid #d4af37; background: ${avatarBg}; display: flex; align-items: center; justify-content: center; overflow: hidden; font-size: 14pt; font-weight: 900; color: #d4af37; }
-    .avatar-ring img { width: 100%; height: 100%; object-fit: cover; }
-    .front-bottom { flex: 1; padding: 10mm 4mm 3mm; display: flex; flex-direction: column; align-items: center; }
-    .full-name { font-size: 11pt; font-weight: 900; color: #ffffff; text-align: center; }
-    .designation { font-size: 7pt; color: #d4af37; font-weight: 600; margin-top: 0.5mm; text-align: center; }
-    .details-grid { margin-top: 2mm; width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 0.5mm 3mm; }
-    .detail-row { display: flex; align-items: baseline; gap: 1mm; }
-    .detail-label { font-size: 5.5pt; color: #9ca3af; font-weight: 600; white-space: nowrap; min-width: 14mm; }
-    .detail-value { font-size: 5.5pt; color: #e5e7eb; }
-    .back { background: #ffffff; }
-    .back-top { background: #1a1a2e; padding: 2mm 4mm; display: flex; align-items: center; justify-content: center; }
-    .back-title { font-size: 7pt; font-weight: 900; text-transform: uppercase; color: white; letter-spacing: 0.5px; }
-    .back-content { flex: 1; padding: 2mm 4mm; }
-    .terms-text { font-size: 5pt; color: #6b7280; text-align: center; line-height: 1.4; }
-    .info-grid { margin-top: 2mm; display: grid; grid-template-columns: auto 1fr; gap: 0.5mm 2mm; }
-    .info-label { font-size: 5.5pt; color: #374151; font-weight: 600; }
-    .info-value { font-size: 5.5pt; color: #111827; }
-    .back-signature { margin-top: 2mm; display: flex; align-items: flex-end; justify-content: space-between; }
-    .sig-text { font-family: 'Brush Script MT', cursive; font-size: 9pt; color: #1a1a2e; }
-    .sig-name { font-size: 5.5pt; color: #374151; font-weight: 700; }
-    .sig-title { font-size: 4.5pt; color: #6b7280; }
-    .qr-block { display: flex; flex-direction: column; align-items: center; }
-    .qr-label { font-size: 4pt; color: #9ca3af; margin-top: 0.5mm; }
-    .back-footer { background: #1a1a2e; padding: 1.5mm 4mm; display: flex; align-items: center; justify-content: space-between; }
-    .footer-org { font-size: 6pt; font-weight: 900; color: white; text-transform: uppercase; }
-    .footer-slogan { font-size: 4pt; color: #d4af37; text-transform: uppercase; }
-  </style>
-</head>
-<body onload="window.print(); window.close();">
-<div class="page">
-  <!-- FRONT -->
-  <div class="card front">
-    <div class="front-top">
-      <div class="org-name">${safeOrgName}</div>
-      <div class="slogan">Student Identity Card</div>
-    </div>
-    <div class="wave-container">
-      <svg viewBox="0 0 160 28" xmlns="http://www.w3.org/2000/svg" width="100%" preserveAspectRatio="none">
-        <defs><linearGradient id="gw3" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stop-color="#b8860b"/><stop offset="40%" stop-color="#ffd700"/>
-          <stop offset="70%" stop-color="#daa520"/><stop offset="100%" stop-color="#b8860b"/>
-        </linearGradient></defs>
-        <path d="M0,18 Q40,4 80,18 Q120,32 160,18 L160,28 L0,28 Z" fill="#1a1a2e" opacity="0.9"/>
-        <path d="M0,16 Q40,2 80,16 Q120,30 160,16 L160,20 Q120,34 80,20 Q40,6 0,20 Z" fill="url(#gw3)"/>
-      </svg>
-      <div class="avatar-ring">
-        ${safeAvatarUrl ? `<img src="${escapeHtml(safeAvatarUrl)}" alt="Photo" />` : safeInitials}
-      </div>
-    </div>
-    <div class="front-bottom">
-      <div class="full-name">${safeFullName}</div>
-      <div class="designation">${safeClassLabel}</div>
-      <div class="details-grid">
-        <div class="detail-row"><span class="detail-label">Adm No</span><span class="detail-value">: ${safeAdmission}</span></div>
-        <div class="detail-row"><span class="detail-label">Class</span><span class="detail-value">: ${safeClassName}</span></div>
-        <div class="detail-row"><span class="detail-label">Guardian</span><span class="detail-value">: ${safeGuardian}</span></div>
-        <div class="detail-row"><span class="detail-label">Phone</span><span class="detail-value">: ${safeGuardianPhone}</span></div>
-        <div class="detail-row"><span class="detail-label">Email</span><span class="detail-value">: ${safeEmail}</span></div>
-        <div class="detail-row"><span class="detail-label">Expire</span><span class="detail-value">: ${safeExpire}</span></div>
-      </div>
-    </div>
-  </div>
+  // Close cleanly on Escape key
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
 
-  <!-- BACK -->
-  <div class="card back">
-    <div class="back-top"><div class="back-title">Terms &amp; Conditions</div></div>
-    <div>
-      <svg viewBox="0 0 160 14" xmlns="http://www.w3.org/2000/svg" width="100%" preserveAspectRatio="none" style="transform:scaleY(-1)">
-        <defs><linearGradient id="gw4" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stop-color="#b8860b"/><stop offset="40%" stop-color="#ffd700"/>
-          <stop offset="100%" stop-color="#b8860b"/>
-        </linearGradient></defs>
-        <path d="M0,8 Q40,0 80,8 Q120,16 160,8 L160,14 L0,14 Z" fill="#1a1a2e"/>
-        <path d="M0,7 Q40,-1 80,7 Q120,15 160,7 L160,9 Q120,17 80,9 Q40,1 0,9 Z" fill="url(#gw4)"/>
-      </svg>
-    </div>
-    <div class="back-content">
-      <div class="terms-text">This card is property of ${safeOrgName}. If found, please return to school administration. This card must be worn visibly at all times on school premises.</div>
-      <div class="info-grid">
-        <span class="info-label">Admitted</span><span class="info-value">: ${safeAdmitted}</span>
-        <span class="info-label">Expire</span><span class="info-value">: ${safeExpire}</span>
-        <span class="info-label">Guardian</span><span class="info-value">: ${safeGuardian}</span>
-        <span class="info-label">Contact</span><span class="info-value">: ${safeGuardianPhone}</span>
-      </div>
-      <div class="back-signature">
-        <div>
-          <div class="sig-text">${safeFullName}</div>
-          <div class="sig-name">${safeFullName}</div>
-          <div class="sig-title">Student — ${safeClassName}</div>
-        </div>
-        <div class="qr-block">
-          <svg width="30" height="30" viewBox="0 0 7 7" xmlns="http://www.w3.org/2000/svg">
-            <rect x="0" y="0" width="2" height="2" fill="#1a1a2e"/>
-            <rect x="5" y="0" width="2" height="2" fill="#1a1a2e"/>
-            <rect x="0" y="5" width="2" height="2" fill="#1a1a2e"/>
-            <rect x="3" y="1" width="1" height="1" fill="#1a1a2e"/>
-            <rect x="1" y="3" width="2" height="1" fill="#1a1a2e"/>
-            <rect x="4" y="3" width="1" height="1" fill="#1a1a2e"/>
-            <rect x="3" y="4" width="2" height="1" fill="#1a1a2e"/>
-            <rect x="3" y="6" width="1" height="1" fill="#1a1a2e"/>
-            <rect x="5" y="5" width="2" height="2" fill="#1a1a2e"/>
-          </svg>
-          <div class="qr-label">QR</div>
-        </div>
-      </div>
-    </div>
-    <div class="back-footer">
-      <div><div class="footer-org">${safeOrgName}</div><div class="footer-slogan">Student Identity Card</div></div>
-    </div>
-  </div>
-</div>
-</body>
-</html>`);
-    printWindow.document.close();
-  };
+  const latestCard = cardHistory[0] || null;
+  const activeCard =
+    cardHistory.find((r) => r.effectiveStatus === 'active') || null;
+  const displayCardRecord = activeCard || latestCard;
+
+  const cardStudent: StudentIdCardData = useMemo(
+    () => ({
+      id: student.id,
+      fullName: `${student.first_name} ${student.last_name}`.trim(),
+      admissionNumber: student.admission_number || '—',
+      className: student.className || 'Unassigned',
+      sectionName: student.sectionName || null,
+      houseName: student.house_name || null,
+      bloodGroup: student.blood_group || null,
+      avatarUrl: student.avatar_url || null,
+      gender: student.gender,
+      email: student.email,
+      guardianName: student.guardian_name || null,
+      guardianRelationship: student.guardian_relationship || 'Primary Guardian',
+      guardianPhone: student.guardian_phone || null,
+      address: student.address || null,
+      admittedAt: student.admitted_at,
+      qrToken: `${draftConfig.verifiedPrefix}:${student.admission_number || student.id}`,
+      cardSerial: activeCard?.cardSerial || null,
+      cardVersion: activeCard?.cardVersion || null,
+      cardStatus: displayCardRecord?.effectiveStatus || null,
+      cardExpiresAt: activeCard?.expiresAt || null,
+    }),
+    [student, draftConfig.verifiedPrefix, activeCard, displayCardRecord],
+  );
+
+  const dims = CR80_DIMENSIONS[previewOrientation];
+  const isPreviewActive = config.activeOrientation === previewOrientation;
+  const resolvedTheme = useMemo(
+    () => resolveIdCardTheme(draftConfig, school),
+    [draftConfig, school],
+  );
+
+  function showNotice(type: 'ok' | 'err', text: string) {
+    setFeedback({ type, text });
+    window.setTimeout(() => {
+      setFeedback((curr) => (curr?.text === text ? null : curr));
+    }, 3500);
+  }
+
+  function handleSelectThemeMode(mode: StudentIdCardThemeMode) {
+    setExtractError(null);
+    setDraftConfig((prev) => {
+      if (mode === 'branding') {
+        return {
+          ...prev,
+          themeMode: 'branding',
+          presetId: null,
+          primaryColor: normalizeHexColor(school.primaryColor, '#0D2C68'),
+          accentColor: normalizeHexColor(school.secondaryColor, '#F4C129'),
+        };
+      }
+      if (mode === 'preset') {
+        const preset =
+          ID_CARD_THEME_PRESETS.find((p) => p.id === prev.presetId) ||
+          ID_CARD_THEME_PRESETS[0];
+        return {
+          ...prev,
+          themeMode: 'preset',
+          presetId: preset.id,
+          primaryColor: preset.primary,
+          accentColor: preset.accent,
+        };
+      }
+      return {
+        ...prev,
+        themeMode: mode,
+        presetId: null,
+      };
+    });
+  }
+
+  async function handleExtractFromSchoolLogo() {
+    if (!school.logoUrl || extractingColors) return;
+    setExtractError(null);
+    setExtractingColors(true);
+    try {
+      const colors = await extractThemeColorsFromImageUrl(school.logoUrl);
+      if (samplePreviewRef.current) {
+        URL.revokeObjectURL(samplePreviewRef.current);
+        samplePreviewRef.current = null;
+        setSamplePreviewUrl(null);
+      }
+      setDraftConfig((prev) => ({
+        ...prev,
+        themeMode: 'logo',
+        presetId: null,
+        primaryColor: colors.primary,
+        accentColor: colors.accent,
+        extractedSwatches: colors.swatches,
+      }));
+      showNotice('ok', 'Extracted theme colors from school logo.');
+    } catch (err) {
+      setExtractError(
+        err instanceof Error
+          ? err.message
+          : 'Could not read colors from the school logo.',
+      );
+    } finally {
+      setExtractingColors(false);
+    }
+  }
+
+  async function handleExtractFromUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || extractingColors) return;
+    setExtractError(null);
+    setExtractingColors(true);
+    try {
+      const { colors, previewUrl } = await extractThemeColorsFromFile(file);
+      if (samplePreviewRef.current) {
+        URL.revokeObjectURL(samplePreviewRef.current);
+      }
+      samplePreviewRef.current = previewUrl;
+      setSamplePreviewUrl(previewUrl);
+      setDraftConfig((prev) => ({
+        ...prev,
+        themeMode: 'logo',
+        presetId: null,
+        primaryColor: colors.primary,
+        accentColor: colors.accent,
+        extractedSwatches: colors.swatches,
+      }));
+      showNotice('ok', `Detected ${colors.swatches.length} colors from "${file.name}".`);
+    } catch (err) {
+      setExtractError(
+        err instanceof Error
+          ? err.message
+          : 'Could not extract colors from that image.',
+      );
+    } finally {
+      setExtractingColors(false);
+    }
+  }
+
+  function handleColorFieldChange(slot: 'primary' | 'accent', value: string) {
+    const normalized = value.toUpperCase();
+    setDraftConfig((prev) => ({
+      ...prev,
+      themeMode: prev.themeMode === 'logo' ? 'logo' : 'custom',
+      presetId: null,
+      primaryColor: slot === 'primary' ? normalized : prev.primaryColor,
+      accentColor: slot === 'accent' ? normalized : prev.accentColor,
+    }));
+  }
+
+  function handleSwapThemeColors() {
+    setDraftConfig((prev) => {
+      const current = resolveIdCardTheme(prev, school);
+      return {
+        ...prev,
+        themeMode: prev.themeMode === 'logo' ? 'logo' : 'custom',
+        presetId: null,
+        primaryColor: current.accent,
+        accentColor: current.primary,
+      };
+    });
+  }
+
+  function handleActivateVersion(orientation: StudentIdCardOrientation) {
+    setFeedback(null);
+    startTransition(async () => {
+      const res = await setActiveStudentIdCardOrientationAction(effectiveSlug, orientation);
+      if (res.success && res.config) {
+        setConfig(res.config);
+        setDraftConfig(res.config);
+        onConfigUpdated?.(res.config);
+        showNotice('ok', res.message);
+      } else {
+        showNotice('err', res.message || 'Could not update active ID card version.');
+      }
+    });
+  }
+
+  function handleSaveTemplateSettings(e: React.FormEvent) {
+    e.preventDefault();
+    setFeedback(null);
+    startTransition(async () => {
+      const res = await saveStudentIdCardConfigAction(effectiveSlug, {
+        ...draftConfig,
+        activeOrientation: config.activeOrientation,
+      });
+      if (res.success && res.config) {
+        setConfig(res.config);
+        setDraftConfig(res.config);
+        onConfigUpdated?.(res.config);
+        showNotice('ok', res.message);
+      } else {
+        showNotice('err', res.message || 'Could not save template settings.');
+      }
+    });
+  }
+
+  function handleToggleCardOption(
+    key: 'showLanyardSlot' | 'showMagneticStripe' | 'showHouse' | 'showBloodGroup',
+    label: string,
+  ) {
+    const nextValue = !draftConfig[key];
+    setDraftConfig((prev) => ({ ...prev, [key]: nextValue }));
+    if (key === 'showMagneticStripe' && viewMode === 'front') {
+      setViewMode('back');
+    } else if ((key === 'showHouse' || key === 'showBloodGroup') && viewMode === 'back') {
+      setViewMode('front');
+    }
+    showNotice('ok', `${label} turned ${nextValue ? 'ON' : 'OFF'} in live preview.`);
+  }
+
+  async function handleIssueOrReissueCard() {
+    if (issuingCard) return;
+    setIssuingCard(true);
+    setFeedback(null);
+    try {
+      const res = await issueStudentIdCardAction(effectiveSlug, {
+        studentId: student.id,
+        orientation: previewOrientation,
+        expiresAt: expiryDateInput.trim() || null,
+      });
+      if (res.success) {
+        if (res.records) setCardHistory(res.records);
+        setShowRevokeForm(false);
+        showNotice('ok', res.message);
+      } else {
+        showNotice('err', res.message);
+      }
+    } finally {
+      setIssuingCard(false);
+    }
+  }
+
+  async function handleRevokeActiveCard(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeCard || revokingCard) return;
+    setRevokingCard(true);
+    setFeedback(null);
+    try {
+      const res = await revokeStudentIdCardAction(effectiveSlug, {
+        cardId: activeCard.id,
+        reason: revokeReason,
+        notes: revokeNotes.trim() || null,
+      });
+      if (res.success) {
+        if (res.records) setCardHistory(res.records);
+        setShowRevokeForm(false);
+        setRevokeNotes('');
+        showNotice('ok', res.message);
+      } else {
+        showNotice('err', res.message);
+      }
+    } finally {
+      setRevokingCard(false);
+    }
+  }
+
+  async function handleCopyVerifyUrl() {
+    const url = buildStudentVerifyUrl(
+      school,
+      cardStudent.admissionNumber,
+      cardStudent.qrToken,
+      activeCard?.cardSerial || latestCard?.cardSerial || null,
+    );
+    try {
+      await navigator.clipboard.writeText(url);
+      showNotice('ok', 'Verification link copied to clipboard.');
+    } catch {
+      showNotice('err', 'Could not copy verification link.');
+    }
+  }
+
+  async function handleExport(kind: 'png' | 'a4' | 'pdf') {
+    if (exporting) return;
+    setExporting(kind);
+    setFeedback(null);
+    try {
+      if (kind === 'png') {
+        const targetSide: 'front' | 'back' = viewMode === 'back' ? 'back' : 'front';
+        await downloadCr80Png({
+          student: cardStudent,
+          school,
+          config: draftConfig,
+          orientation: previewOrientation,
+          side: targetSide,
+        });
+        showNotice(
+          'ok',
+          `Downloaded ${previewOrientation} CR80 ${targetSide} card as PNG (300 DPI).`,
+        );
+      } else if (kind === 'a4') {
+        await downloadCr80Pdf(
+          {
+            student: cardStudent,
+            school,
+            config: draftConfig,
+            orientation: previewOrientation,
+          },
+          'a4',
+        );
+        showNotice(
+          'ok',
+          `Downloaded A4 print sheet PDF with front & back at exact CR80 scale.`,
+        );
+      } else {
+        await downloadCr80Pdf(
+          {
+            student: cardStudent,
+            school,
+            config: draftConfig,
+            orientation: previewOrientation,
+          },
+          'exact',
+        );
+        showNotice(
+          'ok',
+          `Downloaded 2-page exact-scale CR80 PDF (${dims.label}).`,
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to export ID card file.';
+      showNotice('err', msg);
+    } finally {
+      setExporting(null);
+    }
+  }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
-      <div className="bg-[hsl(var(--bg-primary))] border border-[hsl(var(--border))] rounded-2xl w-full max-w-sm shadow-2xl overflow-hidden">
-        {/* Modal Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[hsl(var(--border))]">
-          <div className="flex items-center gap-2">
-            <CreditCard className="w-5 h-5 text-amber-400" />
-            <h2 className="text-base font-bold text-[hsl(var(--text-primary))]">Student ID Card</h2>
-            <span className="text-[10px] text-[hsl(var(--text-tertiary))] bg-[hsl(var(--bg-tertiary))] px-2 py-0.5 rounded-full">
-              {showBack ? 'Back' : 'Front'}
-            </span>
-          </div>
-          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-[hsl(var(--bg-tertiary))] transition-colors">
-            <X className="w-4 h-4 text-[hsl(var(--text-secondary))]" />
-          </button>
-        </div>
-
-        {/* Card Preview */}
-        <div className="p-6 flex justify-center">
-          {/* FRONT */}
-          <div
-            style={{
-              width: '200px',
-              height: '320px',
-              borderRadius: '12px',
-              display: showBack ? 'none' : 'flex',
-              flexDirection: 'column',
-              overflow: 'hidden',
-              boxShadow: '0 20px 40px rgba(0,0,0,0.4)',
-              background: '#1a1a2e',
-            }}
-          >
-            {/* Org name */}
-            <div className="flex flex-col items-center pt-4 pb-0 px-4 text-center">
-              <p className="text-[10px] font-black text-white uppercase tracking-[1.5px] leading-tight">{orgName}</p>
-              <p className="text-[7px] text-amber-400 uppercase tracking-widest mt-0.5">Student Identity Card</p>
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/70 backdrop-blur-sm animate-fade-in"
+      role="dialog"
+      aria-modal="true"
+      aria-label="CR80 Student ID Card Generator"
+    >
+      {/* Full-screen native sheet on mobile; crisp centered dialog on tablet/desktop */}
+      <div className="bg-[hsl(var(--bg-primary))] sm:border border-[hsl(var(--border))] rounded-none sm:rounded-2xl w-full max-w-6xl h-[100dvh] sm:h-auto sm:max-h-[92vh] shadow-2xl flex flex-col overflow-hidden">
+        {/* Compact Responsive Header */}
+        <div className="shrink-0 px-4 sm:px-6 py-3 sm:py-3.5 border-b border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))]">
+          <div className="flex items-start sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-[#0D2C68] text-[#F4C129] flex items-center justify-center shrink-0">
+                <CreditCard className="w-4.5 h-4.5" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-sm sm:text-base font-bold text-[hsl(var(--text-primary))] truncate leading-tight">
+                  Student ID Card Generator
+                </h2>
+                <p className="text-[11px] text-[hsl(var(--text-tertiary))] truncate mt-0.5">
+                  {cardStudent.fullName} · {cardStudent.admissionNumber}
+                </p>
+              </div>
             </div>
 
-            {/* Gold wave + avatar */}
-            <div className="relative mt-2" style={{ height: '70px' }}>
-              <div className="absolute inset-x-0 bottom-0">
-                <GoldWave />
-              </div>
-              <div
-                className="absolute left-1/2 -translate-x-1/2 rounded-full border-2 border-amber-400 overflow-hidden flex items-center justify-center font-black text-amber-400"
-                style={{
-                  width: '72px',
-                  height: '72px',
-                  top: '-10px',
-                  fontSize: '22px',
-                  background: avatarBg,
-                  boxShadow: '0 4px 16px rgba(212,175,55,0.3)',
-                }}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="hidden md:inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25">
+                <ShieldCheck className="w-3 h-3" />
+                Active: {config.activeOrientation === 'landscape' ? 'Landscape' : 'Portrait'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowSettings((v) => !v)}
+                className={cn(
+                  'hidden lg:inline-flex h-9 px-3 rounded-lg border text-xs font-semibold items-center gap-1.5 transition-colors',
+                  showSettings
+                    ? 'bg-[#0D2C68] text-white border-[#0D2C68]'
+                    : 'border-[hsl(var(--border))] text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))]',
+                )}
               >
-                {student.avatar_url ? (
-                  <img src={student.avatar_url} alt="avatar" className="w-full h-full object-cover" />
-                ) : (
-                  initials
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>{showSettings ? 'Hide Settings' : 'Template Settings'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close modal"
+                className="w-9 h-9 rounded-lg flex items-center justify-center hover:bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-secondary))] transition-colors"
+              >
+                <X className="w-4.5 h-4.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Mobile & Tablet Active Badge + Pane Switcher */}
+          <div className="mt-2.5 flex lg:hidden items-center justify-between gap-2">
+            <div className="grid grid-cols-2 flex-1 gap-1 p-0.5 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))]">
+              <button
+                type="button"
+                onClick={() => setMobilePane('preview')}
+                className={cn(
+                  'h-8 rounded-md text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors',
+                  mobilePane === 'preview'
+                    ? 'bg-[hsl(var(--bg-primary))] text-[hsl(var(--text-primary))] shadow-xs'
+                    : 'text-[hsl(var(--text-tertiary))]',
+                )}
+              >
+                <Eye className="w-3.5 h-3.5" />
+                Card Preview
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobilePane('settings')}
+                className={cn(
+                  'h-8 rounded-md text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors',
+                  mobilePane === 'settings'
+                    ? 'bg-[hsl(var(--bg-primary))] text-[hsl(var(--text-primary))] shadow-xs'
+                    : 'text-[hsl(var(--text-tertiary))]',
+                )}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                Settings
+              </button>
+            </div>
+            <span className="md:hidden inline-flex items-center gap-1 text-[10px] font-bold uppercase px-2 py-1 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 shrink-0">
+              <ShieldCheck className="w-3 h-3" />
+              {config.activeOrientation === 'landscape' ? 'Landscape' : 'Portrait'}
+            </span>
+          </div>
+        </div>
+
+        {/* Scrollable Workspace Body */}
+        <div className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-4">
+          {feedback && (
+            <div
+              className={cn(
+                'px-3.5 py-2.5 rounded-xl border text-xs font-semibold flex items-center gap-2',
+                feedback.type === 'ok'
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400'
+                  : 'bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-400',
+              )}
+            >
+              {feedback.type === 'ok' ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0" />
+              )}
+              <span>{feedback.text}</span>
+            </div>
+          )}
+
+          {/* Main Grid: Preview Stage + Optional Settings Sidebar */}
+          <div
+            className={cn(
+              'grid gap-4 sm:gap-5 items-start',
+              showSettings ? 'lg:grid-cols-12' : 'lg:grid-cols-1',
+            )}
+          >
+            {/* Preview Column (visible on desktop always; toggled on <lg) */}
+            <div
+              className={cn(
+                'space-y-3.5 min-w-0',
+                mobilePane !== 'preview' && 'hidden lg:block',
+                showSettings && 'lg:col-span-8',
+              )}
+            >
+              {/* Clean 2-Row Responsive Toolbar */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                {/* Row 1 / Left: Orientation Toggle */}
+                <div className="grid grid-cols-2 sm:inline-flex gap-1 p-1 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))]">
+                  {(['portrait', 'landscape'] as const).map((orient) => {
+                    const isActiveVersion = config.activeOrientation === orient;
+                    const isSelected = previewOrientation === orient;
+                    return (
+                      <button
+                        key={orient}
+                        type="button"
+                        onClick={() => setPreviewOrientation(orient)}
+                        className={cn(
+                          'h-9 px-3 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all',
+                          isSelected
+                            ? 'bg-[#0D2C68] text-white shadow-sm'
+                            : 'text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))]',
+                        )}
+                      >
+                        {orient === 'portrait' ? (
+                          <RectangleVertical className="w-3.5 h-3.5 shrink-0" />
+                        ) : (
+                          <RectangleHorizontal className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span className="capitalize">{orient}</span>
+                        {isActiveVersion && (
+                          <span
+                            className="w-2 h-2 rounded-full bg-emerald-400 shrink-0"
+                            title="Active for students"
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Row 2 / Right: Side Switcher + Set Active */}
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                  <div className="grid grid-cols-3 sm:inline-flex gap-1 p-1 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))]">
+                    {(['front', 'back', 'both'] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setViewMode(m)}
+                        className={cn(
+                          'h-8 px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap',
+                          viewMode === m
+                            ? 'bg-[hsl(var(--bg-primary))] text-[hsl(var(--text-primary))] shadow-xs border border-[hsl(var(--border))]'
+                            : 'text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-primary))]',
+                        )}
+                      >
+                        {m === 'both' && <Columns2 className="w-3 h-3 hidden sm:inline" />}
+                        {m === 'both' ? 'Both' : m === 'front' ? 'Front' : 'Back'}
+                      </button>
+                    ))}
+                  </div>
+
+                  {isPreviewActive ? (
+                    <span className="h-10 sm:h-10 px-3 rounded-xl bg-emerald-500/12 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap">
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      Active for Students
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isPending}
+                      onClick={() => handleActivateVersion(previewOrientation)}
+                      className="h-10 px-3.5 rounded-xl bg-[#F4C129] hover:bg-[#eab308] text-[#0D2C68] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60 whitespace-nowrap"
+                    >
+                      {isPending ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      ) : (
+                        <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      Set {previewOrientation === 'landscape' ? 'Landscape' : 'Portrait'} Active
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Studio Card Presentation Stage */}
+              <div className="rounded-2xl border border-[hsl(var(--border))] bg-gradient-to-br from-slate-200/80 via-slate-100 to-slate-200/70 dark:from-slate-900 dark:via-slate-800/80 dark:to-slate-900 p-4 sm:p-6 md:p-8 flex flex-col items-center justify-center">
+                <div
+                  className={cn(
+                    'w-full grid items-start justify-items-center gap-5 sm:gap-7',
+                    viewMode === 'both'
+                      ? previewOrientation === 'portrait'
+                        ? 'grid-cols-1 sm:grid-cols-2 max-w-[660px]'
+                        : 'grid-cols-1 xl:grid-cols-2 max-w-[940px]'
+                      : 'grid-cols-1',
+                  )}
+                >
+                  {(viewMode === 'front' || viewMode === 'both') && (
+                    <div
+                      className={cn(
+                        'w-full mx-auto',
+                        previewOrientation === 'portrait'
+                          ? 'max-w-[295px] sm:max-w-[300px]'
+                          : 'max-w-[440px] sm:max-w-[480px]',
+                      )}
+                    >
+                      <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400 text-center mb-2">
+                        Front · CR80 {previewOrientation}
+                      </p>
+                      <StudentCr80IdCard
+                        student={cardStudent}
+                        school={school}
+                        config={draftConfig}
+                        orientation={previewOrientation}
+                        side="front"
+                      />
+                    </div>
+                  )}
+
+                  {(viewMode === 'back' || viewMode === 'both') && (
+                    <div
+                      className={cn(
+                        'w-full mx-auto',
+                        previewOrientation === 'portrait'
+                          ? 'max-w-[295px] sm:max-w-[300px]'
+                          : 'max-w-[440px] sm:max-w-[480px]',
+                      )}
+                    >
+                      <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400 text-center mb-2">
+                        Back · CR80 {previewOrientation}
+                      </p>
+                      <StudentCr80IdCard
+                        student={cardStudent}
+                        school={school}
+                        config={draftConfig}
+                        orientation={previewOrientation}
+                        side="back"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <p className="mt-4 text-[11px] text-center text-slate-600 dark:text-slate-400 max-w-lg leading-relaxed">
+                  Physical size: <span className="font-semibold text-slate-800 dark:text-slate-200">{dims.label}</span>. Students only see the{' '}
+                  <span className="font-semibold text-slate-800 dark:text-slate-200 capitalize">{config.activeOrientation}</span>{' '}
+                  card inside the Student Portal.
+                </p>
+              </div>
+
+              {/* Card Issuance & Revocation Registry Panel */}
+              <div className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] p-3.5 sm:p-4 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-lg bg-[#0D2C68]/10 text-[#0D2C68] dark:bg-amber-400/10 dark:text-amber-300 flex items-center justify-center shrink-0">
+                      <BadgeCheck className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="text-xs font-bold text-[hsl(var(--text-primary))]">
+                          Card Issuance Registry
+                        </p>
+                        {loadingHistory ? (
+                          <span className="text-[10px] text-[hsl(var(--text-tertiary))]">
+                            Loading…
+                          </span>
+                        ) : activeCard ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 font-mono">
+                            Active · {activeCard.cardSerial} (v{activeCard.cardVersion})
+                          </span>
+                        ) : latestCard ? (
+                          <span
+                            className={cn(
+                              'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold font-mono border',
+                              latestCard.effectiveStatus === 'revoked'
+                                ? 'bg-rose-500/15 text-rose-500 border-rose-500/25'
+                                : 'bg-amber-500/15 text-amber-500 border-amber-500/25',
+                            )}
+                          >
+                            {latestCard.effectiveStatus === 'revoked' ? 'Revoked' : 'Expired'} ·{' '}
+                            {latestCard.cardSerial} (v{latestCard.cardVersion})
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-500/10 text-[hsl(var(--text-tertiary))] border border-[hsl(var(--border))]">
+                            Not Yet Issued
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-[hsl(var(--text-tertiary))] mt-0.5">
+                        {activeCard
+                          ? `QR verifies serial ${activeCard.cardSerial}${activeCard.expiresAt ? ` · Expires ${activeCard.expiresAt}` : ''}.`
+                          : latestCard?.effectiveStatus === 'revoked'
+                            ? `Latest card revoked${latestCard.revocationReason ? ` (${latestCard.revocationReason})` : ''}. Issue a replacement to restore active QR verification.`
+                            : 'Issue an official serial so scans validate version and revocation status.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <input
+                      type="date"
+                      value={expiryDateInput}
+                      onChange={(e) => setExpiryDateInput(e.target.value)}
+                      aria-label="Optional card expiry date"
+                      title="Optional card expiry date"
+                      className="h-8 px-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--bg-primary))] text-[11px] text-[hsl(var(--text-primary))]"
+                    />
+                    <button
+                      type="button"
+                      disabled={issuingCard}
+                      onClick={() => void handleIssueOrReissueCard()}
+                      className="h-8 px-3 rounded-lg bg-[#0D2C68] hover:bg-[#103885] text-white text-[11px] font-bold inline-flex items-center gap-1.5 transition-colors disabled:opacity-60"
+                    >
+                      {issuingCard ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : activeCard ? (
+                        <RefreshCw className="w-3.5 h-3.5" />
+                      ) : (
+                        <BadgeCheck className="w-3.5 h-3.5" />
+                      )}
+                      {activeCard ? 'Reissue Replacement' : 'Issue Official Card'}
+                    </button>
+
+                    {activeCard && (
+                      <button
+                        type="button"
+                        onClick={() => setShowRevokeForm((v) => !v)}
+                        className="h-8 px-2.5 rounded-lg border border-rose-500/35 bg-rose-500/10 text-rose-500 hover:bg-rose-500/15 text-[11px] font-bold inline-flex items-center gap-1 transition-colors"
+                      >
+                        <Ban className="w-3.5 h-3.5" />
+                        Revoke
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyVerifyUrl()}
+                      title="Copy QR verification URL"
+                      className="h-8 px-2.5 rounded-lg border border-[hsl(var(--border))] text-[11px] font-semibold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] inline-flex items-center gap-1"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      Link
+                    </button>
+                  </div>
+                </div>
+
+                {showRevokeForm && activeCard && (
+                  <form
+                    onSubmit={(e) => void handleRevokeActiveCard(e)}
+                    className="rounded-xl border border-rose-500/30 bg-rose-500/5 p-3 space-y-2.5"
+                  >
+                    <p className="text-[11px] font-bold text-rose-400">
+                      Revoke {activeCard.cardSerial} (v{activeCard.cardVersion})
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <select
+                        value={revokeReason}
+                        onChange={(e) => setRevokeReason(e.target.value)}
+                        className="h-8 px-2.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--bg-primary))] text-xs text-[hsl(var(--text-primary))]"
+                      >
+                        {CARD_REVOCATION_REASONS.map((r) => (
+                          <option key={r} value={r}>
+                            {r}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        value={revokeNotes}
+                        onChange={(e) => setRevokeNotes(e.target.value)}
+                        maxLength={240}
+                        placeholder="Optional registry note…"
+                        className="h-8 px-2.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--bg-primary))] text-xs text-[hsl(var(--text-primary))]"
+                      />
+                    </div>
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowRevokeForm(false)}
+                        className="h-7 px-2.5 rounded-lg border border-[hsl(var(--border))] text-[11px] font-semibold text-[hsl(var(--text-secondary))]"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={revokingCard}
+                        className="h-7 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-60"
+                      >
+                        {revokingCard && <Loader2 className="w-3 h-3 animate-spin" />}
+                        Confirm Revoke
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {cardHistory.length > 0 && (
+                  <div className="pt-1 border-t border-[hsl(var(--border))]">
+                    <button
+                      type="button"
+                      onClick={() => setShowHistoryList((v) => !v)}
+                      className="w-full flex items-center justify-between text-[11px] font-semibold text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] py-1"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <History className="w-3.5 h-3.5" />
+                        Issuance History ({cardHistory.length})
+                      </span>
+                      {showHistoryList ? (
+                        <ChevronUp className="w-3.5 h-3.5" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+
+                    {showHistoryList && (
+                      <div className="mt-2 space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                        {cardHistory.map((rec) => (
+                          <div
+                            key={rec.id}
+                            className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-[hsl(var(--bg-primary))] border border-[hsl(var(--border))] text-[11px]"
+                          >
+                            <div className="min-w-0">
+                              <span className="font-mono font-bold text-[hsl(var(--text-primary))]">
+                                {rec.cardSerial}
+                              </span>{' '}
+                              <span className="text-[hsl(var(--text-tertiary))]">
+                                · v{rec.cardVersion} · {rec.orientation}
+                              </span>
+                              {rec.revocationReason && (
+                                <p className="text-[10px] text-rose-400 truncate">
+                                  Revoked: {rec.revocationReason}
+                                </p>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="text-[10px] text-[hsl(var(--text-tertiary))]">
+                                {new Date(rec.issuedAt).toLocaleDateString()}
+                              </span>
+                              <span
+                                className={cn(
+                                  'px-1.5 py-0.5 rounded-md text-[10px] font-bold uppercase',
+                                  rec.effectiveStatus === 'active'
+                                    ? 'bg-emerald-500/15 text-emerald-500'
+                                    : rec.effectiveStatus === 'revoked'
+                                      ? 'bg-rose-500/15 text-rose-500'
+                                      : 'bg-amber-500/15 text-amber-500',
+                                )}
+                              >
+                                {rec.effectiveStatus}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
             </div>
 
-            {/* Info */}
-            <div className="flex-1 bg-[#1a1a2e] flex flex-col items-center px-4 pt-10 pb-3">
-              <p className="text-sm font-black text-white text-center leading-tight">{fullName}</p>
-              <p className="text-[9px] text-amber-400 font-bold uppercase tracking-wider mt-0.5 text-center">
-                {classLabel}
-              </p>
-              <div className="mt-3 w-full space-y-1">
-                {[
-                  { label: 'Adm No', value: student.admission_number },
-                  { label: 'Class', value: student.className },
-                  { label: 'Guardian', value: student.guardian_name ?? '—' },
-                  { label: 'Phone', value: student.guardian_phone ?? '—' },
-                  { label: 'Email', value: student.email ?? '—' },
-                  { label: 'Expire', value: expireDate },
-                ].map(({ label, value }) => (
-                  <div key={label} className="flex items-baseline gap-1">
-                    <span className="text-[8px] text-gray-400 w-12 flex-shrink-0 font-semibold">{label}</span>
-                    <span className="text-[8px] text-gray-300 truncate">: {value}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* BACK */}
-          <div
-            style={{
-              width: '200px',
-              height: '320px',
-              borderRadius: '12px',
-              display: showBack ? 'flex' : 'none',
-              flexDirection: 'column',
-              overflow: 'hidden',
-              boxShadow: '0 20px 40px rgba(0,0,0,0.4)',
-              background: '#ffffff',
-            }}
-          >
-            <div className="bg-[#1a1a2e] px-4 py-2.5 flex items-center justify-center">
-              <p className="text-[8px] font-black text-white uppercase tracking-[1px]">Terms &amp; Conditions</p>
-            </div>
-            <div style={{ transform: 'scaleY(-1)', marginBottom: '-2px' }}>
-              <GoldWave />
-            </div>
-
-            <div className="flex-1 px-4 py-2 flex flex-col">
-              <p className="text-[7px] text-center text-gray-500 leading-relaxed">
-                This card is the property of <strong>{orgName}</strong>. It must be worn visibly on school premises at all times. Report loss to administration immediately.
-              </p>
-              <div className="mt-2 space-y-0.5">
-                {[
-                  { label: 'Admitted', value: admittedDate },
-                  { label: 'Expire', value: expireDate },
-                  { label: 'Guardian', value: student.guardian_name ?? '—' },
-                  { label: 'Contact', value: student.guardian_phone ?? '—' },
-                ].map(({ label, value }) => (
-                  <div key={label} className="flex items-baseline gap-1">
-                    <span className="text-[8px] text-gray-500 w-12 flex-shrink-0">{label}</span>
-                    <span className="text-[8px] text-gray-800">: {value}</span>
-                  </div>
-                ))}
+            {/* Template Settings Column (toggle on <lg via pane tabs; right sidebar on lg+) */}
+            <form
+              onSubmit={handleSaveTemplateSettings}
+              className={cn(
+                'rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] p-4 space-y-3.5',
+                mobilePane !== 'settings' && 'hidden',
+                showSettings ? 'lg:block lg:col-span-4' : 'lg:hidden',
+              )}
+            >
+              <div className="flex items-center justify-between border-b border-[hsl(var(--border))] pb-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-[hsl(var(--text-primary))]">
+                  Template Settings
+                </h3>
+                <span className="text-[10px] text-[hsl(var(--text-tertiary))]">All students</span>
               </div>
 
-              {/* Signature + QR */}
-              <div className="mt-3 flex items-end justify-between">
-                <div>
-                  <p className="font-['Brush_Script_MT',_cursive] text-[14px] text-[#1a1a2e] italic leading-tight">
-                    {fullName}
+              {/* Hybrid ID Card Color Theme Section */}
+              <div className="space-y-2.5 p-3 rounded-xl bg-[hsl(var(--bg-primary))] border border-[hsl(var(--border))] text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Palette className="w-3.5 h-3.5 text-[#0D2C68] dark:text-[#F4C129] shrink-0" />
+                    <span className="font-bold uppercase tracking-wider text-[10px] text-[hsl(var(--text-primary))] truncate">
+                      Card Color Theme
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0" aria-label="Active theme swatches">
+                    <span
+                      className="w-3.5 h-3.5 rounded-full border border-black/15"
+                      style={{ backgroundColor: resolvedTheme.primary }}
+                      title={`Primary: ${resolvedTheme.primary}`}
+                    />
+                    <span
+                      className="w-3.5 h-3.5 rounded-full border border-black/15"
+                      style={{ backgroundColor: resolvedTheme.accent }}
+                      title={`Accent: ${resolvedTheme.accent}`}
+                    />
+                  </div>
+                </div>
+
+                {/* 4-Way Theme Source Mode Selector */}
+                <div className="grid grid-cols-4 gap-1 p-0.5 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))]">
+                  {(
+                    [
+                      ['branding', 'Branding'],
+                      ['logo', 'Image'],
+                      ['preset', 'Presets'],
+                      ['custom', 'Custom'],
+                    ] as const
+                  ).map(([mode, label]) => {
+                    const active = draftConfig.themeMode === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => handleSelectThemeMode(mode)}
+                        className={cn(
+                          'h-7 px-1 rounded-md text-[10px] font-bold transition-colors truncate',
+                          active
+                            ? 'bg-[hsl(var(--bg-primary))] text-[hsl(var(--text-primary))] shadow-xs'
+                            : 'text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-primary))]',
+                        )}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Branding Mode Info */}
+                {draftConfig.themeMode === 'branding' && (
+                  <p className="text-[11px] text-[hsl(var(--text-tertiary))] leading-snug">
+                    Synced automatically with your school&apos;s Branding colors. Switch tabs to extract colors from an image or customize manually.
                   </p>
-                  <p className="text-[7px] font-bold text-gray-700 mt-0.5">{fullName}</p>
-                  <p className="text-[6px] text-gray-500">Student — {student.className}</p>
-                </div>
-                <div className="flex flex-col items-center">
-                  <div className="text-[#1a1a2e]">
-                    <MiniQR value={student.admission_number ?? student.id} size={44} />
-                  </div>
-                  <span className="text-[6px] text-gray-400 mt-0.5">QR</span>
-                </div>
-              </div>
-            </div>
+                )}
 
-            {/* Footer */}
-            <div>
-              <GoldWave flip />
-              <div className="bg-[#1a1a2e] px-4 py-2 flex flex-col items-center">
-                <p className="text-[8px] font-black text-white uppercase tracking-[1px]">{orgName}</p>
-                <p className="text-[6px] text-amber-400 uppercase tracking-widest">Student Identity Card</p>
+                {/* Image / Logo Color Detection Panel */}
+                {draftConfig.themeMode === 'logo' && (
+                  <div className="space-y-2.5">
+                    <input
+                      ref={colorFileInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                      onChange={(e) => void handleExtractFromUpload(e)}
+                      className="hidden"
+                    />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        disabled={extractingColors}
+                        onClick={() => colorFileInputRef.current?.click()}
+                        className="h-9 px-2.5 rounded-lg bg-[#0D2C68] hover:bg-[#103885] text-white text-[11px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+                      >
+                        {extractingColors ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                        ) : (
+                          <Upload className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span className="truncate">Upload Image</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={extractingColors || !school.logoUrl}
+                        onClick={() => void handleExtractFromSchoolLogo()}
+                        className="h-9 px-2.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] hover:bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-primary))] text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                        title={
+                          school.logoUrl
+                            ? 'Extract palette from current school logo'
+                            : 'No school logo uploaded yet'
+                        }
+                      >
+                        <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">School Logo</span>
+                      </button>
+                    </div>
+
+                    {extractError && (
+                      <p className="text-[11px] text-rose-600 dark:text-rose-400 leading-snug bg-rose-500/10 border border-rose-500/25 rounded-lg px-2.5 py-1.5">
+                        {extractError}
+                      </p>
+                    )}
+
+                    {(draftConfig.extractedSwatches?.length || 0) > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-semibold text-[hsl(var(--text-tertiary))]">
+                            Detected Colors (tap to assign)
+                          </span>
+                          <div className="inline-flex rounded-md border border-[hsl(var(--border))] overflow-hidden text-[9px] font-bold">
+                            <button
+                              type="button"
+                              onClick={() => setSwatchTarget('primary')}
+                              className={cn(
+                                'px-1.5 py-0.5 transition-colors',
+                                swatchTarget === 'primary'
+                                  ? 'bg-[#0D2C68] text-white'
+                                  : 'text-[hsl(var(--text-tertiary))]',
+                              )}
+                            >
+                              Primary
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSwatchTarget('accent')}
+                              className={cn(
+                                'px-1.5 py-0.5 transition-colors',
+                                swatchTarget === 'accent'
+                                  ? 'bg-[#0D2C68] text-white'
+                                  : 'text-[hsl(var(--text-tertiary))]',
+                              )}
+                            >
+                              Accent
+                            </button>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {samplePreviewUrl && (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={samplePreviewUrl}
+                              alt="Uploaded color sample"
+                              className="w-7 h-7 rounded-md object-contain bg-white border border-[hsl(var(--border))] shrink-0"
+                            />
+                          )}
+                          {(draftConfig.extractedSwatches || []).map((swatch) => {
+                            const isPrimary = resolvedTheme.primary === swatch;
+                            const isAccent = resolvedTheme.accent === swatch;
+                            return (
+                              <button
+                                key={swatch}
+                                type="button"
+                                onClick={() => handleColorFieldChange(swatchTarget, swatch)}
+                                title={`Use ${swatch} as ${swatchTarget}`}
+                                className={cn(
+                                  'w-7 h-7 rounded-full border-2 transition-transform hover:scale-105 cursor-pointer',
+                                  isPrimary || isAccent
+                                    ? 'border-[hsl(var(--text-primary))] ring-2 ring-[#F4C129]/60'
+                                    : 'border-black/15',
+                                )}
+                                style={{ backgroundColor: swatch }}
+                                aria-label={`Assign ${swatch} as ${swatchTarget} color`}
+                              />
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Curated Presets Grid */}
+                {draftConfig.themeMode === 'preset' && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {ID_CARD_THEME_PRESETS.map((preset) => {
+                      const active =
+                        draftConfig.presetId === preset.id ||
+                        (resolvedTheme.primary === preset.primary &&
+                          resolvedTheme.accent === preset.accent);
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() =>
+                            setDraftConfig((prev) => ({
+                              ...prev,
+                              themeMode: 'preset',
+                              presetId: preset.id,
+                              primaryColor: preset.primary,
+                              accentColor: preset.accent,
+                            }))
+                          }
+                          className={cn(
+                            'flex items-center gap-2 px-2 py-1.5 rounded-lg border text-left transition-all',
+                            active
+                              ? 'border-[#0D2C68] bg-[#0D2C68]/8 dark:border-[#F4C129] dark:bg-[#F4C129]/10'
+                              : 'border-[hsl(var(--border))] hover:border-[hsl(var(--text-tertiary))]',
+                          )}
+                        >
+                          <span className="inline-flex shrink-0 -space-x-1">
+                            <span
+                              className="w-3.5 h-3.5 rounded-full border border-white/80"
+                              style={{ backgroundColor: preset.primary }}
+                            />
+                            <span
+                              className="w-3.5 h-3.5 rounded-full border border-white/80"
+                              style={{ backgroundColor: preset.accent }}
+                            />
+                          </span>
+                          <span className="text-[10px] font-semibold text-[hsl(var(--text-primary))] truncate">
+                            {preset.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Fine-Tune Primary & Accent Pickers (Always available for Image/Preset/Custom) */}
+                {draftConfig.themeMode !== 'branding' && (
+                  <div className="pt-1.5 border-t border-[hsl(var(--border))] space-y-2">
+                    <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-1.5">
+                      <label className="space-y-1 min-w-0">
+                        <span className="block text-[10px] font-semibold text-[hsl(var(--text-secondary))]">
+                          Primary
+                        </span>
+                        <div className="flex items-center gap-1.5 h-8 px-1.5 rounded-lg bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))]">
+                          <input
+                            type="color"
+                            value={resolvedTheme.primary}
+                            onChange={(e) => handleColorFieldChange('primary', e.target.value)}
+                            className="w-5 h-5 rounded cursor-pointer border-0 bg-transparent p-0 shrink-0"
+                            aria-label="Primary ID card color"
+                          />
+                          <input
+                            type="text"
+                            value={draftConfig.primaryColor}
+                            onChange={(e) => handleColorFieldChange('primary', e.target.value)}
+                            maxLength={7}
+                            className="w-full min-w-0 bg-transparent text-[11px] font-mono uppercase text-[hsl(var(--text-primary))] focus:outline-none"
+                          />
+                        </div>
+                      </label>
+
+                      <button
+                        type="button"
+                        onClick={handleSwapThemeColors}
+                        title="Swap Primary and Accent colors"
+                        aria-label="Swap Primary and Accent colors"
+                        className="h-8 w-8 rounded-lg border border-[hsl(var(--border))] hover:bg-[hsl(var(--bg-tertiary))] flex items-center justify-center text-[hsl(var(--text-secondary))] shrink-0"
+                      >
+                        <ArrowLeftRight className="w-3.5 h-3.5" />
+                      </button>
+
+                      <label className="space-y-1 min-w-0">
+                        <span className="block text-[10px] font-semibold text-[hsl(var(--text-secondary))]">
+                          Accent
+                        </span>
+                        <div className="flex items-center gap-1.5 h-8 px-1.5 rounded-lg bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))]">
+                          <input
+                            type="color"
+                            value={resolvedTheme.accent}
+                            onChange={(e) => handleColorFieldChange('accent', e.target.value)}
+                            className="w-5 h-5 rounded cursor-pointer border-0 bg-transparent p-0 shrink-0"
+                            aria-label="Accent ID card color"
+                          />
+                          <input
+                            type="text"
+                            value={draftConfig.accentColor}
+                            onChange={(e) => handleColorFieldChange('accent', e.target.value)}
+                            maxLength={7}
+                            className="w-full min-w-0 bg-transparent text-[11px] font-mono uppercase text-[hsl(var(--text-primary))] focus:outline-none"
+                          />
+                        </div>
+                      </label>
+                    </div>
+
+                    {resolvedTheme.headerTitleAutoWhite && (
+                      <p className="text-[10px] text-amber-700 dark:text-amber-300 leading-snug">
+                        School name auto-adjusted to {resolvedTheme.headerSubtitleColor === '#FFFFFF' ? 'white' : 'dark'} on the header for clear readability.
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
-            </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-3 text-xs">
+                <label className="space-y-1">
+                  <span className="font-semibold text-[hsl(var(--text-secondary))]">Academic Year</span>
+                  <input
+                    value={draftConfig.academicYear}
+                    onChange={(e) => setDraftConfig({ ...draftConfig, academicYear: e.target.value })}
+                    className="w-full h-9 px-2.5 rounded-lg bg-[hsl(var(--bg-primary))] border border-[hsl(var(--border))] text-[hsl(var(--text-primary))]"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="font-semibold text-[hsl(var(--text-secondary))]">Valid Thru</span>
+                  <input
+                    value={draftConfig.validThruLabel}
+                    onChange={(e) => setDraftConfig({ ...draftConfig, validThruLabel: e.target.value })}
+                    className="w-full h-9 px-2.5 rounded-lg bg-[hsl(var(--bg-primary))] border border-[hsl(var(--border))] text-[hsl(var(--text-primary))]"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="font-semibold text-[hsl(var(--text-secondary))]">Principal Name</span>
+                  <input
+                    value={draftConfig.principalName}
+                    onChange={(e) => setDraftConfig({ ...draftConfig, principalName: e.target.value })}
+                    className="w-full h-9 px-2.5 rounded-lg bg-[hsl(var(--bg-primary))] border border-[hsl(var(--border))] text-[hsl(var(--text-primary))]"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="font-semibold text-[hsl(var(--text-secondary))]">Title</span>
+                  <input
+                    value={draftConfig.principalTitle}
+                    onChange={(e) => setDraftConfig({ ...draftConfig, principalTitle: e.target.value })}
+                    className="w-full h-9 px-2.5 rounded-lg bg-[hsl(var(--bg-primary))] border border-[hsl(var(--border))] text-[hsl(var(--text-primary))]"
+                  />
+                </label>
+                <div className="sm:col-span-2 lg:col-span-1 xl:col-span-2 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--bg-primary))] p-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {sanitizeSignatureDataUrl(draftConfig.principalSignatureUrl) ? (
+                      <div className="bg-white border border-slate-200 rounded px-2 py-1 shrink-0">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={sanitizeSignatureDataUrl(draftConfig.principalSignatureUrl)!}
+                          alt="Principal signature preview"
+                          className="h-6 max-w-[110px] object-contain"
+                        />
+                      </div>
+                    ) : (
+                      <span className="text-[11px] text-[hsl(var(--text-tertiary))]">
+                        No signature image saved (uses typed script)
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setSigModalOpen(true)}
+                      className="h-8 px-2.5 rounded-lg bg-[hsl(var(--accent)/0.12)] text-[hsl(var(--accent))] hover:bg-[hsl(var(--accent)/0.2)] text-[11px] font-bold inline-flex items-center gap-1.5"
+                    >
+                      <PenTool className="w-3 h-3" />
+                      {draftConfig.principalSignatureUrl ? 'Update Signature' : 'Draw / Upload Signature'}
+                    </button>
+                    {draftConfig.principalSignatureUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setDraftConfig({ ...draftConfig, principalSignatureUrl: null })}
+                        className="h-8 px-2.5 rounded-lg border border-[hsl(var(--border))] text-[11px] font-semibold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))]"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <label className="space-y-1">
+                  <span className="font-semibold text-[hsl(var(--text-secondary))]">Founded Year</span>
+                  <input
+                    value={draftConfig.foundedYear}
+                    onChange={(e) => setDraftConfig({ ...draftConfig, foundedYear: e.target.value })}
+                    className="w-full h-9 px-2.5 rounded-lg bg-[hsl(var(--bg-primary))] border border-[hsl(var(--border))] text-[hsl(var(--text-primary))]"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="font-semibold text-[hsl(var(--text-secondary))]">Verified Prefix</span>
+                  <input
+                    value={draftConfig.verifiedPrefix}
+                    onChange={(e) => setDraftConfig({ ...draftConfig, verifiedPrefix: e.target.value })}
+                    className="w-full h-9 px-2.5 rounded-lg bg-[hsl(var(--bg-primary))] border border-[hsl(var(--border))] text-[hsl(var(--text-primary))]"
+                  />
+                </label>
+                <label className="sm:col-span-2 lg:col-span-1 xl:col-span-2 space-y-1">
+                  <span className="font-semibold text-[hsl(var(--text-secondary))]">School Location</span>
+                  <input
+                    value={draftConfig.schoolLocation}
+                    onChange={(e) => setDraftConfig({ ...draftConfig, schoolLocation: e.target.value })}
+                    className="w-full h-9 px-2.5 rounded-lg bg-[hsl(var(--bg-primary))] border border-[hsl(var(--border))] text-[hsl(var(--text-primary))]"
+                  />
+                </label>
+                <label className="sm:col-span-2 lg:col-span-1 xl:col-span-2 space-y-1">
+                  <span className="font-semibold text-[hsl(var(--text-secondary))]">School Motto</span>
+                  <input
+                    value={draftConfig.motto}
+                    onChange={(e) => setDraftConfig({ ...draftConfig, motto: e.target.value })}
+                    className="w-full h-9 px-2.5 rounded-lg bg-[hsl(var(--bg-primary))] border border-[hsl(var(--border))] text-[hsl(var(--text-primary))]"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="font-semibold text-[hsl(var(--text-secondary))]">Contact Email</span>
+                  <input
+                    value={draftConfig.schoolEmail}
+                    onChange={(e) => setDraftConfig({ ...draftConfig, schoolEmail: e.target.value })}
+                    className="w-full h-9 px-2.5 rounded-lg bg-[hsl(var(--bg-primary))] border border-[hsl(var(--border))] text-[hsl(var(--text-primary))]"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="font-semibold text-[hsl(var(--text-secondary))]">Contact Phone</span>
+                  <input
+                    value={draftConfig.schoolPhone}
+                    onChange={(e) => setDraftConfig({ ...draftConfig, schoolPhone: e.target.value })}
+                    className="w-full h-9 px-2.5 rounded-lg bg-[hsl(var(--bg-primary))] border border-[hsl(var(--border))] text-[hsl(var(--text-primary))]"
+                  />
+                </label>
+                <label className="sm:col-span-2 lg:col-span-1 xl:col-span-2 space-y-1">
+                  <span className="font-semibold text-[hsl(var(--text-secondary))]">Website</span>
+                  <input
+                    value={draftConfig.schoolWebsite}
+                    onChange={(e) => setDraftConfig({ ...draftConfig, schoolWebsite: e.target.value })}
+                    className="w-full h-9 px-2.5 rounded-lg bg-[hsl(var(--bg-primary))] border border-[hsl(var(--border))] text-[hsl(var(--text-primary))]"
+                  />
+                </label>
+              </div>
+
+              <div className="space-y-2 pt-1 text-xs">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-[hsl(var(--text-tertiary))]">
+                  Card Display Options
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-2">
+                  {(
+                    [
+                      ['showLanyardSlot', 'Lanyard Slot', 'Front & Back'],
+                      ['showMagneticStripe', 'Mag Stripe', 'Back side'],
+                      ['showHouse', 'Show House', 'Front side'],
+                      ['showBloodGroup', 'Blood Group', 'Front side'],
+                    ] as const
+                  ).map(([key, label, sideHint]) => {
+                    const checked = Boolean(draftConfig[key]);
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        role="switch"
+                        aria-checked={checked}
+                        aria-label={`Toggle ${label}`}
+                        onClick={() => handleToggleCardOption(key, label)}
+                        className={cn(
+                          'w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border text-left transition-all cursor-pointer select-none',
+                          checked
+                            ? 'bg-[#0D2C68]/8 border-[#0D2C68]/35 dark:bg-[#F4C129]/10 dark:border-[#F4C129]/35'
+                            : 'bg-[hsl(var(--bg-primary))] border-[hsl(var(--border))] hover:border-[hsl(var(--text-tertiary))]',
+                        )}
+                      >
+                        <div className="min-w-0">
+                          <span className="block font-semibold text-[hsl(var(--text-primary))] truncate leading-tight">
+                            {label}
+                          </span>
+                          <span className="block text-[10px] text-[hsl(var(--text-tertiary))] mt-0.5 leading-tight">
+                            {sideHint}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span
+                            className={cn(
+                              'px-1.5 py-0.5 rounded-md text-[10px] font-bold leading-none',
+                              checked
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-slate-200/80 text-slate-600 dark:bg-slate-700 dark:text-slate-300',
+                            )}
+                          >
+                            {checked ? 'On' : 'Off'}
+                          </span>
+                          <span
+                            className={cn(
+                              'relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors',
+                              checked ? 'bg-[#0D2C68] dark:bg-[#F4C129]' : 'bg-slate-300 dark:bg-slate-600',
+                            )}
+                          >
+                            <span
+                              className={cn(
+                                'pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow-xs transform transition-transform mt-0.5',
+                                checked ? 'translate-x-4.5' : 'translate-x-0.5',
+                              )}
+                            />
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={isPending}
+                className="w-full h-10 rounded-xl bg-[#0D2C68] hover:bg-[#103885] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+              >
+                {isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                Save Template Settings
+              </button>
+            </form>
           </div>
         </div>
 
-        {/* Actions */}
-        <div className="flex gap-2 px-5 pb-5">
-          <button
-            onClick={() => setShowBack((v) => !v)}
-            className="flex items-center justify-center gap-1.5 flex-1 py-2.5 rounded-xl border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            {showBack ? 'Show Front' : 'Flip to Back'}
-          </button>
-          <button
-            onClick={handlePrint}
-            className="flex items-center justify-center gap-1.5 flex-1 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-white text-xs font-bold hover:opacity-90 transition-opacity"
-          >
-            <Printer className="w-3.5 h-3.5" />
-            Print Card
-          </button>
+        {/* Sticky Responsive Action Footer */}
+        <div className="shrink-0 px-3.5 sm:px-6 py-3 border-t border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))]">
+          <div className="grid grid-cols-2 sm:flex sm:items-center sm:justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setMobilePane('preview');
+                setViewMode((v) => (v === 'front' ? 'back' : 'front'));
+              }}
+              className="h-10 px-3.5 rounded-xl border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] inline-flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{viewMode === 'front' ? 'Flip to Back' : 'Show Front'}</span>
+            </button>
+
+            <div className="contents sm:flex sm:items-center sm:gap-2">
+              <button
+                type="button"
+                disabled={exporting !== null}
+                onClick={() => void handleExport('png')}
+                className="h-10 px-3.5 rounded-xl border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+              >
+                {exporting === 'png' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                ) : (
+                  <Download className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className="truncate">Download PNG</span>
+              </button>
+              <button
+                type="button"
+                disabled={exporting !== null}
+                onClick={() => void handleExport('a4')}
+                className="h-10 px-3.5 rounded-xl border border-[#0D2C68]/25 bg-[#0D2C68]/8 text-[#0D2C68] dark:text-amber-300 dark:border-amber-400/30 dark:bg-amber-400/10 hover:bg-[#0D2C68]/15 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+              >
+                {exporting === 'a4' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                ) : (
+                  <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className="truncate">A4 Sheet PDF</span>
+              </button>
+              <button
+                type="button"
+                disabled={exporting !== null}
+                onClick={() => void handleExport('pdf')}
+                className="h-10 px-4 rounded-xl bg-gradient-to-r from-[#0D2C68] to-[#163a82] hover:opacity-95 text-[#F4C129] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow-sm transition-opacity disabled:opacity-60"
+              >
+                {exporting === 'pdf' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                ) : (
+                  <Printer className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className="truncate">Print CR80 PDF</span>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
+
+      <DigitalSignatureModal
+        isOpen={sigModalOpen}
+        onClose={() => setSigModalOpen(false)}
+        title="Principal Official Signature"
+        description="Draw, upload a PNG/JPEG/WebP signature scan, or type an official signature for CR80 Student ID cards."
+        initialSignatureUrl={draftConfig.principalSignatureUrl}
+        onSave={(dataUrl) => {
+          setDraftConfig((prev) => ({
+            ...prev,
+            principalSignatureUrl: sanitizeSignatureDataUrl(dataUrl),
+          }));
+          setSigModalOpen(false);
+        }}
+      />
     </div>
   );
 }

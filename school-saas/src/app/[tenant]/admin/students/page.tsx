@@ -1,4 +1,7 @@
 import { createClient } from '@/lib/supabase/server';
+import { getPgPool } from '@/lib/db/pg-fallback';
+import { readStudentIdCardConfigByTenantId } from '@/lib/actions/student-id-card';
+import { formatSchoolLocation } from '@/lib/types/student-id-card';
 import { MergedStudentsClient } from './_components/merged-students-client';
 
 export default async function StudentsPage({ params }: { params: Promise<{ tenant: string }> }) {
@@ -7,18 +10,50 @@ export default async function StudentsPage({ params }: { params: Promise<{ tenan
 
   const { data: tenantData } = await supabase
     .from('tenants')
-    .select('id')
+    .select('id, name, slug, logo_url, primary_color, secondary_color, contact_email, contact_phone, address, city, country, domain')
     .eq('slug', tenant)
     .single();
 
   const tenantId = tenantData?.id;
   if (!tenantId) return <div className="p-8 text-sm text-[hsl(var(--text-tertiary))]">Tenant not found.</div>;
 
+  const { data: currentYearRow } = await supabase
+    .from('academic_years')
+    .select('name')
+    .eq('tenant_id', tenantId)
+    .eq('is_current', true)
+    .maybeSingle();
+
+  const schoolInfo = {
+    name: tenantData.name || tenant,
+    slug: tenantData.slug || tenant,
+    logoUrl: tenantData.logo_url || null,
+    primaryColor: tenantData.primary_color || '#0D2C68',
+    secondaryColor: tenantData.secondary_color || '#F4C129',
+    location: formatSchoolLocation({
+      address: tenantData.address,
+      city: tenantData.city,
+      country: tenantData.country,
+    }),
+    contactEmail: tenantData.contact_email || null,
+    contactPhone: tenantData.contact_phone || null,
+    domain: tenantData.domain || null,
+    address: tenantData.address || null,
+    city: tenantData.city || null,
+    country: tenantData.country || null,
+  };
+
+  const initialIdCardConfig = await readStudentIdCardConfigByTenantId(
+    tenantId,
+    schoolInfo,
+    currentYearRow?.name || null,
+  );
+
   // Fetch all students with class enrollment info
   const { data: studentsData } = await supabase
     .from('students')
     .select(`
-      id, first_name, last_name, admission_number, email, phone, gender, date_of_birth,
+      id, profile_id, first_name, last_name, admission_number, email, phone, gender, date_of_birth,
       guardian_name, guardian_phone, guardian_email, guardian_relationship,
       address, blood_group, medical_notes,
       is_active, admitted_at, avatar_url,
@@ -47,6 +82,7 @@ export default async function StudentsPage({ params }: { params: Promise<{ tenan
   }
   interface StudentRow {
     id: string;
+    profile_id: string | null;
     first_name: string;
     last_name: string;
     admission_number: string | null;
@@ -72,6 +108,31 @@ export default async function StudentsPage({ params }: { params: Promise<{ tenan
     name: c.name,
     sections: (c.sections || []).map((s) => ({ id: s.id, name: s.name })),
   }));
+
+  const houseMap = new Map<string, string>();
+  try {
+    const pool = getPgPool();
+    if (pool) {
+      const houseRes = await pool.query(
+        `SELECT DISTINCT ON (sra.student_id)
+                sra.student_id,
+                sh.name AS house_name
+           FROM public.student_resource_allocations sra
+           JOIN public.school_houses sh ON sh.id = sra.house_id
+          WHERE sra.tenant_id = $1
+            AND sra.house_id IS NOT NULL
+          ORDER BY sra.student_id, sra.created_at DESC`,
+        [tenantId],
+      );
+      for (const row of houseRes.rows) {
+        if (row.student_id && row.house_name) {
+          houseMap.set(String(row.student_id), String(row.house_name));
+        }
+      }
+    }
+  } catch {
+    // Non-fatal: students without house table rows remain null
+  }
 
   const students = ((studentsData || []) as unknown as StudentRow[]).map((s) => {
     const currentEnrollment = s.class_enrollments?.find((e) => e.academic_years?.is_current);
@@ -99,7 +160,9 @@ export default async function StudentsPage({ params }: { params: Promise<{ tenan
       avatar_url: s.avatar_url,
       className: cls?.name || '',
       sectionName: section?.name || '',
+      house_name: houseMap.get(s.id) || null,
       isEnrolled: !!currentEnrollment,
+      hasPortalAccount: Boolean(s.profile_id),
     };
   });
 
@@ -108,6 +171,8 @@ export default async function StudentsPage({ params }: { params: Promise<{ tenan
       initialStudents={students}
       classOptions={classOptions}
       tenant={tenant}
+      schoolInfo={schoolInfo}
+      initialIdCardConfig={initialIdCardConfig}
     />
   );
 }

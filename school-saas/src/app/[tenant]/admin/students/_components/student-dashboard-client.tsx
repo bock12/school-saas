@@ -22,9 +22,9 @@ export function StudentDashboardClient({ tenant, totalStudents, activeStudents }
     { label: 'Import Students', desc: 'Bulk upload CSV rosters', href: `/${tenant}/admin/students/bulk`, icon: Upload },
     { label: 'Promote Students', desc: 'Class promotion engine', href: `/${tenant}/admin/students/promotions`, icon: TrendingUp },
     { label: 'Assign Class', desc: 'Bulk class allocation', href: `/${tenant}/admin/students/allocation`, icon: Layers },
-    { label: 'Print Student ID', desc: 'Generate barcodes & ID cards', href: `/${tenant}/admin/students/bulk`, icon: QrCode },
+    { label: 'Print Student ID', desc: 'Generate barcodes & ID cards', href: `/${tenant}/admin/students/bulk?tab=ids`, icon: QrCode },
     { label: 'Generate Admission #', desc: 'Auto-identity pool config', href: `/${tenant}/admin/students/bulk`, icon: ClipboardCheck },
-    { label: 'Export Data', desc: 'Download rosters', href: `/${tenant}/admin/students/bulk`, icon: Download },
+    { label: 'Export Data', desc: 'Download rosters', href: `/${tenant}/admin/students/bulk?tab=export`, icon: Download },
   ];
 
   return (

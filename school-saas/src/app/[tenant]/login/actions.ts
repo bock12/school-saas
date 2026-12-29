@@ -4,24 +4,10 @@ import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getPgPool } from '@/lib/db/pg-fallback';
 import { tenantPath } from '@/lib/tenant-url';
+import { buildSyntheticStudentEmail } from './provision-auth';
 
-/**
- * Generate a secure temporary password (12 chars: uppercase, lowercase, number, special)
- */
-function generateSecureTempPassword(): string {
-  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // excluded O, I for clarity
-  const lower = 'abcdefghijkmnpqrstuvwxyz'; // excluded l, o for clarity
-  const nums = '23456789';
-  const special = '!@#$%^&*';
-  const all = upper + lower + nums + special;
-
-  const shuffle = (arr: string) => Array.from(arr).sort(() => Math.random() - 0.5);
-  const chars = shuffle(upper + lower + nums + special);
-  let pwd = '';
-  for (let i = 0; i < 12; i++) {
-    pwd += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return pwd;
+function sanitizePostgrestToken(raw: string): string {
+  return raw.replace(/[,()%*\\]/g, '').trim();
 }
 
 export async function loginToTenant(
@@ -61,7 +47,6 @@ export async function loginToTenant(
     emailToAuth = 'superadmin@schoolsaas.com';
   }
 
-  // If signing into super admin portal or if identifier belongs to superadmin
   if (isSuperAdminPortal || emailToAuth.includes('superadmin')) {
     const { data: saAuthData, error: saAuthErr } = await supabase.auth.signInWithPassword({
       email: emailToAuth,
@@ -123,162 +108,413 @@ export async function loginToTenant(
     return { error: 'School portal not found' };
   }
 
+  // Helper to verify profile after successful signInWithPassword and compute destination
+  const completeAuthenticatedRedirect = async (userId: string, userMetadata?: Record<string, unknown>) => {
+    let profile: {
+      role: string;
+      tenant_id: string | null;
+      is_active?: boolean | null;
+      requires_password_change?: boolean | null;
+    } | null = null;
+
+    if (pool) {
+      try {
+        const pRes = await pool.query(
+          `SELECT role, tenant_id, is_active, requires_password_change
+           FROM profiles
+           WHERE id = $1
+           LIMIT 1`,
+          [userId]
+        );
+        if (pRes.rows.length > 0) {
+          profile = pRes.rows[0];
+        }
+      } catch (e) {
+        console.warn('[loginToTenant] PG post-auth profile lookup error:', e);
+      }
+    }
+
+    if (!profile) {
+      const { data: profileData } = await adminSupabase
+        .from('profiles')
+        .select('role, tenant_id, is_active, requires_password_change')
+        .eq('id', userId)
+        .maybeSingle();
+      profile = profileData;
+    }
+
+    if (!profile) {
+      await supabase.auth.signOut();
+      return { error: 'User profile not found. Please contact administrator.' };
+    }
+
+    if (profile.is_active === false) {
+      await supabase.auth.signOut();
+      return { error: 'Your portal account is inactive. Please contact your school administrator.' };
+    }
+
+    // Tenant scope verification
+    if (profile.role !== 'super_admin' && profile.tenant_id !== tenant!.id) {
+      let isOrgAdminAccess = false;
+      let targetTenantSlug: string | null = null;
+
+      if (profile.role === 'org_admin' && tenant!.parent_id === profile.tenant_id) {
+        isOrgAdminAccess = true;
+      }
+
+      if (!isOrgAdminAccess && profile.tenant_id) {
+        const { data: userTenant } = await adminSupabase
+          .from('tenants')
+          .select('slug, parent_id')
+          .eq('id', profile.tenant_id)
+          .maybeSingle();
+
+        if (userTenant && userTenant.parent_id === tenant!.id) {
+          targetTenantSlug = userTenant.slug;
+        }
+      }
+
+      if (!isOrgAdminAccess && !targetTenantSlug) {
+        await supabase.auth.signOut();
+        return { error: 'Access denied. Your account does not belong to this school portal.' };
+      }
+
+      const activeSlug = targetTenantSlug || tenantSlug;
+      if (profile.requires_password_change || userMetadata?.requires_password_change === true) {
+        return { redirectTo: tenantPath(activeSlug, '/set-password') };
+      }
+
+      let rolePath = tenantPath(activeSlug, '/admin');
+      if (profile.role === 'teacher') rolePath = tenantPath(activeSlug, '/teacher');
+      if (profile.role === 'student') rolePath = tenantPath(activeSlug, '/student');
+      if (profile.role === 'parent') rolePath = tenantPath(activeSlug, '/parent');
+      if (profile.role === 'exam_officer') rolePath = tenantPath(activeSlug, '/exam-office');
+      return { redirectTo: rolePath };
+    }
+
+    // Best-effort last login timestamp
+    void adminSupabase
+      .from('profiles')
+      .update({ last_login_at: new Date().toISOString() })
+      .eq('id', userId);
+
+    if (profile.requires_password_change || userMetadata?.requires_password_change === true) {
+      return { redirectTo: tenantPath(tenantSlug, '/set-password') };
+    }
+
+    let rolePath = tenantPath(tenantSlug, '/admin');
+    if (profile.role === 'super_admin') rolePath = '/super-admin';
+    if (profile.role === 'teacher') rolePath = tenantPath(tenantSlug, '/teacher');
+    if (profile.role === 'student') rolePath = tenantPath(tenantSlug, '/student');
+    if (profile.role === 'parent') rolePath = tenantPath(tenantSlug, '/parent');
+    if (profile.role === 'exam_officer') rolePath = tenantPath(tenantSlug, '/exam-office');
+
+    return { redirectTo: rolePath };
+  };
+
   // 2. Targeted fetch of Applicant records
   let searchToken = cleanId;
   if (cleanLower.includes('@student.schoolsaas.com')) {
     searchToken = cleanLower.split('@')[0];
   }
 
-  // Build safe query using parameterized filters instead of string interpolation
-  let queryBuilder = adminSupabase
-    .from('applicants')
-    .select('id, tenant_id, stage, account_provisioned, student_username, student_id_number, student_password_temp, parent_username, parent_password_temp, parent_email, parent_phone, phone, first_name, last_name, dob, address, created_at')
-    .eq('tenant_id', tenant.id);
+  const safeToken = sanitizePostgrestToken(searchToken);
+  const safeClean = sanitizePostgrestToken(cleanId);
+  const safePhoneNorm = sanitizePostgrestToken(inputPhoneNorm);
 
-  // Apply filters safely using individual eq/or calls
-  queryBuilder = queryBuilder
-    .or(`student_username.ilike.${searchToken}`)
-    .or(`student_id_number.ilike.${searchToken}`)
-    .or(`parent_username.ilike.${cleanId}`)
-    .or(`parent_email.ilike.${cleanId}`);
-
-  if (inputPhoneNorm.length >= 6) {
-    queryBuilder = queryBuilder
-      .or(`parent_phone.ilike.%${inputPhoneNorm}%`)
-      .or(`phone.ilike.%${inputPhoneNorm}%`);
+  const applicantOrClauses: string[] = [];
+  if (safeToken) {
+    applicantOrClauses.push(`student_username.ilike.${safeToken}`);
+    applicantOrClauses.push(`student_id_number.ilike.${safeToken}`);
+  }
+  if (safeClean) {
+    applicantOrClauses.push(`parent_username.ilike.${safeClean}`);
+    applicantOrClauses.push(`parent_email.ilike.${safeClean}`);
+    applicantOrClauses.push(`email.ilike.${safeClean}`);
+  }
+  if (safePhoneNorm.length >= 6) {
+    applicantOrClauses.push(`parent_phone.ilike.%${safePhoneNorm}%`);
+    applicantOrClauses.push(`phone.ilike.%${safePhoneNorm}%`);
   }
   if (cleanLower.startsWith('app-') && cleanLower.length >= 12) {
-    const idSub = cleanLower.replace('app-', '');
-    queryBuilder = queryBuilder.or(`id.ilike.${idSub}%`);
-  }
-
-  const { data: applicantsResData } = await queryBuilder.limit(10);
-
-  const applicants = applicantsResData || [];
-  let matchedApplicant: any = null;
-
-  if (applicants.length > 0) {
-    const matchApplicant = (a: any) => {
-      const sUser = (a.student_username || '').toLowerCase();
-      const sId = (a.student_id_number || '').toLowerCase();
-      const pUser = (a.parent_username || '').toLowerCase();
-      const pEmail = (a.parent_email || '').toLowerCase();
-      const pPhoneNorm = normalizePhone(a.parent_phone || '');
-      const sPhoneNorm = normalizePhone(a.phone || '');
-      const appRef = `app-${a.id.substring(0, 8).toLowerCase()}`;
-
-      const phoneMatched =
-        (inputPhoneNorm.length >= 6 && pPhoneNorm.length >= 6 && (pPhoneNorm === inputPhoneNorm || pPhoneNorm.endsWith(inputPhoneNorm) || inputPhoneNorm.endsWith(pPhoneNorm))) ||
-        (inputPhoneNorm.length >= 6 && sPhoneNorm.length >= 6 && (sPhoneNorm === inputPhoneNorm || sPhoneNorm.endsWith(inputPhoneNorm) || inputPhoneNorm.endsWith(sPhoneNorm)));
-
-      return (
-        sUser === cleanLower ||
-        sUser === searchToken.toLowerCase() ||
-        sId === cleanLower ||
-        sId === searchToken.toLowerCase() ||
-        pUser === cleanLower ||
-        pEmail === cleanLower ||
-        phoneMatched ||
-        appRef === cleanLower
-      );
-    };
-
-    // Prioritize provisioned / allocated applicants first
-    matchedApplicant =
-      applicants.find(a => (a.account_provisioned || a.stage === 'Allocation') && matchApplicant(a)) ||
-      applicants.find(a => matchApplicant(a));
-  }
-
-  // Fallback for directly-created students (bypassing applicants table)
-  if (!matchedApplicant) {
-    const { data: directStudents } = await adminSupabase
-      .from('students')
-      .select('*')
-      .eq('tenant_id', tenant.id)
-      .or(`admission_number.ilike.%${searchToken}%`)
-      .or(`email.ilike.${cleanId}`)
-      .or(`phone.ilike.%${inputPhoneNorm || cleanId}%`)
-      .limit(1);
-
-    const directStudent = directStudents?.[0];
-
-    if (directStudent) {
-      matchedApplicant = {
-        id: directStudent.id,
-        tenant_id: directStudent.tenant_id,
-        stage: 'Allocation',
-        account_provisioned: true,
-        student_username: directStudent.admission_number,
-        student_id_number: directStudent.admission_number,
-        student_password_temp: generateSecureTempPassword(),
-        first_name: directStudent.first_name,
-        last_name: directStudent.last_name,
-        dob: directStudent.date_of_birth,
-        phone: directStudent.phone,
-        address: directStudent.address,
-        parent_name: directStudent.guardian_name,
-        parent_phone: directStudent.guardian_phone,
-        parent_email: directStudent.guardian_email,
-        is_direct_student: true,
-        created_at: directStudent.admitted_at || directStudent.created_at,
-      };
+    const idSub = sanitizePostgrestToken(cleanLower.replace('app-', ''));
+    if (idSub) {
+      applicantOrClauses.push(`id.ilike.${idSub}%`);
     }
   }
 
-  // 3. Handle Student / Parent login
+  let matchedApplicant: any = null;
+  if (applicantOrClauses.length > 0) {
+    const { data: applicantsResData } = await adminSupabase
+      .from('applicants')
+      .select(
+        'id, tenant_id, stage, account_provisioned, student_username, student_id_number, parent_username, parent_email, parent_phone, phone, email, first_name, last_name, dob, address, created_at'
+      )
+      .eq('tenant_id', tenant.id)
+      .or(applicantOrClauses.join(','))
+      .limit(10);
+
+    const applicants = applicantsResData || [];
+    if (applicants.length > 0) {
+      const matchApplicant = (a: any) => {
+        const sUser = (a.student_username || '').toLowerCase();
+        const sId = (a.student_id_number || '').toLowerCase();
+        const pUser = (a.parent_username || '').toLowerCase();
+        const pEmail = (a.parent_email || '').toLowerCase();
+        const pPhoneNorm = normalizePhone(a.parent_phone || '');
+        const sPhoneNorm = normalizePhone(a.phone || '');
+        const appRef = `app-${a.id.substring(0, 8).toLowerCase()}`;
+
+        const phoneMatched =
+          (inputPhoneNorm.length >= 6 &&
+            pPhoneNorm.length >= 6 &&
+            (pPhoneNorm === inputPhoneNorm ||
+              pPhoneNorm.endsWith(inputPhoneNorm) ||
+              inputPhoneNorm.endsWith(pPhoneNorm))) ||
+          (inputPhoneNorm.length >= 6 &&
+            sPhoneNorm.length >= 6 &&
+            (sPhoneNorm === inputPhoneNorm ||
+              sPhoneNorm.endsWith(inputPhoneNorm) ||
+              inputPhoneNorm.endsWith(sPhoneNorm)));
+
+        return (
+          sUser === cleanLower ||
+          sUser === searchToken.toLowerCase() ||
+          sId === cleanLower ||
+          sId === searchToken.toLowerCase() ||
+          pUser === cleanLower ||
+          pEmail === cleanLower ||
+          phoneMatched ||
+          appRef === cleanLower
+        );
+      };
+
+      matchedApplicant =
+        applicants.find((a) => (a.account_provisioned || a.stage === 'Allocation') && matchApplicant(a)) ||
+        applicants.find((a) => matchApplicant(a));
+    }
+  }
+
+  // 2b. Fallback for directly-created students (students table with or without applicant)
+  let matchedDirectStudent: {
+    id: string;
+    profile_id: string | null;
+    admission_number: string | null;
+    email: string | null;
+  } | null = null;
+
+  if (!matchedApplicant) {
+    const studentOrClauses: string[] = [];
+    if (safeToken) {
+      studentOrClauses.push(`admission_number.ilike.${safeToken}`);
+    }
+    if (safeClean) {
+      studentOrClauses.push(`email.ilike.${safeClean}`);
+    }
+    if (safePhoneNorm.length >= 6) {
+      studentOrClauses.push(`phone.ilike.%${safePhoneNorm}%`);
+    }
+
+    if (studentOrClauses.length > 0) {
+      const { data: directStudents } = await adminSupabase
+        .from('students')
+        .select('id, profile_id, admission_number, email, phone')
+        .eq('tenant_id', tenant.id)
+        .or(studentOrClauses.join(','))
+        .limit(5);
+
+      if (directStudents && directStudents.length > 0) {
+        matchedDirectStudent =
+          directStudents.find(
+            (s) =>
+              (s.admission_number || '').toLowerCase() === searchToken.toLowerCase() ||
+              (s.email || '').toLowerCase() === cleanLower
+          ) || directStudents[0];
+      }
+    }
+  }
+
+  // 2c. Fallback for directly-created parents (parents table lookup by phone/email)
+  let matchedDirectParent: {
+    id: string;
+    profile_id: string | null;
+    email: string | null;
+    phone: string | null;
+  } | null = null;
+
+  if (!matchedApplicant && !matchedDirectStudent) {
+    const parentOrClauses: string[] = [];
+    if (safeClean) {
+      parentOrClauses.push(`email.ilike.${safeClean}`);
+    }
+    if (safePhoneNorm.length >= 6) {
+      parentOrClauses.push(`phone.ilike.%${safePhoneNorm}%`);
+    }
+
+    if (parentOrClauses.length > 0) {
+      const { data: directParents } = await adminSupabase
+        .from('parents')
+        .select('id, profile_id, email, phone')
+        .eq('tenant_id', tenant.id)
+        .or(parentOrClauses.join(','))
+        .limit(5);
+
+      if (directParents && directParents.length > 0) {
+        matchedDirectParent =
+          directParents.find((p) => (p.email || '').toLowerCase() === cleanLower) || directParents[0];
+      }
+    }
+  }
+
+  // 3. Handle Student / Parent Auth login (via linked profile email, real email, or synthetic login email)
   if (matchedApplicant) {
     const isStudentMatch =
-      (matchedApplicant.student_username && matchedApplicant.student_username.toLowerCase() === searchToken.toLowerCase()) ||
-      (matchedApplicant.student_id_number && matchedApplicant.student_id_number.toLowerCase() === searchToken.toLowerCase()) ||
+      (matchedApplicant.student_username &&
+        matchedApplicant.student_username.toLowerCase() === searchToken.toLowerCase()) ||
+      (matchedApplicant.student_id_number &&
+        matchedApplicant.student_id_number.toLowerCase() === searchToken.toLowerCase()) ||
       cleanLower.includes('@student.schoolsaas.com') ||
       cleanLower.startsWith('stu-');
 
-    // Only accept temp passwords stored in the database (no hardcoded patterns)
-    const isStudentTempPass =
-      matchedApplicant.student_password_temp && matchedApplicant.student_password_temp === password;
-
-    const isParentTempPass =
-      matchedApplicant.parent_password_temp && matchedApplicant.parent_password_temp === password;
-
     const intendedRole: 'student' | 'parent' = isStudentMatch ? 'student' : 'parent';
-    const supabase = await createClient();
 
     if (intendedRole === 'student') {
-      const studentEmail = `${matchedApplicant.student_id_number?.toLowerCase() || matchedApplicant.id.substring(0, 8)}@student.schoolsaas.com`;
+      // Resolve exact auth email via linked students.profile_id if available
+      let studentAuthEmail = buildSyntheticStudentEmail(
+        matchedApplicant.student_id_number,
+        String(matchedApplicant.id)
+      );
+      const { data: linkedStudent } = await adminSupabase
+        .from('students')
+        .select('profile_id')
+        .eq('tenant_id', tenant.id)
+        .eq('applicant_id', matchedApplicant.id)
+        .maybeSingle();
 
-      const { error: signInErr } = await supabase.auth.signInWithPassword({ email: studentEmail, password });
-      if (!signInErr) {
-        return { redirectTo: tenantPath(tenantSlug, '/student') };
+      if (linkedStudent?.profile_id) {
+        const { data: linkedProf } = await adminSupabase
+          .from('profiles')
+          .select('email')
+          .eq('id', linkedStudent.profile_id)
+          .maybeSingle();
+        if (linkedProf?.email) {
+          studentAuthEmail = linkedProf.email.toLowerCase();
+        }
       }
 
-      // The temporary credential remains valid only until the account has
-      // been created/used in Supabase Auth. Auth is the source of truth after
-      // the user sets a personal password.
-      if (isStudentTempPass) {
-        return { error: 'Could not sign in. Please contact your school administrator.' };
+      const { data: authData, error: signInErr } = await supabase.auth.signInWithPassword({
+        email: studentAuthEmail,
+        password,
+      });
+      if (!signInErr && authData?.user) {
+        return completeAuthenticatedRedirect(authData.user.id, authData.user.user_metadata);
       }
+
       return { error: 'Invalid Student password. Please check your credentials and try again.' };
     } else {
-      // PARENT flow
       const pPhone = matchedApplicant.parent_phone
         ? matchedApplicant.parent_phone.replace(/\D/g, '')
         : `parent_${matchedApplicant.id.substring(0, 8)}`;
       const parentEmail = matchedApplicant.parent_email || `${pPhone}@parent.schoolsaas.com`;
 
-      const { error: signInErr } = await supabase.auth.signInWithPassword({ email: parentEmail, password });
-      if (!signInErr) {
-        return { redirectTo: tenantPath(tenantSlug, '/parent') };
+      const { data: authData, error: signInErr } = await supabase.auth.signInWithPassword({
+        email: String(parentEmail).trim().toLowerCase(),
+        password,
+      });
+      if (!signInErr && authData?.user) {
+        return completeAuthenticatedRedirect(authData.user.id, authData.user.user_metadata);
       }
 
-      if (isParentTempPass) {
-        return { error: 'Could not sign in. Please contact your school administrator.' };
-      }
       return { error: 'Invalid Parent password. Please check your credentials and try again.' };
     }
   }
 
+  if (matchedDirectStudent) {
+    let studentAuthEmail = buildSyntheticStudentEmail(
+      matchedDirectStudent.admission_number,
+      matchedDirectStudent.id
+    );
+
+    if (matchedDirectStudent.profile_id) {
+      const { data: linkedProf } = await adminSupabase
+        .from('profiles')
+        .select('email')
+        .eq('id', matchedDirectStudent.profile_id)
+        .maybeSingle();
+      if (linkedProf?.email) {
+        studentAuthEmail = linkedProf.email.toLowerCase();
+      }
+    } else if (matchedDirectStudent.email && matchedDirectStudent.email.includes('@')) {
+      studentAuthEmail = matchedDirectStudent.email.toLowerCase();
+    }
+
+    const { data: authData, error: signInErr } = await supabase.auth.signInWithPassword({
+      email: studentAuthEmail,
+      password,
+    });
+    if (!signInErr && authData?.user) {
+      return completeAuthenticatedRedirect(authData.user.id, authData.user.user_metadata);
+    }
+
+    // Fallback check: try personal email if synthetic didn't match and personal email exists
+    if (
+      matchedDirectStudent.email &&
+      matchedDirectStudent.email.toLowerCase() !== studentAuthEmail
+    ) {
+      const retry = await supabase.auth.signInWithPassword({
+        email: matchedDirectStudent.email.toLowerCase(),
+        password,
+      });
+      if (!retry.error && retry.data?.user) {
+        return completeAuthenticatedRedirect(retry.data.user.id, retry.data.user.user_metadata);
+      }
+    }
+
+    return {
+      error: matchedDirectStudent.profile_id
+        ? 'Invalid Student password. Please check your credentials and try again.'
+        : 'Student portal account has not been activated yet. Please ask your school administrator to generate login credentials.',
+    };
+  }
+
+  if (matchedDirectParent) {
+    let parentAuthEmail = '';
+    if (matchedDirectParent.profile_id) {
+      const { data: linkedProf } = await adminSupabase
+        .from('profiles')
+        .select('email')
+        .eq('id', matchedDirectParent.profile_id)
+        .maybeSingle();
+      if (linkedProf?.email) {
+        parentAuthEmail = linkedProf.email.toLowerCase();
+      }
+    }
+    if (!parentAuthEmail && matchedDirectParent.email) {
+      parentAuthEmail = matchedDirectParent.email.toLowerCase();
+    }
+    if (!parentAuthEmail && matchedDirectParent.phone) {
+      const digits = matchedDirectParent.phone.replace(/\D/g, '');
+      if (digits) parentAuthEmail = `${digits}@parent.schoolsaas.com`;
+    }
+
+    if (parentAuthEmail) {
+      const { data: authData, error: signInErr } = await supabase.auth.signInWithPassword({
+        email: parentAuthEmail,
+        password,
+      });
+      if (!signInErr && authData?.user) {
+        return completeAuthenticatedRedirect(authData.user.id, authData.user.user_metadata);
+      }
+      return {
+        error: matchedDirectParent.profile_id
+          ? 'Invalid Parent password. Please check your credentials and try again.'
+          : 'Parent portal account has not been activated yet. Please contact your school administrator.',
+      };
+    }
+  }
+
   // 4. Staff / Admin / Teacher login via Supabase Auth email (or staff_id / phone resolution)
-  let emailToSignIn = cleanId.toLowerCase();
+  let emailToSignIn = cleanLower;
   let matchedStaffProfile: any = null;
 
   if (pool) {
@@ -305,127 +541,53 @@ export async function loginToTenant(
   }
 
   if (!matchedStaffProfile) {
-    // Build safe query using individual or clauses instead of string interpolation
-    let queryBuilder = adminSupabase
-      .from('profiles')
-      .select('id, email, role, tenant_id, full_name, requires_password_change')
-      .or(`email.ilike.${cleanLower}`);
-
-    if (cleanId) {
-      queryBuilder = queryBuilder.or(`staff_id.ilike.${cleanId}`);
+    const staffOrClauses: string[] = [];
+    if (safeClean) {
+      staffOrClauses.push(`email.ilike.${safeClean}`);
+      staffOrClauses.push(`staff_id.ilike.${safeClean}`);
     }
-    if (inputPhoneNorm.length >= 6) {
-      queryBuilder = queryBuilder.or(`phone.ilike.%${inputPhoneNorm}%`);
+    if (safePhoneNorm.length >= 6) {
+      staffOrClauses.push(`phone.ilike.%${safePhoneNorm}%`);
     }
 
-    const { data: staffProfiles } = await queryBuilder.limit(5);
+    if (staffOrClauses.length > 0) {
+      const { data: staffProfiles } = await adminSupabase
+        .from('profiles')
+        .select('id, email, role, tenant_id, full_name, requires_password_change')
+        .or(staffOrClauses.join(','))
+        .limit(5);
 
-    if (staffProfiles && staffProfiles.length > 0) {
-      matchedStaffProfile =
-        staffProfiles.find(p => p.tenant_id === tenant.id) ||
-        staffProfiles.find(p => p.tenant_id === tenant.parent_id) ||
-        staffProfiles[0];
+      if (staffProfiles && staffProfiles.length > 0) {
+        matchedStaffProfile =
+          staffProfiles.find((p) => p.tenant_id === tenant.id) ||
+          staffProfiles.find((p) => p.tenant_id === tenant.parent_id) ||
+          staffProfiles[0];
 
-      if (matchedStaffProfile?.email) {
-        emailToSignIn = matchedStaffProfile.email.toLowerCase();
+        if (matchedStaffProfile?.email) {
+          emailToSignIn = matchedStaffProfile.email.toLowerCase();
+        }
       }
     }
   }
 
-  let { data: authData, error: authError } = await supabase.auth.signInWithPassword({
+  const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
     email: emailToSignIn,
     password,
   });
 
-
   if (authError || !authData?.user) {
     if (matchedStaffProfile) {
-      return { error: 'Invalid password. If you received an invite email, please check your inbox or set your password.' };
+      return {
+        error:
+          'Invalid password. If you received an invite email, please check your inbox or set your password.',
+      };
     }
-    return { error: 'Invalid login credentials. Please check your Email, Phone Number, or Staff/Student ID.' };
+    return {
+      error: 'Invalid login credentials. Please check your Email, Phone Number, or Staff/Student ID.',
+    };
   }
 
-  // Verify profile belongs to this tenant or organization
-  let profile: any = null;
-  if (pool) {
-    try {
-      const pRes = await pool.query(
-        `SELECT role, tenant_id, requires_password_change
-         FROM profiles
-         WHERE id = $1
-         LIMIT 1`,
-        [authData.user.id]
-      );
-      if (pRes.rows.length > 0) {
-        profile = pRes.rows[0];
-      }
-    } catch (e) {
-      console.warn('[loginToTenant] PG post-auth profile lookup error:', e);
-    }
-  }
-
-  if (!profile) {
-    const { data: profileData } = await supabase
-      .from('profiles')
-      .select('role, tenant_id, requires_password_change')
-      .eq('id', authData.user.id)
-      .single();
-    profile = profileData;
-  }
-
-  if (!profile) {
-    await supabase.auth.signOut();
-    return { error: 'User profile not found. Please contact administrator.' };
-  }
-
-  // Force password change pipeline for first-time logins
-  if (profile.requires_password_change) {
-    return { redirectTo: tenantPath(tenantSlug, '/set-password') };
-  }
-
-  if (profile.role !== 'super_admin' && profile.tenant_id !== tenant.id) {
-    let isOrgAdminAccess = false;
-    let targetTenantSlug: string | null = null;
-
-    if (profile.role === 'org_admin' && tenant.parent_id === profile.tenant_id) {
-      isOrgAdminAccess = true;
-    }
-
-    if (!isOrgAdminAccess && profile.tenant_id) {
-      const { data: userTenant } = await adminSupabase
-        .from('tenants')
-        .select('slug, parent_id')
-        .eq('id', profile.tenant_id)
-        .single();
-
-      if (userTenant && userTenant.parent_id === tenant.id) {
-        targetTenantSlug = userTenant.slug;
-      }
-    }
-
-    if (!isOrgAdminAccess && !targetTenantSlug) {
-      await supabase.auth.signOut();
-      return { error: 'Access denied. Your account does not belong to this school portal.' };
-    }
-
-    if (targetTenantSlug) {
-      let rolePath = tenantPath(targetTenantSlug, '/admin');
-      if (profile.role === 'teacher') rolePath = tenantPath(targetTenantSlug, '/teacher');
-      if (profile.role === 'student') rolePath = tenantPath(targetTenantSlug, '/student');
-      if (profile.role === 'parent') rolePath = tenantPath(targetTenantSlug, '/parent');
-      if (profile.role === 'exam_officer') rolePath = tenantPath(targetTenantSlug, '/exam-office');
-      return { redirectTo: rolePath };
-    }
-  }
-
-  let rolePath = tenantPath(tenantSlug, '/admin');
-  if (profile.role === 'super_admin') rolePath = '/super-admin';
-  if (profile.role === 'teacher') rolePath = tenantPath(tenantSlug, '/teacher');
-  if (profile.role === 'student') rolePath = tenantPath(tenantSlug, '/student');
-  if (profile.role === 'parent') rolePath = tenantPath(tenantSlug, '/parent');
-  if (profile.role === 'exam_officer') rolePath = tenantPath(tenantSlug, '/exam-office');
-
-  return { redirectTo: rolePath };
+  return completeAuthenticatedRedirect(authData.user.id, authData.user.user_metadata);
 }
 
 export async function signOut(tenantSlug?: string): Promise<{ redirectTo: string }> {

@@ -5,6 +5,12 @@ import { revalidatePath } from 'next/cache';
 import { authorizeServerAction } from '@/lib/auth/server-action-guard';
 import { assertTenantOwnedRecords } from '@/lib/actions/tenant-owned-records';
 import { getPgPool } from '@/lib/db/pg-fallback';
+import { upsertOfficerSignatureDirect } from '@/lib/actions/officer-signatures';
+import {
+  sanitizeSignatureDataUrl,
+  type OfficerSignatureRole,
+  type SignatureCaptureMethod,
+} from '@/lib/types/officer-signatures';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -51,6 +57,8 @@ function revalidateStaffPaths(tenantSlug: string) {
   revalidatePath(`/${tenantSlug}/admin/staff/positions`);
   revalidatePath(`/${tenantSlug}/admin/staff/attendance`);
   revalidatePath(`/${tenantSlug}/admin/staff/attendance/kiosk`);
+  revalidatePath(`/${tenantSlug}/admin/security`);
+  revalidatePath(`/${tenantSlug}/admin/security/checkin`);
   revalidatePath(`/${tenantSlug}/admin/staff/leave`);
   revalidatePath(`/${tenantSlug}/admin/staff/contracts`);
   revalidatePath(`/${tenantSlug}/admin/staff/payroll`);
@@ -91,6 +99,7 @@ export interface StaffDirectoryEntry {
   firstName: string;
   lastName: string;
   avatarInitials: string;
+  avatarUrl?: string | null;
   category: 'teaching' | 'support';
   position: string;
   department: string;
@@ -163,7 +172,7 @@ async function loadUnifiedStaff(
     pool.query(
       `SELECT t.id, t.profile_id, t.employee_id, t.first_name, t.last_name, t.email, t.phone,
               t.department_id, d.name AS department_name, t.qualification, t.specialization,
-              t.date_of_joining, t.is_active
+              t.date_of_joining, t.is_active, t.avatar_url
          FROM public.teachers t
          LEFT JOIN public.departments d ON d.id = t.department_id AND d.tenant_id = t.tenant_id
         WHERE t.tenant_id = $1
@@ -171,7 +180,7 @@ async function loadUnifiedStaff(
       [tenantId],
     ),
     pool.query(
-      `SELECT p.id, p.full_name, p.email, p.role, p.is_active, p.department, p.office, p.phone, p.job_title, p.staff_id
+      `SELECT p.id, p.full_name, p.email, p.role, p.is_active, p.department, p.office, p.phone, p.job_title, p.staff_id, p.avatar_url
          FROM public.profiles p
         WHERE p.tenant_id = $1
           AND p.role IN ('school_admin', 'org_admin', 'teacher')
@@ -307,6 +316,7 @@ async function loadUnifiedStaff(
     specialization: string | null;
     date_of_joining: string | null;
     is_active: boolean | null;
+    avatar_url: string | null;
   }>) {
     if (row.profile_id) linkedProfileIds.add(row.profile_id);
 
@@ -349,6 +359,7 @@ async function loadUnifiedStaff(
       firstName: row.first_name ?? '',
       lastName: row.last_name ?? '',
       avatarInitials: initialsOf(fullName),
+      avatarUrl: row.avatar_url ?? null,
       category,
       position,
       department: row.department_name ?? cleanStr(ext.department, 80) ?? (category === 'support' ? 'Operations' : 'Academic'),
@@ -382,6 +393,7 @@ async function loadUnifiedStaff(
     phone: string | null;
     job_title: string | null;
     staff_id: string | null;
+    avatar_url: string | null;
   }>) {
     if (linkedProfileIds.has(p.id)) continue;
     // Avoid duplicating teachers already added by email if profile_id wasn't linked
@@ -410,6 +422,7 @@ async function loadUnifiedStaff(
       firstName: nameParts[0] ?? fullName,
       lastName: nameParts.slice(1).join(' ') || '',
       avatarInitials: initialsOf(fullName),
+      avatarUrl: p.avatar_url ?? null,
       category,
       position: cleanStr(ext.position, 120) ?? roleLabel,
       department: p.department?.trim() || cleanStr(ext.department, 80) || 'Administration',
@@ -586,6 +599,12 @@ export async function createStaffMember(
     employmentType?: string;
     shift?: string;
     zone?: string;
+    officialSignature?: {
+      roleDesignation: OfficerSignatureRole;
+      signatureDataUrl: string;
+      captureMethod?: SignatureCaptureMethod;
+      customTitle?: string | null;
+    } | null;
   },
 ): Promise<{ success: boolean; id?: string; error?: string }> {
   const auth = await authorizeStaffManage(tenantSlug);
@@ -668,7 +687,24 @@ export async function createStaffMember(
       ],
     ).catch(() => undefined);
 
+    if (input.officialSignature) {
+      const cleanSig = sanitizeSignatureDataUrl(input.officialSignature.signatureDataUrl);
+      if (cleanSig) {
+        await upsertOfficerSignatureDirect(pool, {
+          tenantId,
+          actorId: auth.user.id,
+          roleDesignation: input.officialSignature.roleDesignation,
+          officerName: `${firstName} ${lastName}`,
+          customTitle: input.officialSignature.customTitle ?? position,
+          signatureDataUrl: cleanSig,
+          captureMethod: input.officialSignature.captureMethod || 'drawn',
+          teacherId: newId,
+        }).catch(() => undefined);
+      }
+    }
+
     revalidateStaffPaths(tenantSlug);
+    revalidatePath(`/${tenantSlug}/admin/settings`);
     return { success: true, id: newId };
   } catch (err) {
     console.error('[createStaffMember]', err);

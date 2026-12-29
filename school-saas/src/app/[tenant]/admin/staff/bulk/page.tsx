@@ -3,9 +3,10 @@
 import Papa from 'papaparse';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams } from 'next/navigation';
+import Link from 'next/link';
 import {
   Upload, Download, QrCode, AlertTriangle, FileSpreadsheet,
-  CheckCircle2, Loader2, Printer
+  CheckCircle2, Loader2, Printer, CreditCard, RefreshCw, ExternalLink
 } from 'lucide-react';
 import { HCMHeader } from '../_components/hcm-header';
 import {
@@ -13,6 +14,22 @@ import {
   bulkImportStaff,
   type StaffDirectoryEntry,
 } from '@/lib/actions/staff-hcm';
+import {
+  bulkIssueStaffIdCardsAction,
+  getStaffIdCardConfigAction,
+  getStaffIdCardSummariesAction,
+} from '@/lib/actions/staff-id-card';
+import {
+  buildDefaultStaffIdCardConfig,
+  type StaffIdCardConfig,
+  type StaffIdCardSchoolInfo,
+  type StaffIdCardSummary,
+} from '@/lib/types/staff-id-card';
+import { downloadBulkStaffCr80Pdf } from '@/components/shared/staff-id-card/staff-cr80-export';
+import {
+  StaffIdCardModal,
+  staffEntryToIdCardData,
+} from '../_components/staff-id-card-modal';
 
 export default function StaffBulkOperationsPage() {
   const params = useParams();
@@ -25,12 +42,28 @@ export default function StaffBulkOperationsPage() {
   const [importing, setImporting] = useState(false);
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [summaries, setSummaries] = useState<Record<string, StaffIdCardSummary>>({});
+  const [school, setSchool] = useState<StaffIdCardSchoolInfo>({
+    name: tenant.replace(/-/g, ' ').toUpperCase(),
+    slug: tenant,
+  });
+  const [config, setConfig] = useState<StaffIdCardConfig>(() => buildDefaultStaffIdCardConfig());
+  const [issuingAll, setIssuingAll] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [previewEntry, setPreviewEntry] = useState<StaffDirectoryEntry | null>(null);
 
   const loadRoster = useCallback(async () => {
     if (!tenant) return;
     setLoading(true);
-    const res = await getStaffDirectoryWorkspace(tenant);
+    const [res, cfgRes, sumRes] = await Promise.all([
+      getStaffDirectoryWorkspace(tenant),
+      getStaffIdCardConfigAction(tenant),
+      getStaffIdCardSummariesAction(tenant),
+    ]);
     if (res.success) setStaff(res.data.staff);
+    if (cfgRes.success && cfgRes.config) setConfig(cfgRes.config);
+    if (cfgRes.success && cfgRes.school) setSchool(cfgRes.school);
+    if (sumRes.success) setSummaries(sumRes.summaries);
     setLoading(false);
   }, [tenant]);
 
@@ -217,22 +250,70 @@ export default function StaffBulkOperationsPage() {
 
           {selectedOperation === 'ids' && (
             <div className="glass-card p-5 sm:p-6 rounded-2xl sm:rounded-3xl border border-[hsl(var(--border))] space-y-5 shadow-sm">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <h3 className="text-base font-bold text-[hsl(var(--text-primary))]">Batch Staff ID Cards</h3>
+                  <h3 className="text-base font-bold text-[hsl(var(--text-primary))]">CR80 Bulk Staff ID Cards Generator</h3>
                   <p className="text-xs text-[hsl(var(--text-secondary))] mt-1">
-                    Printable staff ID passes generated directly from your live directory ({staff.length} staff).
+                    Issue official serialized badges and download a print-ready A4 CR80 cut-sheet PDF for all {staff.length} staff members.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  disabled={loading || staff.length === 0}
-                  onClick={() => window.print()}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[hsl(var(--accent))] hover:opacity-90 disabled:opacity-50 text-white text-xs font-bold shadow-md cursor-pointer print:hidden"
-                >
-                  <Printer className="w-4 h-4" />
-                  <span>Print {staff.length} ID Cards</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2 print:hidden">
+                  <button
+                    type="button"
+                    disabled={loading || issuingAll || staff.length === 0}
+                    onClick={async () => {
+                      setIssuingAll(true);
+                      setErrorMsg(null);
+                      setImportStatus(null);
+                      const res = await bulkIssueStaffIdCardsAction(tenant, {
+                        staff: staff.map((s) => ({ id: s.id, source: s.source, employeeId: s.employeeId })),
+                        orientation: config.activeOrientation,
+                      });
+                      if (res.success) {
+                        setSummaries((prev) => ({ ...prev, ...res.cards }));
+                        setImportStatus(`Issued ${res.issuedCount} staff ID badge(s) (${res.skippedCount} already active / skipped).`);
+                      } else {
+                        setErrorMsg(res.error || 'Bulk issuance failed.');
+                      }
+                      setIssuingAll(false);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold shadow-sm cursor-pointer"
+                  >
+                    {issuingAll ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+                    <span>Issue All Serials</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading || exportingPdf || staff.length === 0}
+                    onClick={async () => {
+                      setExportingPdf(true);
+                      setErrorMsg(null);
+                      try {
+                        await downloadBulkStaffCr80Pdf({
+                          staffList: staff.map((s) => staffEntryToIdCardData(s, summaries[s.id])),
+                          school,
+                          config,
+                          orientation: config.activeOrientation,
+                        });
+                        setImportStatus(`Downloaded A4 CR80 print sheet for ${staff.length} staff member(s).`);
+                      } catch (err) {
+                        setErrorMsg(err instanceof Error ? err.message : 'PDF export failed.');
+                      }
+                      setExportingPdf(false);
+                    }}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[hsl(var(--accent))] hover:opacity-90 disabled:opacity-50 text-white text-xs font-bold shadow-md cursor-pointer"
+                  >
+                    {exportingPdf ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
+                    <span>Export A4 PDF ({staff.length})</span>
+                  </button>
+                  <Link
+                    href={`/${tenant}/admin/staff/id-cards`}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] hover:bg-[hsl(var(--bg-tertiary))] text-xs font-bold"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    Full ID Hub
+                  </Link>
+                </div>
               </div>
 
               {loading ? (
@@ -243,21 +324,33 @@ export default function StaffBulkOperationsPage() {
                 <p className="text-xs text-[hsl(var(--text-tertiary))] py-8 text-center">No staff records available for ID card printing.</p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {staff.slice(0, 24).map((s) => (
-                    <div key={s.id} className="p-4 rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-tertiary)/0.5)] flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-10 h-10 rounded-xl bg-[hsl(var(--accent)/0.15)] text-[hsl(var(--accent))] flex items-center justify-center font-black text-xs shrink-0">
-                          {s.avatarInitials}
+                  {staff.slice(0, 24).map((s) => {
+                    const sum = summaries[s.id];
+                    return (
+                      <div key={s.id} className="p-4 rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-tertiary)/0.5)] flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-10 h-10 rounded-xl bg-[hsl(var(--accent)/0.15)] text-[hsl(var(--accent))] flex items-center justify-center font-black text-xs shrink-0">
+                            {s.avatarInitials}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold text-[hsl(var(--text-primary))] truncate">{s.name}</p>
+                            <p className="text-[11px] text-[hsl(var(--text-secondary))] truncate">{s.position} • {s.department}</p>
+                            <p className="text-[10px] font-mono text-[hsl(var(--accent))]">
+                              {sum ? `${sum.cardSerial} (${sum.effectiveStatus})` : s.employeeId}
+                            </p>
+                          </div>
                         </div>
-                        <div className="min-w-0">
-                          <p className="text-sm font-bold text-[hsl(var(--text-primary))] truncate">{s.name}</p>
-                          <p className="text-[11px] text-[hsl(var(--text-secondary))] truncate">{s.position} • {s.department}</p>
-                          <p className="text-[10px] font-mono text-[hsl(var(--accent))]">{s.employeeId}</p>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewEntry(s)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[hsl(var(--accent)/0.12)] hover:bg-[hsl(var(--accent))] text-[hsl(var(--accent))] hover:text-white text-[11px] font-bold shrink-0 cursor-pointer"
+                        >
+                          <CreditCard className="w-3.5 h-3.5" />
+                          Card
+                        </button>
                       </div>
-                      <QrCode className="w-7 h-7 text-[hsl(var(--text-tertiary))] shrink-0" />
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -292,6 +385,23 @@ export default function StaffBulkOperationsPage() {
           </div>
         </div>
       </div>
+
+      <StaffIdCardModal
+        isOpen={Boolean(previewEntry)}
+        onClose={() => setPreviewEntry(null)}
+        tenantSlug={tenant}
+        staff={previewEntry ? staffEntryToIdCardData(previewEntry, summaries[previewEntry.id]) : null}
+        initialSchool={school}
+        initialConfig={config}
+        onIssuedOrUpdated={(staffId, summary) => {
+          setSummaries((prev) => {
+            const next = { ...prev };
+            if (summary) next[staffId] = summary;
+            else delete next[staffId];
+            return next;
+          });
+        }}
+      />
     </div>
   );
 }

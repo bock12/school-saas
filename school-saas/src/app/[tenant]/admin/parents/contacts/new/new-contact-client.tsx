@@ -6,6 +6,10 @@ import { ArrowLeft, Building2, User, Phone, Mail, MapPin, Search } from 'lucide-
 import Link from 'next/link';
 import { cn } from '@/lib/utils';
 import { createParent } from '../../actions';
+import {
+  CredentialsRevealModal,
+  type CredentialCardItem,
+} from '@/components/shared/credentials-reveal-modal';
 
 interface StudentOptionRow {
   id: string;
@@ -25,6 +29,7 @@ export function NewContactClient({ tenant, students }: { tenant: string, student
   const [isFinancial, setIsFinancial] = useState(true);
   const [grantPortalAccess, setGrantPortalAccess] = useState(true);
   const [formError, setFormError] = useState('');
+  const [revealedCredentials, setRevealedCredentials] = useState<CredentialCardItem[] | null>(null);
 
   const filteredStudents = students.filter(s => 
     (s.first_name + ' ' + s.last_name).toLowerCase().includes(search.toLowerCase()) ||
@@ -48,6 +53,11 @@ export function NewContactClient({ tenant, students }: { tenant: string, student
       if (res && !res.success) {
         setFormError(res.error || 'Failed to create parent contact.');
         setIsSubmitting(false);
+        return;
+      }
+      if (res?.credentials && res.credentials.length > 0) {
+        setIsSubmitting(false);
+        setRevealedCredentials(res.credentials);
         return;
       }
       router.push(`/${tenant}/admin/parents/contacts`);
@@ -308,6 +318,19 @@ export function NewContactClient({ tenant, students }: { tenant: string, student
           </button>
         </div>
       </form>
+
+      {revealedCredentials && (
+        <CredentialsRevealModal
+          items={revealedCredentials}
+          tenantSlug={tenant}
+          title="Parent Portal Credentials Created"
+          subtitle="Copy or print these one-time portal credentials before returning to the Parent Directory."
+          onClose={() => {
+            setRevealedCredentials(null);
+            router.push(`/${tenant}/admin/parents/contacts`);
+          }}
+        />
+      )}
     </div>
   );
 }

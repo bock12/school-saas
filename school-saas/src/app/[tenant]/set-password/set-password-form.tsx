@@ -64,10 +64,32 @@ export function SetPasswordForm({ tenantSlug, tenantName }: SetPasswordFormProps
       else if (prof?.role === 'exam_officer') targetPath = tenantPath(tenantSlug, '/exam-office');
       else targetPath = tenantPath(tenantSlug, '/admin');
 
-      const userIdent = authData.user.email || authData.user.phone || '';
+      const userIdent = (authData.user.email || authData.user.phone || '').trim();
       if (userIdent) {
-        await supabase.from('applicants').update({ student_password_changed: true }).or(`student_username.eq.${userIdent},student_id_number.eq.${userIdent},email.eq.${userIdent}`);
-        await supabase.from('applicants').update({ parent_password_changed: true }).or(`parent_username.eq.${userIdent},parent_email.eq.${userIdent},parent_phone.eq.${userIdent}`);
+        const cleanIdent = userIdent.replace(/[,()%*\\]/g, '');
+        const lowerIdent = cleanIdent.toLowerCase();
+        if (lowerIdent.endsWith('@student.schoolsaas.com')) {
+          const localPart = lowerIdent.split('@')[0];
+          await supabase
+            .from('applicants')
+            .update({ student_password_changed: true })
+            .or(`student_username.ilike.${localPart},student_id_number.ilike.${localPart},email.ilike.${cleanIdent}`);
+        } else if (lowerIdent.endsWith('@parent.schoolsaas.com')) {
+          const localPart = lowerIdent.split('@')[0];
+          await supabase
+            .from('applicants')
+            .update({ parent_password_changed: true })
+            .or(`parent_username.ilike.${localPart},parent_phone.ilike.%${localPart}%,parent_email.ilike.${cleanIdent}`);
+        } else {
+          await supabase
+            .from('applicants')
+            .update({ student_password_changed: true })
+            .or(`student_username.ilike.${cleanIdent},student_id_number.ilike.${cleanIdent},email.ilike.${cleanIdent}`);
+          await supabase
+            .from('applicants')
+            .update({ parent_password_changed: true })
+            .or(`parent_username.ilike.${cleanIdent},parent_email.ilike.${cleanIdent},parent_phone.ilike.${cleanIdent}`);
+        }
       }
     }
 

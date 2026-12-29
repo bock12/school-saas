@@ -44,6 +44,16 @@ import AcademicStructure from '@/components/admin/settings/AcademicStructure';
 import CampusesAndDivisionsSettings from '@/components/admin/settings/CampusesAndDivisionsSettings';
 import BillingSettings from '@/components/admin/settings/BillingSettings';
 import { useTheme } from '@/components/theme-provider';
+import {
+  deleteOfficerSignatureAction,
+  getOfficerSignaturesAction,
+  saveOfficerSignatureAction,
+} from '@/lib/actions/officer-signatures';
+import {
+  SIGNATURE_ROLE_SPECS,
+  type OfficerSignatureRecord,
+  type OfficerSignatureRole,
+} from '@/lib/types/officer-signatures';
 
 type ActiveTab =
   | 'organization'
@@ -108,6 +118,23 @@ export default function AdminSettingsPage() {
   const [userPhotoUrl, setUserPhotoUrl] = useState('');
   const [savedSignatureUrl, setSavedSignatureUrl] = useState('');
   const [isSignModalOpen, setIsSignModalOpen] = useState(false);
+  const [officerSignatures, setOfficerSignatures] = useState<OfficerSignatureRecord[]>([]);
+  const [activeSigRole, setActiveSigRole] = useState<OfficerSignatureRole | null>(null);
+  const [sigStatusMsg, setSigStatusMsg] = useState<string | null>(null);
+  const [sigNameDraft, setSigNameDraft] = useState('');
+
+  useEffect(() => {
+    if (!tenant) return;
+    let active = true;
+    void getOfficerSignaturesAction(tenant).then((res) => {
+      if (active && res.success) {
+        setOfficerSignatures(res.signatures);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [tenant]);
   const [bio, setBio] = useState('Institutional Administrator & Academic Director overseeing curriculum and school operations.');
   const [country, setCountry] = useState('NG');
   const [gender, setGender] = useState('Male');
@@ -410,6 +437,7 @@ export default function AdminSettingsPage() {
         primary_color: primaryColor,
         secondary_color: secondaryColor,
         custom_domain: customDomain,
+        logo_url: logoUrl || null,
         school_levels: schoolLevels,
         enabled_modules: enabledModules,
         integrations,
@@ -1179,12 +1207,95 @@ export default function AdminSettingsPage() {
                 )}
                 <button
                   type="button"
-                  onClick={() => setIsSignModalOpen(true)}
+                  onClick={() => {
+                    setActiveSigRole(null);
+                    setIsSignModalOpen(true);
+                  }}
                   className="w-full py-2.5 rounded-xl border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors flex items-center justify-center gap-2"
                 >
                   <PenTool className="w-3.5 h-3.5" />
-                  Draw Signature
+                  Draw / Upload Signature
                 </button>
+              </div>
+            </div>
+
+            <div className="lg:col-span-3 glass-card p-6 md:p-8 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[hsl(var(--border))]">
+                <div>
+                  <h4 className="font-black text-[hsl(var(--text-primary))] text-sm">
+                    Official Officer Signatures Directory
+                  </h4>
+                  <p className="text-[11px] text-[hsl(var(--text-tertiary))] mt-0.5">
+                    Configure drawn or uploaded signatures for senior roles. These automatically appear on Student ID Cards, Report Cards, Transcripts, and Graduation Certificates.
+                  </p>
+                </div>
+                {sigStatusMsg && (
+                  <span className="text-[11px] font-bold text-emerald-400">{sigStatusMsg}</span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+                {SIGNATURE_ROLE_SPECS.map((spec) => {
+                  const existing = officerSignatures.find((s) => s.roleDesignation === spec.role && s.isActive);
+                  return (
+                    <div
+                      key={spec.role}
+                      className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-tertiary)/0.45)] p-3.5 flex flex-col justify-between gap-2.5"
+                    >
+                      <div>
+                        <p className="text-xs font-bold text-[hsl(var(--text-primary))]">{spec.label}</p>
+                        <p className="text-[10px] text-[hsl(var(--text-tertiary))] mt-0.5 leading-snug">{spec.usedOn}</p>
+                      </div>
+
+                      {existing?.signatureDataUrl ? (
+                        <div className="rounded-xl bg-white border border-slate-200 p-2 flex flex-col items-center gap-1">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={existing.signatureDataUrl}
+                            alt={`${spec.label} signature`}
+                            className="h-9 max-w-full object-contain"
+                          />
+                          <p className="text-[10px] font-semibold text-slate-600 truncate max-w-full">
+                            {existing.officerName}
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="rounded-xl border border-dashed border-[hsl(var(--border))] py-4 text-center text-[10px] text-[hsl(var(--text-tertiary))]">
+                          Not configured yet
+                        </div>
+                      )}
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveSigRole(spec.role);
+                            setSigNameDraft(existing?.officerName || displayName || spec.label);
+                            setIsSignModalOpen(true);
+                          }}
+                          className="flex-1 py-1.5 rounded-lg bg-[hsl(var(--accent)/0.14)] text-[hsl(var(--accent))] text-[11px] font-bold hover:bg-[hsl(var(--accent)/0.22)]"
+                        >
+                          {existing ? 'Replace' : 'Draw / Upload'}
+                        </button>
+                        {existing && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const res = await deleteOfficerSignatureAction(tenant, existing.id);
+                              if (res.success) {
+                                setOfficerSignatures((prev) => prev.filter((s) => s.id !== existing.id));
+                                setSigStatusMsg('Signature removed.');
+                              }
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg border border-[hsl(var(--border))] text-[11px] font-semibold text-rose-400 hover:bg-rose-500/10"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -1645,9 +1756,18 @@ export default function AdminSettingsPage() {
 
       {/* Persistent Footer Action Card */}
       <div className="glass-card p-5 rounded-3xl border border-[hsl(var(--border))] flex flex-col sm:flex-row items-center justify-between gap-4 mt-6">
-        <div className="flex items-center gap-2 text-emerald-400 font-bold text-xs uppercase tracking-wider transition-opacity" style={{ opacity: saved ? 1 : 0 }}>
-          <CheckCircle2 className="w-5 h-5 shrink-0" />
-          <span>Configuration locked & persistent!</span>
+        <div className="flex items-center gap-2 text-xs font-bold">
+          {errorMsg ? (
+            <div className="flex items-center gap-2 text-red-400">
+              <AlertCircle className="w-5 h-5 shrink-0" />
+              <span>{errorMsg}</span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 text-emerald-400 uppercase tracking-wider transition-opacity" style={{ opacity: saved ? 1 : 0 }}>
+              <CheckCircle2 className="w-5 h-5 shrink-0" />
+              <span>Configuration locked & persistent!</span>
+            </div>
+          )}
         </div>
 
         <button
@@ -1669,8 +1789,41 @@ export default function AdminSettingsPage() {
       <AIConfigModal isOpen={isAIModalOpen} onClose={() => setIsAIModalOpen(false)} />
       <DigitalSignatureModal
         isOpen={isSignModalOpen}
-        onClose={() => setIsSignModalOpen(false)}
-        onSave={(dataUrl) => setSavedSignatureUrl(dataUrl)}
+        onClose={() => {
+          setIsSignModalOpen(false);
+          setActiveSigRole(null);
+        }}
+        title={
+          activeSigRole
+            ? `Configure ${SIGNATURE_ROLE_SPECS.find((s) => s.role === activeSigRole)?.label || 'Officer'} Signature`
+            : 'Digital Endorsement Signature'
+        }
+        onSave={async (dataUrl, method) => {
+          if (!activeSigRole) {
+            setSavedSignatureUrl(dataUrl);
+            setIsSignModalOpen(false);
+            return;
+          }
+          const spec = SIGNATURE_ROLE_SPECS.find((s) => s.role === activeSigRole);
+          const res = await saveOfficerSignatureAction(tenant, {
+            roleDesignation: activeSigRole,
+            officerName: sigNameDraft.trim() || displayName || spec?.label || 'Authorized Officer',
+            customTitle: spec?.label || null,
+            signatureDataUrl: dataUrl,
+            captureMethod: method || 'drawn',
+          });
+          if (res.success && res.signature) {
+            setOfficerSignatures((prev) => [
+              res.signature!,
+              ...prev.filter((s) => s.id !== res.signature!.id && s.roleDesignation !== activeSigRole),
+            ]);
+            setSigStatusMsg(`Saved ${spec?.label || 'officer'} signature.`);
+          } else {
+            setErrorMsg(res.message || 'Could not save officer signature.');
+          }
+          setIsSignModalOpen(false);
+          setActiveSigRole(null);
+        }}
       />
     </div>
   );

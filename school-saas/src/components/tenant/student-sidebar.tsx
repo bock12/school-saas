@@ -3,203 +3,315 @@
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import {
-  LayoutDashboard, CalendarCheck, GraduationCap, Award, Clock, BookOpenCheck, BookOpen,
-  Trophy, Heart, DollarSign, Brain, CheckSquare, Settings, Calendar, MessageSquare,
-  BookMarked, Landmark, Bus, FolderDown, Bell, TrendingUp, QrCode, HelpCircle, Briefcase,
-  ChevronDown, ChevronRight
+  Home,
+  BookOpen,
+  CalendarDays,
+  ClipboardList,
+  FileBarChart2,
+  CalendarCheck2,
+  Library,
+  CreditCard,
+  MessageSquare,
+  User,
+  ArrowUpRight,
+  GraduationCap,
+  Shield,
+  X,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useSidebar } from './sidebar-provider';
-import { useState } from 'react';
 
-type NavGroup = {
+export interface StudentSidebarProps {
+  tenantSlug: string;
+  tenantName: string;
+  schoolLocation?: string;
+  logoUrl?: string | null;
+  primaryColor?: string;
+  houseName?: string;
+  houseColor?: 'red' | 'blue' | 'green' | 'gold';
+  academicYear?: string;
+  coursesCount?: number;
+  pendingDueCount?: number;
+  unreadMessagesCount?: number;
+}
+
+interface SidebarNavItem {
+  id: string;
   label: string;
-  emoji: string;
-  color: string;
-  items: { id: string; label: string; icon: React.ElementType; href?: string }[];
-};
+  icon: React.ElementType;
+  badgeText?: string;
+}
 
-const navGroups: NavGroup[] = [
-  {
-    label: 'Home',
-    emoji: '🏠',
-    color: 'text-indigo-400',
-    items: [
-      { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-      { id: 'profile', label: 'My Profile', icon: GraduationCap },
-      { id: 'id-card', label: 'Student ID', icon: QrCode },
-      { id: 'notifications', label: 'Notifications', icon: Bell },
-    ]
-  },
-  {
-    label: 'Academics',
-    emoji: '📚',
-    color: 'text-blue-400',
-    items: [
-      { id: 'academics', label: 'Grades & Results', icon: Award },
-      { id: 'analytics', label: 'Performance', icon: TrendingUp },
-      { id: 'timetable', label: 'Timetable & Exams', icon: Clock },
-      { id: 'calendar', label: 'Academic Calendar', icon: Calendar },
-      { id: 'attendance', label: 'Attendance', icon: CalendarCheck },
-      { id: 'graduation', label: 'Graduation', icon: GraduationCap, href: '/student/graduation' },
-    ]
-  },
-  {
-    label: 'Learning',
-    emoji: '🎓',
-    color: 'text-emerald-400',
-    items: [
-      { id: 'assignments', label: 'Assignments', icon: BookOpenCheck },
-      { id: 'lms', label: 'LMS Courses', icon: BookOpen },
-      { id: 'library', label: 'Library Hub', icon: BookMarked },
-      { id: 'ai-copilot', label: 'AI Study Copilot', icon: Brain },
-      { id: 'productivity', label: 'Productivity', icon: CheckSquare },
-    ]
-  },
-  {
-    label: 'Communication',
-    emoji: '💬',
-    color: 'text-amber-400',
-    items: [
-      { id: 'messages', label: 'Messages', icon: MessageSquare },
-    ]
-  },
-  {
-    label: 'School Life',
-    emoji: '🏅',
-    color: 'text-rose-400',
-    items: [
-      { id: 'activities', label: 'School Life', icon: Trophy },
-      { id: 'welfare', label: 'Health & Conduct', icon: Heart },
-      { id: 'hostel', label: 'Hostel', icon: Landmark },
-      { id: 'transport', label: 'Transport', icon: Bus },
-    ]
-  },
-  {
-    label: 'Finance & Docs',
-    emoji: '💳',
-    color: 'text-purple-400',
-    items: [
-      { id: 'finance', label: 'Fees Ledger', icon: DollarSign },
-      { id: 'documents', label: 'Documents', icon: FolderDown },
-      { id: 'portfolio', label: 'Career Portfolio', icon: Briefcase },
-    ]
-  },
-  {
-    label: 'Support',
-    emoji: '⚙️',
-    color: 'text-slate-400',
-    items: [
-      { id: 'support', label: 'Help & Support', icon: HelpCircle },
-      { id: 'settings', label: 'Settings', icon: Settings },
-    ]
-  },
-];
-
-export function StudentSidebar({ tenantSlug, tenantName, primaryColor }: { tenantSlug: string; tenantName: string; primaryColor?: string }) {
+export function StudentSidebar({
+  tenantSlug,
+  tenantName,
+  schoolLocation = 'Freetown, Sierra Leone',
+  logoUrl,
+  houseName = 'Kono House (Red)',
+  houseColor = 'red',
+  academicYear = '2026/2027',
+  coursesCount = 6,
+  pendingDueCount = 3,
+  unreadMessagesCount = 2,
+}: StudentSidebarProps) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const currentTab = searchParams.get('tab') || 'dashboard';
-  const { isCollapsed } = useSidebar();
-  const basePath = `/student`;
+  const { isCollapsed, isMobileOpen, closeMobile } = useSidebar();
 
-  // Find which group contains the active tab — default open that group
-  const activeGroupLabel = navGroups.find(g => g.items.some(i => i.id === currentTab))?.label ?? 'Home';
-  const [openGroups, setOpenGroups] = useState<string[]>([activeGroupLabel]);
+  const isPathMode = pathname.startsWith(`/${tenantSlug}`);
+  const studentBase = isPathMode ? `/${tenantSlug}/student` : '/student';
+  const publicHome = isPathMode ? `/${tenantSlug}` : '/';
 
-  const toggleGroup = (label: string) => {
-    setOpenGroups(prev =>
-      prev.includes(label) ? prev.filter(l => l !== label) : [...prev, label]
-    );
-  };
+  const navItems: SidebarNavItem[] = [
+    { id: 'dashboard', label: 'Dashboard', icon: Home },
+    {
+      id: 'courses',
+      label: 'My Courses & Subjects',
+      icon: BookOpen,
+      badgeText: `${coursesCount} Courses`,
+    },
+    { id: 'timetable', label: 'Class Timetable', icon: CalendarDays },
+    {
+      id: 'assignments',
+      label: 'Assignments & Exams',
+      icon: ClipboardList,
+      badgeText: pendingDueCount > 0 ? `${pendingDueCount} Due` : undefined,
+    },
+    { id: 'grades', label: 'Grades & Report Cards', icon: FileBarChart2 },
+    { id: 'attendance', label: 'Attendance Record', icon: CalendarCheck2 },
+    { id: 'library', label: 'School Library', icon: Library },
+    { id: 'fees', label: 'Fee Status & Receipts', icon: CreditCard },
+    {
+      id: 'messages',
+      label: 'Messages & Announcements',
+      icon: MessageSquare,
+      badgeText: unreadMessagesCount > 0 ? `${unreadMessagesCount} New` : undefined,
+    },
+    { id: 'profile', label: 'Student Profile', icon: User },
+  ];
 
-  return (
-    <aside className={cn(
-      'fixed inset-y-0 left-0 z-40 bg-[hsl(var(--bg-secondary))] border-r border-[hsl(var(--border))] transition-all duration-300 overflow-y-auto scrollbar-none flex flex-col',
-      isCollapsed ? 'w-16' : 'w-60'
-    )}>
-      {/* Brand header */}
-      <div className="h-16 flex items-center px-3 border-b border-[hsl(var(--border))] sticky top-0 bg-[hsl(var(--bg-secondary))] z-10 flex-shrink-0">
-        <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[hsl(var(--accent)/0.25)] to-[hsl(var(--accent))] flex items-center justify-center font-black text-white text-sm flex-shrink-0 shadow-md">
-          {tenantName ? tenantName.substring(0, 1).toUpperCase() : 'S'}
+  const graduationHref = isPathMode
+    ? `/${tenantSlug}/student/graduation`
+    : '/student/graduation';
+
+  const houseDotStyle =
+    houseColor === 'blue'
+      ? 'bg-sky-500 text-white'
+      : houseColor === 'green'
+      ? 'bg-emerald-500 text-white'
+      : houseColor === 'gold'
+      ? 'bg-amber-400 text-slate-950'
+      : 'bg-rose-500 text-white';
+
+  const renderSidebarBody = (compact: boolean) => (
+    <div className="flex flex-col h-full bg-[#0B2253] text-white select-none">
+      {/* School Brand Header */}
+      <div className="px-4 py-3.5 border-b border-white/10 flex items-center gap-3 min-h-[64px]">
+        <div className="w-9 h-9 rounded-lg bg-white/10 border border-amber-400/40 flex items-center justify-center overflow-hidden flex-shrink-0">
+          {logoUrl ? (
+            <img
+              src={logoUrl}
+              alt={tenantName}
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <svg viewBox="0 0 36 36" className="w-6 h-6" aria-hidden="true">
+              <path
+                d="M18 3L5 8.5V18c0 7.7 5.5 13.7 13 15.5 7.5-1.8 13-7.8 13-15.5V8.5L18 3z"
+                fill="#163578"
+                stroke="#F5B700"
+                strokeWidth="2"
+              />
+              <path
+                d="M11 14l7-3 7 3-7 3-7-3zm2 3.5v4.5c0 1.4 2.2 2.5 5 2.5s5-1.1 5-2.5v-4.5l-5 2.1-5-2.1z"
+                fill="#F5B700"
+              />
+            </svg>
+          )}
         </div>
-        {!isCollapsed && (
-          <div className="ml-2.5 min-w-0">
-            <p className="font-bold text-xs text-[hsl(var(--text-primary))] truncate">{tenantName}</p>
-            <p className="text-[10px] text-[hsl(var(--text-tertiary))]">Student Portal</p>
+        {!compact && (
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-extrabold tracking-tight text-white uppercase truncate">
+              {tenantName}
+            </p>
+            <p className="text-[11px] text-slate-300/80 truncate">
+              Student Portal · {schoolLocation}
+            </p>
           </div>
+        )}
+        {isMobileOpen && (
+          <button
+            type="button"
+            onClick={closeMobile}
+            className="lg:hidden p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10"
+            aria-label="Close navigation"
+          >
+            <X className="w-4 h-4" />
+          </button>
         )}
       </div>
 
-      {/* Nav groups */}
-      <nav className="flex-1 py-3 space-y-0.5">
-        {navGroups.map(group => {
-          const isGroupOpen = isCollapsed || openGroups.includes(group.label);
-          const hasActive = group.items.some(i => i.id === currentTab);
+      {!compact && (
+        <div className="px-4 pt-5 pb-2">
+          <span className="text-[11px] font-extrabold tracking-[0.12em] text-[#F5B700] uppercase">
+            Student Portal
+          </span>
+        </div>
+      )}
+
+      {/* Navigation Links */}
+      <nav className="flex-1 px-2.5 py-2 space-y-1 overflow-y-auto scrollbar-none">
+        {navItems.map((item) => {
+          const isOnGraduation = pathname.includes('/student/graduation');
+          const isRootStudentPage =
+            !isOnGraduation &&
+            (pathname === studentBase || pathname === `${studentBase}/`);
+          const isActive =
+            !isOnGraduation &&
+            (currentTab === item.id ||
+              (item.id === 'dashboard' && !searchParams.get('tab')));
+          const Icon = item.icon;
+          const href = `${studentBase}?tab=${item.id}`;
 
           return (
-            <div key={group.label}>
-              {/* Group header — hidden when collapsed */}
-              {!isCollapsed && (
-                <button
-                  onClick={() => toggleGroup(group.label)}
-                  className={cn(
-                    'w-full flex items-center justify-between px-3 py-1.5 text-[10px] font-black uppercase tracking-widest transition-colors',
-                    hasActive ? group.color : 'text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-secondary))]'
+            <Link
+              key={item.id}
+              href={href}
+              prefetch={false}
+              onClick={(e) => {
+                closeMobile();
+                if (
+                  isRootStudentPage &&
+                  e.button === 0 &&
+                  !e.metaKey &&
+                  !e.ctrlKey &&
+                  !e.shiftKey &&
+                  !e.altKey
+                ) {
+                  e.preventDefault();
+                  window.history.pushState(null, '', href);
+                  window.scrollTo({ top: 0 });
+                }
+              }}
+              title={compact ? item.label : undefined}
+              className={cn(
+                'flex items-center gap-2.5 rounded-lg transition-all duration-150 group',
+                compact ? 'justify-center w-10 h-10 mx-auto' : 'px-3 py-2.5',
+                isActive
+                  ? 'bg-white/14 text-white font-semibold shadow-sm ring-1 ring-white/10'
+                  : 'text-slate-200/85 hover:bg-white/8 hover:text-white font-medium',
+              )}
+            >
+              <Icon
+                className={cn(
+                  'w-4 h-4 flex-shrink-0 transition-colors',
+                  isActive ? 'text-[#F5B700]' : 'text-slate-300 group-hover:text-white',
+                )}
+              />
+              {!compact && (
+                <>
+                  <span className="text-[13px] truncate flex-1">{item.label}</span>
+                  {item.badgeText && (
+                    <span className="px-2 py-0.5 rounded-full bg-[#F5B700] text-[#0B2253] text-[10px] font-extrabold whitespace-nowrap shrink-0 tabular-nums">
+                      {item.badgeText}
+                    </span>
                   )}
-                >
-                  <span className="flex items-center gap-1.5">
-                    <span>{group.emoji}</span>
-                    <span>{group.label}</span>
-                  </span>
-                  {isGroupOpen
-                    ? <ChevronDown className="w-3 h-3" />
-                    : <ChevronRight className="w-3 h-3" />
-                  }
-                </button>
+                </>
               )}
-
-              {/* Group items */}
-              {isGroupOpen && (
-                <div className={cn('space-y-0.5', !isCollapsed && 'px-2 pb-1')}>
-                  {group.items.map(item => {
-                    const isPathMode = pathname.startsWith(`/${tenantSlug}`);
-                    const targetHref = item.href
-                      ? (isPathMode ? `/${tenantSlug}${item.href}` : item.href)
-                      : (isPathMode ? `/${tenantSlug}${basePath}?tab=${item.id}` : `${basePath}?tab=${item.id}`);
-                    const isActive = item.href
-                      ? pathname.includes(item.href)
-                      : pathname.includes('/student') && !pathname.includes('/student/graduation') && (currentTab === item.id || (!searchParams.get('tab') && item.id === 'dashboard'));
-                    const Icon = item.icon;
-
-                    return (
-                      <Link
-                        key={item.id}
-                        href={targetHref}
-                        title={isCollapsed ? item.label : undefined}
-                        className={cn(
-                          'flex items-center rounded-xl text-xs font-semibold transition-all group',
-                          isCollapsed ? 'justify-center w-10 h-10 mx-auto' : 'px-3 py-2',
-                          isActive
-                            ? 'bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white shadow-md shadow-[hsl(var(--accent)/0.2)]'
-                            : 'text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] hover:text-[hsl(var(--text-primary))]'
-                        )}
-                      >
-                        <Icon className={cn(
-                          'flex-shrink-0',
-                          isCollapsed ? 'w-4.5 h-4.5' : 'w-4 h-4',
-                          isActive ? 'text-white' : `text-[hsl(var(--text-tertiary))] group-hover:${group.color.replace('text-', 'text-')}`
-                        )} />
-                        {!isCollapsed && <span className="ml-2.5 truncate">{item.label}</span>}
-                      </Link>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+            </Link>
           );
         })}
+
+        <Link
+          href={graduationHref}
+          prefetch={false}
+          onClick={closeMobile}
+          title={compact ? 'Graduation & Clearance' : undefined}
+          className={cn(
+            'flex items-center gap-2.5 rounded-lg transition-all duration-150 group',
+            compact ? 'justify-center w-10 h-10 mx-auto' : 'px-3 py-2.5',
+            pathname.includes('/student/graduation')
+              ? 'bg-white/14 text-white font-semibold shadow-sm ring-1 ring-white/10'
+              : 'text-slate-200/80 hover:bg-white/8 hover:text-white font-medium',
+          )}
+        >
+          <GraduationCap
+            className={cn(
+              'w-4 h-4 flex-shrink-0',
+              pathname.includes('/student/graduation')
+                ? 'text-[#F5B700]'
+                : 'text-slate-300 group-hover:text-white',
+            )}
+          />
+          {!compact && (
+            <span className="text-[13px] truncate flex-1">Graduation Status</span>
+          )}
+        </Link>
       </nav>
-    </aside>
+
+      {/* House & Public Site Footer */}
+      <div className="p-3 border-t border-white/10 space-y-2.5">
+        {!compact && (
+          <div className="flex items-center gap-2.5 px-3 py-2 rounded-lg bg-[#142F68] border border-white/10">
+            <span
+              className={cn(
+                'w-5 h-5 rounded-full flex items-center justify-center flex-shrink-0',
+                houseDotStyle,
+              )}
+            >
+              <Shield className="w-3 h-3" />
+            </span>
+            <span className="text-xs font-semibold text-white truncate">
+              House: {houseName}
+            </span>
+          </div>
+        )}
+
+        <div className={cn('px-1 space-y-1', compact && 'text-center')}>
+          <Link
+            href={publicHome}
+            prefetch={false}
+            onClick={closeMobile}
+            className="flex items-center justify-between text-xs font-medium text-slate-200/90 hover:text-[#F5B700] transition-colors py-1"
+            title="Back to Public Website"
+          >
+            {!compact && <span>Back to Public Website</span>}
+            <ArrowUpRight className="w-3.5 h-3.5 flex-shrink-0 mx-auto lg:mx-0" />
+          </Link>
+          {!compact && (
+            <p className="text-[11px] text-slate-400 tabular-nums">
+              Academic Year {academicYear}
+            </p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      <aside
+        className={cn(
+          'hidden lg:block fixed inset-y-0 left-0 z-40 border-r border-slate-900/20 transition-all duration-300',
+          isCollapsed ? 'w-[68px]' : 'w-[260px]',
+        )}
+      >
+        {renderSidebarBody(isCollapsed)}
+      </aside>
+
+      {isMobileOpen && (
+        <div className="lg:hidden fixed inset-0 z-50 flex">
+          <div
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs"
+            onClick={closeMobile}
+          />
+          <aside className="relative w-[268px] max-w-[85vw] h-full shadow-2xl z-10">
+            {renderSidebarBody(false)}
+          </aside>
+        </div>
+      )}
+    </>
   );
 }

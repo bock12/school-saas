@@ -361,9 +361,47 @@ export default function ReportCardsPage() {
                   Subjects Passed: <strong>{previewCard.passed_subjects} / {previewCard.total_subjects}</strong>
                 </span>
               </div>
-              <div className="text-right">
-                <p className="font-semibold text-slate-800">{workspace.school.principal_name}</p>
-                <p className="text-[11px] text-slate-500">Principal / Academic Dean Signature</p>
+              <div className="w-full grid grid-cols-1 sm:grid-cols-3 gap-4 pt-3 border-t border-slate-200 mt-1">
+                <div className="text-center">
+                  <div className="h-10 flex items-end justify-center border-b border-slate-300 pb-1">
+                    {workspace.school.form_master_signature_url && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={workspace.school.form_master_signature_url}
+                        alt="Form master signature"
+                        className="max-h-9 max-w-[140px] object-contain"
+                      />
+                    )}
+                  </div>
+                  <p className="text-[11px] font-semibold text-slate-700 mt-1">Form Master / Class Teacher</p>
+                </div>
+                <div className="text-center">
+                  <div className="h-10 flex items-end justify-center border-b border-slate-300 pb-1">
+                    {workspace.school.exam_officer_signature_url && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={workspace.school.exam_officer_signature_url}
+                        alt="Exam officer signature"
+                        className="max-h-9 max-w-[140px] object-contain"
+                      />
+                    )}
+                  </div>
+                  <p className="text-[11px] font-semibold text-slate-700 mt-1">Examination Officer</p>
+                </div>
+                <div className="text-center">
+                  <div className="h-10 flex items-end justify-center border-b border-slate-300 pb-1">
+                    {workspace.school.principal_signature_url && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={workspace.school.principal_signature_url}
+                        alt="Principal signature"
+                        className="max-h-9 max-w-[140px] object-contain"
+                      />
+                    )}
+                  </div>
+                  <p className="font-semibold text-slate-800 mt-1">{workspace.school.principal_name}</p>
+                  <p className="text-[11px] text-slate-500">Principal / Academic Dean Signature</p>
+                </div>
               </div>
             </div>
           </div>

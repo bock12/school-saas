@@ -3,6 +3,11 @@
 import { requireServerActionAuthorization } from '@/lib/auth/server-action-guard';
 import { revalidatePath } from 'next/cache';
 import { checkDuplicateContact } from '@/lib/validation/uniqueness';
+import { createAdminClient } from '@/lib/supabase/admin';
+import {
+  provisionPortalAccountWithPassword,
+  type ProvisionedCredentialResult,
+} from '@/app/[tenant]/login/provision-auth';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -153,10 +158,33 @@ export async function createParent(tenantSlug: string, formData: FormData) {
     }
   }
 
+  let credentials: ProvisionedCredentialResult[] | undefined;
+  let credentialWarning: string | undefined;
+
+  if (grantPortalAccess && !matchedProfileId) {
+    try {
+      const cred = await provisionPortalAccountWithPassword({
+        adminSupabase: createAdminClient(),
+        tenantId,
+        role: 'parent',
+        fullName: `${firstName} ${lastName}`.trim(),
+        email,
+        phone,
+        recordTable: 'parents',
+        recordId: String(parent.id),
+      });
+      credentials = [cred];
+    } catch (credErr) {
+      credentialWarning =
+        credErr instanceof Error ? credErr.message : 'Parent saved, but portal credentials could not be provisioned.';
+    }
+  }
+
   revalidatePath(`/${tenantSlug}/admin/parents`);
   revalidatePath(`/${tenantSlug}/admin/parents/contacts`);
   revalidatePath(`/${tenantSlug}/admin/parents/portal-approvals`);
-  return { success: true, parent };
+  revalidatePath(`/${tenantSlug}/admin/users-roles`);
+  return { success: true, parent, credentials, credentialWarning };
 }
 
 export async function linkStudentToParent(
@@ -242,4 +270,70 @@ export async function deleteParent(tenantSlug: string, parentId: string) {
   revalidatePath(`/${tenantSlug}/admin/parents/contacts`);
   revalidatePath(`/${tenantSlug}/admin/parents/portal-approvals`);
   return { success: true };
+}
+
+export async function generateParentPortalCredentials(
+  tenantSlug: string,
+  parentId: string,
+  options?: { email?: string | null; customPassword?: string | null }
+): Promise<{ success: boolean; credential?: ProvisionedCredentialResult; error?: string }> {
+  const authorization = await requireServerActionAuthorization({
+    permission: 'students.records.manage',
+    requestedTenantSlug: tenantSlug,
+  });
+  const tenantId = authorization.target.tenantId;
+
+  if (!UUID_RE.test(parentId)) {
+    return { success: false, error: 'Invalid parent identifier.' };
+  }
+
+  try {
+    const admin = createAdminClient();
+    const { data: parent, error: fetchError } = await admin
+      .from('parents')
+      .select('id, profile_id, first_name, last_name, email, phone')
+      .eq('id', parentId)
+      .eq('tenant_id', tenantId)
+      .maybeSingle();
+
+    if (fetchError || !parent) {
+      return { success: false, error: 'Parent contact not found.' };
+    }
+
+    const effectiveEmail = options?.email?.trim() || parent.email || null;
+    if (options?.email?.trim() && !parent.email) {
+      await admin
+        .from('parents')
+        .update({ email: options.email.trim().toLowerCase() })
+        .eq('id', parentId)
+        .eq('tenant_id', tenantId);
+    }
+
+    const credential = await provisionPortalAccountWithPassword({
+      adminSupabase: admin,
+      tenantId,
+      role: 'parent',
+      fullName: `${parent.first_name || ''} ${parent.last_name || ''}`.trim() || 'Parent Guardian',
+      email: effectiveEmail,
+      phone: parent.phone,
+      recordTable: 'parents',
+      recordId: parent.id,
+      existingProfileId: parent.profile_id,
+      customPassword: options?.customPassword ?? null,
+      resetExistingPassword: true,
+    });
+
+    revalidatePath(`/${tenantSlug}/admin/parents`);
+    revalidatePath(`/${tenantSlug}/admin/parents/contacts`);
+    revalidatePath(`/${tenantSlug}/admin/parents/portal-approvals`);
+    revalidatePath(`/${tenantSlug}/admin/users-roles`);
+
+    return { success: true, credential };
+  } catch (err) {
+    console.error('generateParentPortalCredentials error:', err);
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to generate parent portal credentials.',
+    };
+  }
 }

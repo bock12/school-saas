@@ -35,6 +35,10 @@ import type {
 } from '../../admissions/types';
 import { ApplicantInspectModal, type ModalActionResult } from './applicant-inspect-modal';
 import {
+  CredentialsRevealModal,
+  type CredentialCardItem,
+} from '@/components/shared/credentials-reveal-modal';
+import {
   DEFAULT_ASSESSMENT_LOCATION,
   DEFAULT_INTERVIEW_LOCATION,
   PIPELINE_STAGES,
@@ -116,6 +120,8 @@ export function ApplicationsPipeline({
     name: string;
     url: string;
   } | null>(null);
+
+  const [revealedCredentials, setRevealedCredentials] = useState<CredentialCardItem[] | null>(null);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -505,6 +511,10 @@ export function ApplicationsPipeline({
           parentUsername: string;
           comment: string;
           historyEntry: ApplicantHistoryItem;
+          credentials?: {
+            student: CredentialCardItem;
+            parent: CredentialCardItem;
+          };
         };
         applyApplicantUpdate(
           app.id,
@@ -521,6 +531,12 @@ export function ApplicationsPipeline({
         );
         const message = `${app.name} enrolled (${successResult.matriculationNo}).`;
         showToast('success', message);
+        if (successResult.credentials) {
+          setRevealedCredentials([
+            successResult.credentials.student,
+            successResult.credentials.parent,
+          ]);
+        }
         return { success: true, message };
       }
       const errorResult = res as { success: false; error: string };
@@ -2021,6 +2037,16 @@ export function ApplicationsPipeline({
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
+      )}
+
+      {revealedCredentials && (
+        <CredentialsRevealModal
+          items={revealedCredentials}
+          tenantSlug={tenantSlug}
+          title="Student & Parent Portal Credentials"
+          subtitle="Enrollment succeeded. Share these one-time portal login credentials securely with the student and family."
+          onClose={() => setRevealedCredentials(null)}
+        />
       )}
     </>
   );

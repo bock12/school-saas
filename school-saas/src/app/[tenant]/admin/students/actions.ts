@@ -7,6 +7,7 @@ import {
   toggleStudentActive as toggleStudentActiveAction,
   getStudents as getStudentsAction,
   getStudentById as getStudentByIdAction,
+  generateStudentPortalCredentials as generateStudentPortalCredentialsAction,
 } from '@/lib/actions/students';
 
 export type { StudentRecord, StudentPayload, StudentFilters } from '@/lib/actions/students';
@@ -29,6 +30,9 @@ export async function addStudent(formData: FormData) {
     address: formData.get('address') as string || null,
     blood_group: formData.get('blood_group') as string || null,
     medical_notes: formData.get('medical_notes') as string || null,
+    generate_credentials:
+      formData.get('generate_credentials') === 'true' ||
+      formData.get('generate_credentials') === 'on',
   };
   const sectionId = (formData.get('section_id') as string) || null;
 
@@ -80,4 +84,10 @@ export async function getStudents(...args: Parameters<typeof getStudentsAction>)
 
 export async function getStudentById(...args: Parameters<typeof getStudentByIdAction>) {
   return getStudentByIdAction(...args);
+}
+
+export async function generateStudentPortalCredentials(
+  ...args: Parameters<typeof generateStudentPortalCredentialsAction>
+) {
+  return generateStudentPortalCredentialsAction(...args);
 }

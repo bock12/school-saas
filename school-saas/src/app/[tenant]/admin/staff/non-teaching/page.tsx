@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { Shield, Search, Phone, Mail, Eye, LayoutGrid, List, UserPlus, Building, Loader2, X, AlertCircle } from 'lucide-react';
+import { Shield, Search, Phone, Mail, Eye, LayoutGrid, List, UserPlus, Building, Loader2, X, AlertCircle, CreditCard } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { HCMHeader } from '../_components/hcm-header';
@@ -10,6 +10,16 @@ import {
   createStaffMember,
   type StaffDirectoryEntry,
 } from '@/lib/actions/staff-hcm';
+import { OfficerSignatureCapture } from '@/components/shared/OfficerSignatureCapture';
+import {
+  inferOfficerSignatureRole,
+  type OfficerSignatureRole,
+  type SignatureCaptureMethod,
+} from '@/lib/types/officer-signatures';
+import {
+  StaffIdCardModal,
+  staffEntryToIdCardData,
+} from '../_components/staff-id-card-modal';
 
 export default function NonTeachingStaffPage() {
   const params = useParams();
@@ -32,6 +42,10 @@ export default function NonTeachingStaffPage() {
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [shift, setShift] = useState('08:00 AM – 04:30 PM');
+  const [sigRole, setSigRole] = useState<OfficerSignatureRole>('bursar');
+  const [sigDataUrl, setSigDataUrl] = useState<string | null>(null);
+  const [sigMethod, setSigMethod] = useState<SignatureCaptureMethod>('drawn');
+  const [idCardEntry, setIdCardEntry] = useState<StaffDirectoryEntry | null>(null);
 
   const loadData = useCallback(async () => {
     if (!tenant) return;
@@ -78,6 +92,14 @@ export default function NonTeachingStaffPage() {
       position: roleTitle,
       departmentId: departmentId || null,
       shift,
+      officialSignature: sigDataUrl
+        ? {
+            roleDesignation: sigRole,
+            signatureDataUrl: sigDataUrl,
+            captureMethod: sigMethod,
+            customTitle: roleTitle.trim() || undefined,
+          }
+        : undefined,
     });
     if (!res.success) {
       setFormError(res.error || 'Failed to add support staff.');
@@ -90,6 +112,7 @@ export default function NonTeachingStaffPage() {
     setRoleTitle('');
     setEmail('');
     setPhone('');
+    setSigDataUrl(null);
     setSaving(false);
     await loadData();
   };
@@ -206,13 +229,23 @@ export default function NonTeachingStaffPage() {
                 </div>
               </div>
 
-              <Link
-                href={`/${tenant}/admin/staff/${s.id}`}
-                className="w-full py-2 px-3 rounded-xl bg-[hsl(var(--accent)/0.1)] hover:bg-[hsl(var(--accent))] text-[hsl(var(--accent))] hover:text-white transition-all text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm active:scale-95"
-              >
-                <Eye className="w-3.5 h-3.5" />
-                <span>360° Profile</span>
-              </Link>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIdCardEntry(s)}
+                  className="flex-1 py-2 px-3 rounded-xl bg-[hsl(var(--bg-tertiary))] hover:bg-[hsl(var(--accent))] text-[hsl(var(--text-primary))] hover:text-white border border-[hsl(var(--border))] transition-all text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm active:scale-95 cursor-pointer"
+                >
+                  <CreditCard className="w-3.5 h-3.5" />
+                  <span>ID Card</span>
+                </button>
+                <Link
+                  href={`/${tenant}/admin/staff/${s.id}`}
+                  className="flex-1 py-2 px-3 rounded-xl bg-[hsl(var(--accent)/0.1)] hover:bg-[hsl(var(--accent))] text-[hsl(var(--accent))] hover:text-white transition-all text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm active:scale-95"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>360° Profile</span>
+                </Link>
+              </div>
             </div>
           ))}
         </div>
@@ -248,12 +281,21 @@ export default function NonTeachingStaffPage() {
                       </span>
                     </td>
                     <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                      <Link
-                        href={`/${tenant}/admin/staff/${s.id}`}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[hsl(var(--accent)/0.12)] text-[hsl(var(--accent))] hover:bg-[hsl(var(--accent))] hover:text-white transition-all text-xs font-bold"
-                      >
-                        <Eye className="w-3.5 h-3.5" /> 360° Profile
-                      </Link>
+                      <div className="inline-flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setIdCardEntry(s)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[hsl(var(--bg-tertiary))] hover:bg-[hsl(var(--accent))] text-[hsl(var(--text-primary))] hover:text-white border border-[hsl(var(--border))] transition-all text-xs font-bold cursor-pointer"
+                        >
+                          <CreditCard className="w-3.5 h-3.5" /> ID Card
+                        </button>
+                        <Link
+                          href={`/${tenant}/admin/staff/${s.id}`}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[hsl(var(--accent)/0.12)] text-[hsl(var(--accent))] hover:bg-[hsl(var(--accent))] hover:text-white transition-all text-xs font-bold"
+                        >
+                          <Eye className="w-3.5 h-3.5" /> 360° Profile
+                        </Link>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -290,7 +332,18 @@ export default function NonTeachingStaffPage() {
               </div>
               <div className="space-y-1">
                 <label className="text-xs font-bold text-[hsl(var(--text-secondary))]">Role / Title *</label>
-                <input required placeholder="e.g. Bursar, Librarian, Transport Coordinator" value={roleTitle} onChange={(e) => setRoleTitle(e.target.value)} className="w-full h-10 px-3 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm" />
+                <input
+                  required
+                  placeholder="e.g. Bursar, Registrar, Librarian"
+                  value={roleTitle}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setRoleTitle(next);
+                    const inferred = inferOfficerSignatureRole(next);
+                    if (inferred) setSigRole(inferred);
+                  }}
+                  className="w-full h-10 px-3 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm"
+                />
               </div>
               <div className="space-y-1">
                 <label className="text-xs font-bold text-[hsl(var(--text-secondary))]">Department</label>
@@ -315,6 +368,18 @@ export default function NonTeachingStaffPage() {
                 <label className="text-xs font-bold text-[hsl(var(--text-secondary))]">Work Shift</label>
                 <input value={shift} onChange={(e) => setShift(e.target.value)} className="w-full h-10 px-3 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm" />
               </div>
+              <OfficerSignatureCapture
+                compact
+                roleDesignation={sigRole}
+                onRoleDesignationChange={(next) => setSigRole(next)}
+                value={sigDataUrl}
+                captureMethod={sigMethod}
+                onChange={(url, m) => {
+                  setSigDataUrl(url);
+                  setSigMethod(m);
+                }}
+                requiredForRole={Boolean(inferOfficerSignatureRole(roleTitle))}
+              />
               <div className="flex justify-end gap-2 pt-3 border-t border-[hsl(var(--border))]">
                 <button type="button" onClick={() => setIsAddOpen(false)} className="px-4 py-2 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-bold">Cancel</button>
                 <button type="submit" disabled={saving} className="px-5 py-2 rounded-xl bg-[hsl(var(--accent))] text-white text-xs font-bold disabled:opacity-50">
@@ -325,6 +390,13 @@ export default function NonTeachingStaffPage() {
           </div>
         </div>
       )}
+
+      <StaffIdCardModal
+        isOpen={Boolean(idCardEntry)}
+        onClose={() => setIdCardEntry(null)}
+        tenantSlug={tenant}
+        staff={idCardEntry ? staffEntryToIdCardData(idCardEntry) : null}
+      />
     </div>
   );
 }

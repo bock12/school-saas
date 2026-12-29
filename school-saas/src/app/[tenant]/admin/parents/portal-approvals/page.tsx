@@ -16,6 +16,7 @@ import {
   ClipboardList,
   Check,
   X,
+  KeyRound,
 } from 'lucide-react';
 import {
   getParentPortalApprovalsWorkspace,
@@ -25,6 +26,11 @@ import {
   type ParentPortalApprovalRow,
   type AdminParentUpdateRequestRow,
 } from '@/lib/actions/parents';
+import { generateParentPortalCredentials } from '../actions';
+import {
+  CredentialsRevealModal,
+  type CredentialCardItem,
+} from '@/components/shared/credentials-reveal-modal';
 
 type StatusFilter = 'all' | 'pending_link' | 'approved' | 'suspended';
 type WorkspaceTab = 'access' | 'updates';
@@ -44,6 +50,7 @@ export default function PortalApprovalsPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
+  const [revealedCredentials, setRevealedCredentials] = useState<CredentialCardItem[] | null>(null);
 
   const loadWorkspace = useCallback(async () => {
     if (!tenant) return;
@@ -88,6 +95,21 @@ export default function PortalApprovalsPage() {
         ? 'Parent portal access activated and matching user profile linked where available.'
         : 'Parent portal access has been suspended.',
     );
+    await loadWorkspace();
+  };
+
+  const handleGenerateLogin = async (parentId: string) => {
+    setBusyId(parentId);
+    setError(null);
+    setFeedback(null);
+    const res = await generateParentPortalCredentials(tenant, parentId);
+    setBusyId(null);
+    if (!res.success || !res.credential) {
+      setError(res.error || 'Failed to generate parent login credentials.');
+      return;
+    }
+    setRevealedCredentials([res.credential]);
+    setFeedback('Parent portal login credentials generated and linked.');
     await loadWorkspace();
   };
 
@@ -366,6 +388,14 @@ export default function PortalApprovalsPage() {
                         <td className="px-5 py-3.5 text-right whitespace-nowrap">
                           {canManage ? (
                             <div className="inline-flex items-center gap-2">
+                              <button
+                                onClick={() => void handleGenerateLogin(row.parentId)}
+                                disabled={busyId === row.parentId}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[hsl(var(--accent)/0.1)] text-[hsl(var(--accent))] border border-[hsl(var(--accent)/0.25)] hover:bg-[hsl(var(--accent))] hover:text-white transition-all text-xs font-semibold disabled:opacity-50"
+                              >
+                                <KeyRound className="w-3.5 h-3.5" />
+                                {row.profileId ? 'Reset Login' : 'Generate Login'}
+                              </button>
                               {row.status !== 'approved' && (
                                 <button
                                   onClick={() => void handleAction(row.parentId, 'approve')}
@@ -487,6 +517,16 @@ export default function PortalApprovalsPage() {
             </div>
           )}
         </div>
+      )}
+
+      {revealedCredentials && (
+        <CredentialsRevealModal
+          items={revealedCredentials}
+          tenantSlug={tenant}
+          title="Parent Portal Login Credentials"
+          subtitle="Share these one-time credentials with the parent or guardian. They will be prompted to set a new password on first login."
+          onClose={() => setRevealedCredentials(null)}
+        />
       )}
     </div>
   );

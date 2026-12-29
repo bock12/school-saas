@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
   User,
@@ -19,9 +20,16 @@ import {
   Users,
   Building2,
   Wallet,
+  KeyRound,
+  Loader2,
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { isSafeDocumentUrl } from '../../../students/applications/_components/pipeline-utils';
+import { regenerateApplicantPortalCredentials } from '../../../students/admissions/actions';
+import {
+  CredentialsRevealModal,
+  type CredentialCardItem,
+} from '@/components/shared/credentials-reveal-modal';
 
 interface ApplicantDocument {
   name?: string;
@@ -181,7 +189,24 @@ const TABS = [
 ] as const;
 
 export function ApplicantDetailClient({ applicant, tenant }: ApplicantDetailClientProps) {
+  const router = useRouter();
   const [activeTab, setActiveTab] = useState('overview');
+  const [regeneratingTarget, setRegeneratingTarget] = useState<'student' | 'parent' | null>(null);
+  const [regenError, setRegenError] = useState<string | null>(null);
+  const [revealedCredentials, setRevealedCredentials] = useState<CredentialCardItem[] | null>(null);
+
+  const handleRegenerateCredentials = async (target: 'student' | 'parent') => {
+    setRegeneratingTarget(target);
+    setRegenError(null);
+    const res = await regenerateApplicantPortalCredentials(tenant, applicant.id, target);
+    setRegeneratingTarget(null);
+    if (res.success && 'credential' in res && res.credential) {
+      setRevealedCredentials([res.credential]);
+      router.refresh();
+    } else {
+      setRegenError(('error' in res && res.error) || 'Failed to regenerate portal credentials.');
+    }
+  };
 
   const normalizedStage = String(applicant.stage || '').trim().toLowerCase();
   const currentStageIndex = STAGE_ORDER.indexOf(normalizedStage);
@@ -474,11 +499,11 @@ export function ApplicantDetailClient({ applicant, tenant }: ApplicantDetailClie
               </div>
 
               {/* Class Allocation */}
-              {applicant.class_arm && (
+              {(applicant.class_arm || applicant.account_provisioned || applicant.status === 'enrolled') && (
                 <div className="glass-card p-4 border border-[hsl(var(--border))]">
                   <div className="flex items-center gap-2 mb-3">
                     <Building2 className="w-4 h-4" />
-                    <h4 className="text-sm font-bold text-[hsl(var(--text-primary))]">Class Allocation</h4>
+                    <h4 className="text-sm font-bold text-[hsl(var(--text-primary))]">Class Allocation &amp; Portal Access</h4>
                   </div>
                   <div className="space-y-2">
                     <InfoRow label="Class/Arm" value={applicant.class_arm} />
@@ -497,6 +522,44 @@ export function ApplicantDetailClient({ applicant, tenant }: ApplicantDetailClie
                         </span>
                       )}
                     </div>
+                    {(applicant.account_provisioned || applicant.status === 'enrolled') && (
+                      <div className="pt-3 mt-2 border-t border-[hsl(var(--border)/0.6)] space-y-2">
+                        <p className="text-[11px] font-medium text-[hsl(var(--text-tertiary))]">
+                          Portal Credentials
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            disabled={regeneratingTarget !== null}
+                            onClick={() => void handleRegenerateCredentials('student')}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[hsl(var(--accent)/0.12)] border border-[hsl(var(--accent)/0.25)] text-[hsl(var(--accent))] hover:bg-[hsl(var(--accent))] hover:text-white text-xs font-semibold transition-colors disabled:opacity-50"
+                          >
+                            {regeneratingTarget === 'student' ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <KeyRound className="w-3.5 h-3.5" />
+                            )}
+                            Reset Student Login
+                          </button>
+                          <button
+                            type="button"
+                            disabled={regeneratingTarget !== null}
+                            onClick={() => void handleRegenerateCredentials('parent')}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-purple-500/10 border border-purple-500/25 text-purple-400 hover:bg-purple-500 hover:text-white text-xs font-semibold transition-colors disabled:opacity-50"
+                          >
+                            {regeneratingTarget === 'parent' ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <KeyRound className="w-3.5 h-3.5" />
+                            )}
+                            Reset Parent Login
+                          </button>
+                        </div>
+                        {regenError && (
+                          <p className="text-xs text-rose-400">{regenError}</p>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -790,6 +853,16 @@ export function ApplicantDetailClient({ applicant, tenant }: ApplicantDetailClie
           <p className="text-[hsl(var(--text-tertiary))] text-center py-4">No history entries yet.</p>
         )}
       </div>
+
+      {revealedCredentials && (
+        <CredentialsRevealModal
+          items={revealedCredentials}
+          tenantSlug={tenant}
+          title="Portal Credentials Reset"
+          subtitle="A new one-time temporary password has been generated. The user will be asked to change it upon signing in."
+          onClose={() => setRevealedCredentials(null)}
+        />
+      )}
     </div>
   );
 }

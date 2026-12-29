@@ -16,6 +16,8 @@ import {
   isValidCategory,
   synthesizeComponentsFromLegacyRule,
 } from '@/lib/academics/assessment-scoring';
+import { readOfficerSignaturesByTenantId } from '@/lib/actions/officer-signatures';
+import { sanitizeSignatureDataUrl } from '@/lib/types/officer-signatures';
 
 function getErrorMessage(err: unknown, fallback = 'Unexpected error occurred.'): string {
   return err instanceof Error && err.message ? err.message : fallback;
@@ -3167,6 +3169,11 @@ export interface ReportCardsWorkspaceData {
     motto: string | null;
     principal_name: string;
     logo_url: string | null;
+    principal_signature_url?: string | null;
+    exam_officer_name?: string | null;
+    exam_officer_signature_url?: string | null;
+    form_master_name?: string | null;
+    form_master_signature_url?: string | null;
   };
   sessions: ExamSessionRecord[];
   classes: string[];
@@ -3205,7 +3212,7 @@ export async function getReportCardsWorkspace(
   }
 
   try {
-    const [tenantRes, sessionsRes, classesRes, gradeConfig] = await Promise.all([
+    const [tenantRes, sessionsRes, classesRes, gradeConfig, officerSigs] = await Promise.all([
       pool.query(
         `SELECT name, address, logo_url FROM public.tenants WHERE id = $1 LIMIT 1`,
         [tenantId]
@@ -3219,6 +3226,7 @@ export async function getReportCardsWorkspace(
         [tenantId]
       ),
       loadTenantDefaultGradeBands(pool, tenantId),
+      readOfficerSignaturesByTenantId(tenantId),
     ]);
 
     let schemesRows: Array<Record<string, unknown>> = [];
@@ -3376,6 +3384,14 @@ export async function getReportCardsWorkspace(
     });
 
     const tenantRow = tenantRes.rows[0] || {};
+    const principalSig =
+      officerSigs.find((s) => s.roleDesignation === 'principal') ||
+      officerSigs.find((s) => s.roleDesignation === 'vice_principal') ||
+      officerSigs.find((s) => s.roleDesignation === 'school_admin') ||
+      null;
+    const examOfficerSig = officerSigs.find((s) => s.roleDesignation === 'exam_officer') || null;
+    const formMasterSig = officerSigs.find((s) => s.roleDesignation === 'form_master') || null;
+
     return {
       success: true,
       data: {
@@ -3383,8 +3399,16 @@ export async function getReportCardsWorkspace(
           name: String(tenantRow.name || 'School'),
           address: tenantRow.address ? String(tenantRow.address) : null,
           motto,
-          principal_name: principalName,
+          principal_name:
+            principalName === 'The Principal' && principalSig?.officerName
+              ? principalSig.officerName
+              : principalName,
           logo_url: tenantRow.logo_url ? String(tenantRow.logo_url) : null,
+          principal_signature_url: principalSig?.signatureDataUrl || null,
+          exam_officer_name: examOfficerSig?.officerName || null,
+          exam_officer_signature_url: examOfficerSig?.signatureDataUrl || null,
+          form_master_name: formMasterSig?.officerName || null,
+          form_master_signature_url: formMasterSig?.signatureDataUrl || null,
         },
         sessions: sessionsRes.rows,
         classes: classesRes.rows.map((c: { class_name: unknown }) => String(c.class_name)),
@@ -3492,6 +3516,9 @@ export interface TranscriptsWorkspaceData {
     name: string;
     address: string | null;
     principal_name: string;
+    principal_signature_url?: string | null;
+    registrar_name?: string | null;
+    registrar_signature_url?: string | null;
   };
   transcripts: StudentTranscriptRecord[];
   candidateStudents: Array<{
@@ -3525,7 +3552,7 @@ export async function getTranscriptsWorkspace(
   }
 
   try {
-    const [tenantRes, studentsRes, marksRes, gradeConfig] = await Promise.all([
+    const [tenantRes, studentsRes, marksRes, gradeConfig, officerSigs] = await Promise.all([
       pool.query(`SELECT name, address FROM public.tenants WHERE id = $1 LIMIT 1`, [tenantId]),
       pool.query(
         `SELECT s.id,
@@ -3677,13 +3704,29 @@ export async function getTranscriptsWorkspace(
     }
 
     const tenantRow = tenantRes.rows[0] || {};
+    const principalSig =
+      officerSigs.find((s) => s.roleDesignation === 'principal') ||
+      officerSigs.find((s) => s.roleDesignation === 'vice_principal') ||
+      officerSigs.find((s) => s.roleDesignation === 'school_admin') ||
+      null;
+    const registrarSig =
+      officerSigs.find((s) => s.roleDesignation === 'registrar') ||
+      officerSigs.find((s) => s.roleDesignation === 'exam_officer') ||
+      null;
+
     return {
       success: true,
       data: {
         school: {
           name: String(tenantRow.name || 'School'),
           address: tenantRow.address ? String(tenantRow.address) : null,
-          principal_name: principalName,
+          principal_name:
+            principalName === 'The Principal' && principalSig?.officerName
+              ? principalSig.officerName
+              : principalName,
+          principal_signature_url: principalSig?.signatureDataUrl || null,
+          registrar_name: registrarSig?.officerName || null,
+          registrar_signature_url: registrarSig?.signatureDataUrl || null,
         },
         transcripts,
         candidateStudents: studentsRes.rows.map((st: Record<string, unknown>) => ({

@@ -22,6 +22,8 @@ import {
 } from '@/lib/db/admissions-db';
 import type { Applicant, ApplicantHistoryItem, ApplicantStage } from './types';
 import type { DbRow } from '@/lib/db/admissions-db';
+import { createAdminClient } from '@/lib/supabase/admin';
+import { provisionApplicantAuth } from '@/app/[tenant]/login/provision-auth';
 import {
   sendDocumentVerificationEmail,
   sendInterviewScheduledEmail,
@@ -260,7 +262,13 @@ export async function createApplicant(formData: FormData) {
       first_name: firstName,
       last_name: lastName,
       dob,
-      gender: sanitizeText(formData.get('gender'), 30) || null,
+      gender: (() => {
+        const g = (sanitizeText(formData.get('gender'), 30) || '').toLowerCase();
+        if (g === 'male' || g === 'm') return 'male';
+        if (g === 'female' || g === 'f') return 'female';
+        if (g === 'other') return 'other';
+        return null;
+      })(),
       blood_group: sanitizeText(formData.get('blood_group'), 10) || null,
       nin: sanitizeText(formData.get('nin'), 60) || null,
       email: sanitizeText(formData.get('email'), 180) || null,
@@ -1288,6 +1296,32 @@ export async function allocateAndMatriculateApplicant(
   if (updateError) return { success: false, error: updateError };
   if (!updated) return { success: false, error: 'Applicant record could not be updated.' };
 
+  // Authoritatively provision Supabase Auth accounts + profiles + record links for both student and parent
+  const adminSupabase = createAdminClient();
+  const applicantForAuth = {
+    ...applicant,
+    ...updated,
+    id: applicantId,
+    tenant_id: auth.tenantId,
+    student_id_number: matNumber,
+  };
+
+  let studentAuth: { email: string; userId?: string; mode?: 'created' | 'reset' | 'existing' };
+  let parentAuth: { email: string; userId?: string; mode?: 'created' | 'reset' | 'existing' };
+  try {
+    studentAuth = await provisionApplicantAuth(adminSupabase, applicantForAuth, 'student', stuPass);
+    parentAuth = await provisionApplicantAuth(adminSupabase, applicantForAuth, 'parent', parPass);
+  } catch (provisionErr) {
+    console.error('[Admissions] Portal account provisioning failed:', provisionErr);
+    return {
+      success: false,
+      error:
+        provisionErr instanceof Error
+          ? `Student enrolled in registry, but portal account provisioning failed: ${provisionErr.message}`
+          : 'Student enrolled, but portal account provisioning failed.',
+    };
+  }
+
   const armLabel = cleanClassArm || 'Unassigned (assign later)';
   const comment = `Enrolled into student registry. Class arm: ${armLabel}. Student ID: ${matNumber}. Portal accounts provisioned.`;
 
@@ -1312,7 +1346,10 @@ export async function allocateAndMatriculateApplicant(
     };
   }
 
-  // Never return temporary passwords to callers.
+  const studentFullName =
+    `${String(applicant.first_name || '')} ${String(applicant.last_name || '')}`.trim() || 'Student';
+  const parentFullName = String(applicant.parent_name || 'Parent Guardian');
+
   const finalResult = {
     success: true,
     classArm: cleanClassArm || undefined,
@@ -1321,7 +1358,116 @@ export async function allocateAndMatriculateApplicant(
     parentUsername: parentUser,
     comment,
     historyEntry: historyResult.entry,
+    credentials: {
+      student: {
+        fullName: studentFullName,
+        role: 'student' as const,
+        loginId: matNumber,
+        authEmail: studentAuth.email,
+        tempPassword: studentAuth.mode === 'existing' ? null : stuPass,
+        existingAccount: studentAuth.mode === 'existing',
+      },
+      parent: {
+        fullName: parentFullName,
+        role: 'parent' as const,
+        loginId: String(applicant.parent_email || applicant.parent_phone || parentAuth.email),
+        authEmail: parentAuth.email,
+        tempPassword: parentAuth.mode === 'existing' ? null : parPass,
+        existingAccount: parentAuth.mode === 'existing',
+      },
+    },
   };
 
   return finalResult;
+}
+
+export async function regenerateApplicantPortalCredentials(
+  tenantSlug: string,
+  applicantId: string,
+  target: 'student' | 'parent'
+) {
+  if (!isValidUuid(applicantId)) {
+    return { success: false, error: 'Invalid applicant ID.' };
+  }
+
+  const auth = await authorizeAdmissionsTenant(tenantSlug, 'admissions.applicants.enroll');
+  if (!auth.ok) {
+    return { success: false, error: auth.error };
+  }
+
+  const { data: applicant, error: fetchError } = await findApplicantById(
+    auth.tenantId,
+    applicantId,
+    auth.supabase
+  );
+  if (fetchError) return { success: false, error: fetchError };
+  if (!applicant) return { success: false, error: 'Applicant record not found.' };
+
+  if (!applicant.account_provisioned && applicant.stage !== 'Allocation') {
+    return { success: false, error: 'Applicant must be enrolled and provisioned before regenerating credentials.' };
+  }
+
+  const matNumber = String(applicant.student_id_number || applicant.student_username || generateMatriculationNumber());
+  const freshPassword = generateSecureTempPassword();
+  const adminSupabase = createAdminClient();
+
+  try {
+    const authRes = await provisionApplicantAuth(
+      adminSupabase,
+      {
+        ...applicant,
+        id: applicantId,
+        tenant_id: auth.tenantId,
+        student_id_number: matNumber,
+      },
+      target,
+      freshPassword,
+      { resetIfExists: true }
+    );
+
+    const updateFields =
+      target === 'student'
+        ? {
+            student_id_number: matNumber,
+            student_username: matNumber,
+            student_password_temp: freshPassword,
+            student_password_changed: false,
+            account_provisioned: true,
+          }
+        : {
+            parent_password_temp: freshPassword,
+            parent_password_changed: false,
+            account_provisioned: true,
+          };
+
+    await updateApplicantScoped(auth.tenantId, applicantId, updateFields, auth.supabase);
+    revalidateAdmissionsPaths(tenantSlug, true);
+
+    const fullName =
+      target === 'student'
+        ? `${String(applicant.first_name || '')} ${String(applicant.last_name || '')}`.trim() || 'Student'
+        : String(applicant.parent_name || 'Parent Guardian');
+
+    const loginId =
+      target === 'student'
+        ? matNumber
+        : String(applicant.parent_email || applicant.parent_phone || authRes.email);
+
+    return {
+      success: true,
+      credential: {
+        fullName,
+        role: target,
+        loginId,
+        authEmail: authRes.email,
+        tempPassword: freshPassword,
+        mode: 'reset' as const,
+      },
+    };
+  } catch (err) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to regenerate portal credentials.',
+    };
+  }
 }

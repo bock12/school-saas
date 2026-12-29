@@ -69,6 +69,12 @@ import {
   type CompletionOutcome,
   type GraduationSessionStatus,
 } from '@/lib/graduation/eligibility-engine';
+import { getOfficerSignaturesAction } from '@/lib/actions/officer-signatures';
+import {
+  inferOfficerSignatureRole,
+  sanitizeSignatureDataUrl,
+  type OfficerSignatureRecord,
+} from '@/lib/types/officer-signatures';
 
 type ActiveTab = 'formal' | 'completion' | 'ceremonies' | 'certificates';
 type ClearanceCategory = 'financial' | 'library' | 'laboratory' | 'administrative' | 'custom';
@@ -228,6 +234,7 @@ export default function GraduationPage() {
   const [completions, setCompletions] = useState<CycleCompletionRecord[]>([]);
   const [ceremonies, setCeremonies] = useState<GraduationCeremonyRecord[]>([]);
   const [certificates, setCertificates] = useState<GraduationCertificateRecord[]>([]);
+  const [officerSignatures, setOfficerSignatures] = useState<OfficerSignatureRecord[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState<string>('');
   const [selectedCandidateIds, setSelectedCandidateIds] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -330,13 +337,14 @@ export default function GraduationPage() {
   const loadData = useCallback(async () => {
     if (!tenantSlug) return;
     setLoading(true);
-    const [metaRes, sessionsRes, candidatesRes, completionsRes, ceremoniesRes, certsRes] = await Promise.all([
+    const [metaRes, sessionsRes, candidatesRes, completionsRes, ceremoniesRes, certsRes, sigsRes] = await Promise.all([
       getGraduationWorkspaceMeta(tenantSlug),
       getGraduationSessions(tenantSlug),
       getGraduationCandidates(tenantSlug, selectedSessionId || undefined),
       getAcademicCycleCompletions(tenantSlug),
       getGraduationCeremonies(tenantSlug, selectedSessionId || undefined),
       getGraduationCertificates(tenantSlug),
+      getOfficerSignaturesAction(tenantSlug),
     ]);
 
     if (metaRes.success) setMeta(metaRes.data);
@@ -348,6 +356,7 @@ export default function GraduationPage() {
     if (completionsRes.success) setCompletions(completionsRes.data);
     if (ceremoniesRes.success) setCeremonies(ceremoniesRes.data);
     if (certsRes.success) setCertificates(certsRes.data);
+    if (sigsRes.success) setOfficerSignatures(sigsRes.signatures);
 
     const firstErr =
       sessionsRes.error ||
@@ -2287,45 +2296,64 @@ export default function GraduationPage() {
                   + Add Signatory
                 </button>
               </div>
-              {issueCertForm.signatories.map((sig, idx) => (
-                <div key={idx} className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 items-center">
-                  <input
-                    value={sig.name}
-                    onChange={(e) => {
-                      const next = [...issueCertForm.signatories];
-                      next[idx] = { ...next[idx], name: e.target.value };
-                      setIssueCertForm({ ...issueCertForm, signatories: next });
-                    }}
-                    placeholder="Signer full name"
-                    className={INPUT_CLS}
-                  />
-                  <input
-                    value={sig.title}
-                    onChange={(e) => {
-                      const next = [...issueCertForm.signatories];
-                      next[idx] = { ...next[idx], title: e.target.value };
-                      setIssueCertForm({ ...issueCertForm, signatories: next });
-                    }}
-                    placeholder="Role / Title (e.g., Principal)"
-                    className={INPUT_CLS}
-                  />
-                  {issueCertForm.signatories.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setIssueCertForm({
-                          ...issueCertForm,
-                          signatories: issueCertForm.signatories.filter((_, i) => i !== idx),
-                        })
-                      }
-                      aria-label="Remove signatory"
-                      className="p-1.5 text-[hsl(var(--text-tertiary))] hover:text-rose-400"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              ))}
+              {issueCertForm.signatories.map((sig, idx) => {
+                const matchedRole = inferOfficerSignatureRole(sig.title);
+                const matchedSig = officerSignatures.find(
+                  (s) =>
+                    s.isActive &&
+                    ((matchedRole && s.roleDesignation === matchedRole) ||
+                      (sig.name.trim() && s.officerName.toLowerCase() === sig.name.trim().toLowerCase())),
+                );
+                const sigImageUrl = sanitizeSignatureDataUrl(matchedSig?.signatureDataUrl);
+                return (
+                  <div key={idx} className="space-y-1">
+                    <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 items-center">
+                      <input
+                        value={sig.name}
+                        onChange={(e) => {
+                          const next = [...issueCertForm.signatories];
+                          next[idx] = { ...next[idx], name: e.target.value };
+                          setIssueCertForm({ ...issueCertForm, signatories: next });
+                        }}
+                        placeholder="Signer full name"
+                        className={INPUT_CLS}
+                      />
+                      <input
+                        value={sig.title}
+                        onChange={(e) => {
+                          const next = [...issueCertForm.signatories];
+                          next[idx] = { ...next[idx], title: e.target.value };
+                          setIssueCertForm({ ...issueCertForm, signatories: next });
+                        }}
+                        placeholder="Role / Title (e.g., Principal)"
+                        className={INPUT_CLS}
+                      />
+                      {issueCertForm.signatories.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setIssueCertForm({
+                              ...issueCertForm,
+                              signatories: issueCertForm.signatories.filter((_, i) => i !== idx),
+                            })
+                          }
+                          aria-label="Remove signatory"
+                          className="p-1.5 text-[hsl(var(--text-tertiary))] hover:text-rose-400"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    {sigImageUrl && (
+                      <div className="inline-flex items-center gap-2 rounded-lg bg-white border border-slate-200 px-2 py-1">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={sigImageUrl} alt={`${sig.title || 'Officer'} signature`} className="h-5 max-w-[100px] object-contain" />
+                        <span className="text-[10px] font-semibold text-emerald-700">Saved signature matched</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
             <div className="flex justify-end gap-2 pt-2 border-t border-[hsl(var(--border))]">
               <button type="button" onClick={() => setIssueCertTarget(null)} className={BTN_SECONDARY_CLS}>

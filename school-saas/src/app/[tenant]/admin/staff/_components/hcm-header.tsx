@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname, useParams } from 'next/navigation';
 import {
   LayoutDashboard, Users, Layers, BookOpen, CalendarCheck, Clock,
-  BarChart3, DollarSign, FileText, ClipboardList, Award, LayoutGrid, Briefcase
+  BarChart3, DollarSign, FileText, ClipboardList, Award, LayoutGrid, Briefcase, CreditCard
 } from 'lucide-react';
 import { useRef, useEffect, useMemo } from 'react';
 
@@ -40,6 +40,7 @@ export function HCMHeader({
     { label: 'Performance', href: `/${tenant}/admin/staff/performance`, icon: BarChart3 },
     { label: 'Training', href: `/${tenant}/admin/staff/training`, icon: Award },
     { label: 'Documents', href: `/${tenant}/admin/staff/documents`, icon: FileText },
+    { label: 'ID Cards', href: `/${tenant}/admin/staff/id-cards`, icon: CreditCard },
     { label: 'Bulk Ops', href: `/${tenant}/admin/staff/bulk`, icon: LayoutGrid },
     { label: 'Reports', href: `/${tenant}/admin/staff/reports`, icon: BarChart3 },
   ], [tenant]);

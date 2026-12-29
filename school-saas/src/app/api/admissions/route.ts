@@ -207,7 +207,13 @@ export async function POST(req: NextRequest) {
         first_name: firstName,
         last_name: lastName,
         dob,
-        gender: gender ?? null,
+        gender: (() => {
+          const g = typeof gender === 'string' ? gender.trim().toLowerCase() : '';
+          if (g === 'male' || g === 'm') return 'male';
+          if (g === 'female' || g === 'f') return 'female';
+          if (g === 'other') return 'other';
+          return null;
+        })(),
         email: email ?? null,
         phone: phone ?? null,
         address: address ?? '',

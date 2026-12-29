@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useParams } from 'next/navigation';
 import {
   Search, Award, Eye, BookOpen, Users,
-  LayoutGrid, List, UserPlus, Loader2, X, AlertCircle
+  LayoutGrid, List, UserPlus, Loader2, X, AlertCircle, CreditCard
 } from 'lucide-react';
 import Link from 'next/link';
 import { HCMHeader } from '../_components/hcm-header';
@@ -13,6 +13,10 @@ import {
   assignTeacherCourse,
   type StaffDirectoryEntry,
 } from '@/lib/actions/staff-hcm';
+import {
+  StaffIdCardModal,
+  staffEntryToIdCardData,
+} from '../_components/staff-id-card-modal';
 
 export default function TeachersPage() {
   const params = useParams();
@@ -34,6 +38,7 @@ export default function TeachersPage() {
   const [selectedSectionId, setSelectedSectionId] = useState('');
   const [saving, setSaving] = useState(false);
   const [assignError, setAssignError] = useState<string | null>(null);
+  const [idCardEntry, setIdCardEntry] = useState<StaffDirectoryEntry | null>(null);
 
   const loadData = useCallback(async () => {
     if (!tenant) return;
@@ -225,13 +230,23 @@ export default function TeachersPage() {
                 </div>
               </div>
 
-              <Link
-                href={`/${tenant}/admin/staff/${t.id}`}
-                className="w-full py-2 px-3 rounded-xl bg-[hsl(var(--accent)/0.1)] hover:bg-[hsl(var(--accent))] text-[hsl(var(--accent))] hover:text-white transition-all text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm active:scale-95"
-              >
-                <Eye className="w-3.5 h-3.5" />
-                <span>360° Profile</span>
-              </Link>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIdCardEntry(t)}
+                  className="flex-1 py-2 px-3 rounded-xl bg-[hsl(var(--bg-tertiary))] hover:bg-[hsl(var(--accent))] text-[hsl(var(--text-primary))] hover:text-white border border-[hsl(var(--border))] transition-all text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm active:scale-95 cursor-pointer"
+                >
+                  <CreditCard className="w-3.5 h-3.5" />
+                  <span>ID Card</span>
+                </button>
+                <Link
+                  href={`/${tenant}/admin/staff/${t.id}`}
+                  className="flex-1 py-2 px-3 rounded-xl bg-[hsl(var(--accent)/0.1)] hover:bg-[hsl(var(--accent))] text-[hsl(var(--accent))] hover:text-white transition-all text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm active:scale-95"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>360° Profile</span>
+                </Link>
+              </div>
             </div>
           ))}
         </div>
@@ -281,12 +296,21 @@ export default function TeachersPage() {
                       </span>
                     </td>
                     <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                      <Link
-                        href={`/${tenant}/admin/staff/${t.id}`}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[hsl(var(--accent)/0.12)] text-[hsl(var(--accent))] hover:bg-[hsl(var(--accent))] hover:text-white transition-all text-xs font-bold"
-                      >
-                        <Eye className="w-3.5 h-3.5" /> 360° Profile
-                      </Link>
+                      <div className="inline-flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setIdCardEntry(t)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[hsl(var(--bg-tertiary))] hover:bg-[hsl(var(--accent))] text-[hsl(var(--text-primary))] hover:text-white border border-[hsl(var(--border))] transition-all text-xs font-bold cursor-pointer"
+                        >
+                          <CreditCard className="w-3.5 h-3.5" /> ID Card
+                        </button>
+                        <Link
+                          href={`/${tenant}/admin/staff/${t.id}`}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[hsl(var(--accent)/0.12)] text-[hsl(var(--accent))] hover:bg-[hsl(var(--accent))] hover:text-white transition-all text-xs font-bold"
+                        >
+                          <Eye className="w-3.5 h-3.5" /> 360° Profile
+                        </Link>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -365,6 +389,13 @@ export default function TeachersPage() {
           </div>
         </div>
       )}
+
+      <StaffIdCardModal
+        isOpen={Boolean(idCardEntry)}
+        onClose={() => setIdCardEntry(null)}
+        tenantSlug={tenant}
+        staff={idCardEntry ? staffEntryToIdCardData(idCardEntry) : null}
+      />
     </div>
   );
 }

@@ -1,7 +1,10 @@
 import { createClient } from '@/lib/supabase/server';
+import { getPgPool } from '@/lib/db/pg-fallback';
 import { StudentDetailClient } from './_components/student-detail-client';
 import { notFound } from 'next/navigation';
 import { getStudentDisciplineSummary } from '@/lib/actions/discipline';
+import { readStudentIdCardConfigByTenantId } from '@/lib/actions/student-id-card';
+import { formatSchoolLocation } from '@/lib/types/student-id-card';
 
 export default async function StudentDetailPage({
   params,
@@ -14,18 +17,37 @@ export default async function StudentDetailPage({
   // Resolve tenant
   const { data: tenantData } = await supabase
     .from('tenants')
-    .select('id')
+    .select('id, name, slug, logo_url, primary_color, secondary_color, contact_email, contact_phone, address, city, country, domain')
     .eq('slug', tenant)
     .single();
 
   const tenantId = tenantData?.id;
   if (!tenantId) notFound();
 
+  const schoolInfo = {
+    name: tenantData.name || tenant,
+    slug: tenantData.slug || tenant,
+    logoUrl: tenantData.logo_url || null,
+    primaryColor: tenantData.primary_color || '#0D2C68',
+    secondaryColor: tenantData.secondary_color || '#F4C129',
+    location: formatSchoolLocation({
+      address: tenantData.address,
+      city: tenantData.city,
+      country: tenantData.country,
+    }),
+    contactEmail: tenantData.contact_email || null,
+    contactPhone: tenantData.contact_phone || null,
+    domain: tenantData.domain || null,
+    address: tenantData.address || null,
+    city: tenantData.city || null,
+    country: tenantData.country || null,
+  };
+
   // Fetch student with all profile fields
   const { data: student, error: studentError } = await supabase
     .from('students')
     .select(`
-      id, first_name, last_name, admission_number, email, gender,
+      id, profile_id, first_name, last_name, admission_number, email, gender,
       date_of_birth, blood_group, address, phone,
       guardian_name, guardian_phone, guardian_email, guardian_relationship,
       medical_notes, avatar_url, is_active, admitted_at
@@ -177,6 +199,29 @@ export default async function StudentDetailPage({
     sectionId: e.sections?.[0]?.id,
   })) || [];
 
+  let houseName: string | null = null;
+  try {
+    const pool = getPgPool();
+    if (pool) {
+      const houseRes = await pool.query(
+        `SELECT sh.name
+           FROM public.student_resource_allocations sra
+           JOIN public.school_houses sh ON sh.id = sra.house_id
+          WHERE sra.tenant_id = $1
+            AND sra.student_id = $2
+            AND sra.house_id IS NOT NULL
+          ORDER BY sra.created_at DESC
+          LIMIT 1`,
+        [tenantId, id],
+      );
+      if (houseRes.rows[0]?.name) {
+        houseName = String(houseRes.rows[0].name);
+      }
+    }
+  } catch {
+    // Non-fatal: student may have no house allocation yet
+  }
+
   // Format student data for client component
   const studentData = {
     id: student.id,
@@ -197,9 +242,11 @@ export default async function StudentDetailPage({
     avatar_url: student.avatar_url,
     is_active: student.is_active,
     admitted_at: student.admitted_at,
+    hasPortalAccount: Boolean(student.profile_id),
     // Computed fields
     className: currentClass?.name || '',
     sectionName: currentSection?.name || '',
+    house_name: houseName,
     academicYearName: currentAcademicYear?.name || '',
     enrollmentHistory,
     attendance: {
@@ -264,16 +311,25 @@ export default async function StudentDetailPage({
     sections: (c.sections || []).map(s => ({ id: s.id, name: s.name })),
   }));
 
-  const disciplineRes = await getStudentDisciplineSummary(tenant, id).catch(() => ({
-    success: false as const,
-    data: undefined,
-  }));
+  const [disciplineRes, initialIdCardConfig] = await Promise.all([
+    getStudentDisciplineSummary(tenant, id).catch(() => ({
+      success: false as const,
+      data: undefined,
+    })),
+    readStudentIdCardConfigByTenantId(
+      tenantId,
+      schoolInfo,
+      currentAcademicYear?.name || null,
+    ),
+  ]);
 
   return (
     <StudentDetailClient
       student={studentData}
       classOptions={classOptions}
       tenant={tenant}
+      schoolInfo={schoolInfo}
+      initialIdCardConfig={initialIdCardConfig}
       disciplineSummary={disciplineRes.success ? disciplineRes.data : undefined}
     />
   );

@@ -7,6 +7,7 @@ import {
   updateStudent as updateStudentAction,
   deleteStudent as deleteStudentAction,
   toggleStudentActive as toggleStudentActiveAction,
+  generateStudentPortalCredentials as generateStudentPortalCredentialsAction,
 } from '@/lib/actions/students';
 
 export type {
@@ -37,4 +38,10 @@ export async function deleteStudent(...args: Parameters<typeof deleteStudentActi
 
 export async function toggleStudentActive(...args: Parameters<typeof toggleStudentActiveAction>) {
   return toggleStudentActiveAction(...args);
+}
+
+export async function generateStudentPortalCredentials(
+  ...args: Parameters<typeof generateStudentPortalCredentialsAction>
+) {
+  return generateStudentPortalCredentialsAction(...args);
 }

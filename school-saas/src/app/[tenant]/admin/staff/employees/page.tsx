@@ -6,7 +6,7 @@ import { useParams } from 'next/navigation';
 import {
   Users, Search, Mail, Phone, ChevronRight, Building, Award,
   LayoutGrid, Table as TableIcon, GraduationCap, Shield, UserPlus,
-  Download, X, Loader2, AlertCircle
+  Download, X, Loader2, AlertCircle, CreditCard
 } from 'lucide-react';
 import { HCMHeader } from '../_components/hcm-header';
 import {
@@ -14,6 +14,16 @@ import {
   createStaffMember,
   type StaffDirectoryEntry,
 } from '@/lib/actions/staff-hcm';
+import { OfficerSignatureCapture } from '@/components/shared/OfficerSignatureCapture';
+import {
+  inferOfficerSignatureRole,
+  type OfficerSignatureRole,
+  type SignatureCaptureMethod,
+} from '@/lib/types/officer-signatures';
+import {
+  StaffIdCardModal,
+  staffEntryToIdCardData,
+} from '../_components/staff-id-card-modal';
 
 export default function UnifiedStaffDirectoryPage() {
   const params = useParams();
@@ -43,6 +53,10 @@ export default function UnifiedStaffDirectoryPage() {
   const [position, setPosition] = useState('');
   const [departmentId, setDepartmentId] = useState('');
   const [qualification, setQualification] = useState('');
+  const [sigRole, setSigRole] = useState<OfficerSignatureRole>('form_master');
+  const [sigDataUrl, setSigDataUrl] = useState<string | null>(null);
+  const [sigMethod, setSigMethod] = useState<SignatureCaptureMethod>('drawn');
+  const [idCardEntry, setIdCardEntry] = useState<StaffDirectoryEntry | null>(null);
 
   const loadData = useCallback(async () => {
     if (!tenant) return;
@@ -138,6 +152,14 @@ export default function UnifiedStaffDirectoryPage() {
       position,
       departmentId: departmentId || null,
       qualification,
+      officialSignature: sigDataUrl
+        ? {
+            roleDesignation: sigRole,
+            signatureDataUrl: sigDataUrl,
+            captureMethod: sigMethod,
+            customTitle: position.trim() || undefined,
+          }
+        : undefined,
     });
     if (!res.success) {
       setFormError(res.error || 'Could not create employee.');
@@ -153,6 +175,7 @@ export default function UnifiedStaffDirectoryPage() {
     setPosition('');
     setDepartmentId('');
     setQualification('');
+    setSigDataUrl(null);
     setSaving(false);
     await loadData();
   };
@@ -409,13 +432,23 @@ export default function UnifiedStaffDirectoryPage() {
                 </div>
               </div>
 
-              <Link
-                href={`/${tenant}/admin/staff/${emp.id}`}
-                className="w-full py-2 rounded-xl bg-[hsl(var(--bg-secondary))] hover:bg-[hsl(var(--accent))] hover:text-white border border-[hsl(var(--border))] hover:border-transparent text-xs font-bold text-[hsl(var(--text-primary))] transition-all flex items-center justify-center gap-1.5 shadow-sm"
-              >
-                <span>View 360° Profile</span>
-                <ChevronRight className="w-3.5 h-3.5" />
-              </Link>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIdCardEntry(emp)}
+                  className="flex-1 py-2 rounded-xl bg-[hsl(var(--accent)/0.12)] hover:bg-[hsl(var(--accent))] text-[hsl(var(--accent))] hover:text-white border border-[hsl(var(--accent)/0.25)] text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+                >
+                  <CreditCard className="w-3.5 h-3.5" />
+                  <span>ID Card</span>
+                </button>
+                <Link
+                  href={`/${tenant}/admin/staff/${emp.id}`}
+                  className="flex-1 py-2 rounded-xl bg-[hsl(var(--bg-secondary))] hover:bg-[hsl(var(--accent))] hover:text-white border border-[hsl(var(--border))] hover:border-transparent text-xs font-bold text-[hsl(var(--text-primary))] transition-all flex items-center justify-center gap-1.5 shadow-sm"
+                >
+                  <span>360° Profile</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </Link>
+              </div>
             </div>
           ))}
         </div>
@@ -484,12 +517,21 @@ export default function UnifiedStaffDirectoryPage() {
                       </span>
                     </td>
                     <td className="px-5 py-3.5 whitespace-nowrap">
-                      <Link
-                        href={`/${tenant}/admin/staff/${emp.id}`}
-                        className="text-xs font-bold text-[hsl(var(--accent))] hover:underline flex items-center gap-1"
-                      >
-                        360° Profile <ChevronRight className="w-3 h-3" />
-                      </Link>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setIdCardEntry(emp)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[hsl(var(--accent)/0.12)] hover:bg-[hsl(var(--accent))] text-[hsl(var(--accent))] hover:text-white text-xs font-bold transition-colors cursor-pointer"
+                        >
+                          <CreditCard className="w-3 h-3" /> ID Card
+                        </button>
+                        <Link
+                          href={`/${tenant}/admin/staff/${emp.id}`}
+                          className="text-xs font-bold text-[hsl(var(--accent))] hover:underline flex items-center gap-1"
+                        >
+                          360° Profile <ChevronRight className="w-3 h-3" />
+                        </Link>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -561,9 +603,14 @@ export default function UnifiedStaffDirectoryPage() {
                   <label className="text-xs font-bold text-[hsl(var(--text-secondary))]">Position / Title *</label>
                   <input
                     required
-                    placeholder="e.g. Senior Math Teacher"
+                    placeholder="e.g. Principal, HOD Science, Form Master"
                     value={position}
-                    onChange={(e) => setPosition(e.target.value)}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setPosition(next);
+                      const inferred = inferOfficerSignatureRole(next);
+                      if (inferred) setSigRole(inferred);
+                    }}
                     className="w-full h-10 px-3 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm"
                   />
                 </div>
@@ -624,6 +671,19 @@ export default function UnifiedStaffDirectoryPage() {
                 />
               </div>
 
+              <OfficerSignatureCapture
+                compact
+                roleDesignation={sigRole}
+                onRoleDesignationChange={(next) => setSigRole(next)}
+                value={sigDataUrl}
+                captureMethod={sigMethod}
+                onChange={(url, m) => {
+                  setSigDataUrl(url);
+                  setSigMethod(m);
+                }}
+                requiredForRole={Boolean(inferOfficerSignatureRole(position))}
+              />
+
               <div className="flex justify-end gap-2 pt-3 border-t border-[hsl(var(--border))]">
                 <button
                   type="button"
@@ -644,6 +704,13 @@ export default function UnifiedStaffDirectoryPage() {
           </div>
         </div>
       )}
+
+      <StaffIdCardModal
+        isOpen={Boolean(idCardEntry)}
+        onClose={() => setIdCardEntry(null)}
+        tenantSlug={tenant}
+        staff={idCardEntry ? staffEntryToIdCardData(idCardEntry) : null}
+      />
     </div>
   );
 }

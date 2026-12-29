@@ -6,11 +6,13 @@ import {
   ArrowLeft, Mail, Phone, MapPin, Calendar, BookOpen, Users, CalendarCheck,
   BarChart3, User, Heart, Shield, DollarSign, FileText, CheckCircle2, ChevronRight,
   GraduationCap, Edit, Trash2, Save, X, Loader2, AlertCircle, Download,
-  UserX, UserCheck, CreditCard, Camera, Upload
+  UserX, UserCheck, CreditCard, Camera, Upload, KeyRound
 } from 'lucide-react';
 import Link from 'next/link';
-import { updateStudent, deleteStudent, toggleStudentActive } from '../../actions';
+import { updateStudent, deleteStudent, toggleStudentActive, generateStudentPortalCredentials } from '../../actions';
 import { StudentIdCardModal } from '../../_components/student-id-card-modal';
+import type { StudentIdCardConfig, StudentIdCardSchoolInfo } from '@/lib/types/student-id-card';
+import { CredentialsRevealModal, type CredentialCardItem } from '@/components/shared/credentials-reveal-modal';
 import type { StudentDisciplineSummaryData } from '@/lib/actions/discipline';
 
 interface StudentData {
@@ -32,8 +34,10 @@ interface StudentData {
   avatar_url: string | null;
   is_active: boolean;
   admitted_at: string;
+  hasPortalAccount?: boolean;
   className: string;
   sectionName: string;
+  house_name?: string | null;
   academicYearName: string;
   enrollmentHistory: Array<{ year: string; grade: string; stream: string; status: string; academicYearId: string; sectionId: string }>;
   attendance: {
@@ -84,15 +88,29 @@ interface StudentDetailClientProps {
   student: StudentData;
   classOptions: ClassOption[];
   tenant: string;
+  schoolInfo?: Partial<StudentIdCardSchoolInfo>;
+  initialIdCardConfig?: StudentIdCardConfig;
   disciplineSummary?: StudentDisciplineSummaryData;
 }
 
-export function StudentDetailClient({ student, classOptions, tenant, disciplineSummary }: StudentDetailClientProps) {
+export function StudentDetailClient({
+  student,
+  classOptions,
+  tenant,
+  schoolInfo,
+  initialIdCardConfig,
+  disciplineSummary,
+}: StudentDetailClientProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [activeTab, setActiveTab] = useState('overview');
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [showIdCard, setShowIdCard] = useState(false);
+  const [idCardConfig, setIdCardConfig] = useState<StudentIdCardConfig | undefined>(initialIdCardConfig);
+  const [hasPortalAccount, setHasPortalAccount] = useState(Boolean(student.hasPortalAccount));
+  const [credentialBusy, setCredentialBusy] = useState(false);
+  const [credentialError, setCredentialError] = useState<string | null>(null);
+  const [revealedCredentials, setRevealedCredentials] = useState<CredentialCardItem[] | null>(null);
   const [avatarPreview, setAvatarPreview] = useState('');
   const avatarFileRef = useRef<HTMLInputElement>(null);
 
@@ -189,6 +207,20 @@ export function StudentDetailClient({ student, classOptions, tenant, disciplineS
     });
   };
 
+  const handleGeneratePortalCredentials = async () => {
+    setCredentialBusy(true);
+    setCredentialError(null);
+    const res = await generateStudentPortalCredentials(tenant, student.id);
+    setCredentialBusy(false);
+    if (res.success && res.credential) {
+      setHasPortalAccount(true);
+      setRevealedCredentials([res.credential]);
+      router.refresh();
+    } else {
+      setCredentialError(res.error || 'Failed to generate student portal credentials.');
+    }
+  };
+
   const tabs = [
     { id: 'overview', label: 'Overview', icon: User },
     { id: 'personal', label: 'Personal Info', icon: BookOpen },
@@ -219,6 +251,14 @@ export function StudentDetailClient({ student, classOptions, tenant, disciplineS
 
         <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center sm:justify-end gap-2">
           <button
+            onClick={() => void handleGeneratePortalCredentials()}
+            disabled={credentialBusy || isPending}
+            className="inline-flex items-center justify-center gap-1.5 min-h-[42px] sm:min-h-[38px] px-3 sm:px-4 py-2 rounded-xl bg-[hsl(var(--accent)/0.12)] border border-[hsl(var(--accent)/0.25)] text-xs sm:text-sm font-semibold text-[hsl(var(--accent))] hover:bg-[hsl(var(--accent))] hover:text-white transition-colors whitespace-nowrap disabled:opacity-50"
+          >
+            {credentialBusy ? <Loader2 className="w-4 h-4 shrink-0 animate-spin" /> : <KeyRound className="w-4 h-4 shrink-0" />}
+            {hasPortalAccount ? 'Reset Login' : 'Generate Login'}
+          </button>
+          <button
             onClick={handleToggleActive}
             disabled={isPending}
             className="inline-flex items-center justify-center gap-1.5 min-h-[42px] sm:min-h-[38px] px-3 sm:px-4 py-2 rounded-xl border border-[hsl(var(--border))] text-xs sm:text-sm font-medium text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors whitespace-nowrap disabled:opacity-50"
@@ -248,6 +288,13 @@ export function StudentDetailClient({ student, classOptions, tenant, disciplineS
           </button>
         </div>
       </div>
+
+      {credentialError && (
+        <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-400 font-semibold flex items-center justify-between gap-2">
+          <span className="flex items-center gap-2"><AlertCircle className="w-4 h-4 shrink-0" /> {credentialError}</span>
+          <button type="button" onClick={() => setCredentialError(null)}><X className="w-3.5 h-3.5" /></button>
+        </div>
+      )}
 
       {/* Hero Header */}
       <div className="glass-card p-4 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4 sm:gap-6">
@@ -344,6 +391,12 @@ export function StudentDetailClient({ student, classOptions, tenant, disciplineS
                   <div className="min-w-0">
                     <span className="text-xs text-[hsl(var(--text-tertiary))]">Total Balance</span>
                     <p className="text-sm font-semibold text-[hsl(var(--text-primary))] mt-0.5 tabular-nums">${student.finance.balance.toFixed(2)}</p>
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-xs text-[hsl(var(--text-tertiary))]">Portal Access</span>
+                    <p className={`text-sm font-semibold mt-0.5 ${hasPortalAccount ? 'text-emerald-400' : 'text-amber-400'}`}>
+                      {hasPortalAccount ? 'Active Login Linked' : 'Not Provisioned'}
+                    </p>
                   </div>
                 </div>
               </div>
@@ -1052,13 +1105,32 @@ export function StudentDetailClient({ student, classOptions, tenant, disciplineS
             gender: student.gender,
             className: student.className,
             sectionName: student.sectionName,
+            house_name: student.house_name || null,
             guardian_name: student.guardian_name,
             guardian_phone: student.guardian_phone,
+            guardian_relationship: student.guardian_relationship,
+            address: student.address,
+            blood_group: student.blood_group,
             avatar_url: student.avatar_url,
             admitted_at: student.admitted_at,
           }}
-          orgName={tenant}
+          orgName={schoolInfo?.name || tenant}
+          orgLogoUrl={schoolInfo?.logoUrl}
+          tenantSlug={tenant}
+          schoolInfo={schoolInfo}
+          initialConfig={idCardConfig}
+          onConfigUpdated={setIdCardConfig}
           onClose={() => setShowIdCard(false)}
+        />
+      )}
+
+      {revealedCredentials && (
+        <CredentialsRevealModal
+          items={revealedCredentials}
+          tenantSlug={tenant}
+          title="Student Portal Login Credentials"
+          subtitle="Share these one-time credentials with the student. They can sign in using their Admission Number."
+          onClose={() => setRevealedCredentials(null)}
         />
       )}
     </div>

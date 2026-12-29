@@ -99,6 +99,8 @@ export async function inviteTenantAdmin(
         full_name: name || 'Staff Member',
         role,
         tenant_id: tenantId,
+        is_active: true,
+        requires_password_change: true,
       }, { onConflict: 'id', ignoreDuplicates: false });
 
       if (profileError) {
@@ -261,8 +263,15 @@ export async function addSchoolToOrg(
     adminPassword?: string;
   }
 ) {
-  // Authorization gate: verify caller has permission to add schools to this org
-  await requireTenantAuthorization(orgId, 'platform.tenants.manage');
+  // Authorization gate: verify caller is an org_admin or super_admin for this organization
+  const authorization = await requireTenantAuthorization(orgId, 'staff.accounts.manage');
+  if (
+    authorization.authContext.baseRole !== 'org_admin' &&
+    authorization.authContext.baseRole !== 'super_admin' &&
+    !authorization.authContext.isSuperAdmin
+  ) {
+    return { success: false, error: 'Organization administrator authority required.' };
+  }
 
   const { hierarchyApi } = await import('@/features/tenant-management/api/hierarchy.api');
   try {
@@ -549,8 +558,8 @@ export async function saveOrgSettings(
   tenantId: string,
   data: Record<string, unknown>
 ) {
-  // Authorization gate: verify caller has permission to modify org settings
-  await requireTenantAuthorization(tenantId, 'platform.tenants.manage');
+  // Authorization gate: verify caller has tenant admin permission for this school/organization
+  await requireTenantAuthorization(tenantId, 'staff.accounts.manage');
 
   if (!tenantId) return { success: false, error: 'Tenant ID required.' };
   const supabaseAdmin = createAdminClient();
@@ -581,10 +590,13 @@ export async function saveOrgSettings(
   if (Array.isArray(data.school_levels)) tenantFields.school_levels = data.school_levels;
 
   if (Object.keys(tenantFields).length > 0) {
-    await supabaseAdmin
+    const { error: tenantError } = await supabaseAdmin
       .from('tenants')
       .update(tenantFields)
       .eq('id', resolvedTenantId);
+    if (tenantError) {
+      return { success: false, error: tenantError.message };
+    }
   }
 
   // 2. Filter only valid columns for org_settings table

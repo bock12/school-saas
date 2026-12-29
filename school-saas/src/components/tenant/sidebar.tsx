@@ -97,6 +97,7 @@ export function TenantSidebar({ tenantSlug, tenantName, primaryColor }: TenantSi
     'Academic Operations': true,
     Examinations: true,
     Communication: true,
+    'Campus Security': true,
     'Website CMS': true,
   });
 
@@ -318,6 +319,23 @@ export function TenantSidebar({ tenantSlug, tenantName, primaryColor }: TenantSi
       ],
     },
     {
+      label: 'Campus Security',
+      items: [],
+      subSections: [
+        {
+          label: 'Campus Security',
+          icon: ShieldCheck,
+          items: [
+            { label: 'Security Dashboard', href: `${basePath}/security`, icon: LayoutDashboard, exact: true },
+            { label: 'Check-In Kiosk', href: `${basePath}/security/checkin`, icon: Clock },
+            { label: 'Gate Scanner', href: `${basePath}/security?tab=scanner`, icon: Shield },
+            { label: 'Missing & Flagged IDs', href: `${basePath}/security?tab=incidents`, icon: AlertTriangle },
+            { label: 'Access Logs', href: `${basePath}/security?tab=logs`, icon: ClipboardList },
+          ],
+        },
+      ],
+    },
+    {
       label: 'Resources',
       items: [
         { label: 'Resource Management', href: `${basePath}/resources`, icon: Landmark },
@@ -376,6 +394,9 @@ export function TenantSidebar({ tenantSlug, tenantName, primaryColor }: TenantSi
     }
     if (hrefPath === `${basePath}/website` || hrefPath === `/${tenantSlug}${basePath}/website`) {
       return !currentTab || currentTab === 'overview' || currentTab === 'pages';
+    }
+    if (hrefPath === `${basePath}/security` || hrefPath === `/${tenantSlug}${basePath}/security`) {
+      return !currentTab || currentTab === 'overview';
     }
     return true;
   };

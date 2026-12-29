@@ -21,6 +21,7 @@ export default async function TeachersPage({ params }: { params: Promise<{ tenan
     .from('teachers')
     .select(`
       id,
+      profile_id,
       first_name,
       last_name,
       employee_id,
@@ -63,6 +64,7 @@ export default async function TeachersPage({ params }: { params: Promise<{ tenan
 
   interface RawTeacherRow {
     id: string;
+    profile_id: string | null;
     first_name: string;
     last_name: string;
     employee_id: string | null;
@@ -104,6 +106,7 @@ export default async function TeachersPage({ params }: { params: Promise<{ tenan
       qualification: t.qualification,
       is_active: t.is_active,
       date_of_joining: t.date_of_joining,
+      hasPortalAccount: Boolean(t.profile_id),
     };
   });
 

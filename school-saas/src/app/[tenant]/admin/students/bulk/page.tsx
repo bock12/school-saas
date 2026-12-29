@@ -1,121 +1,211 @@
-'use client';
+import { createClient } from '@/lib/supabase/server';
+import { getPgPool } from '@/lib/db/pg-fallback';
+import {
+  readStudentCardSummariesByTenantId,
+  readStudentIdCardConfigByTenantId,
+} from '@/lib/actions/student-id-card';
+import { formatSchoolLocation } from '@/lib/types/student-id-card';
+import {
+  BulkOperationsClient,
+  type BulkStudentRecord,
+  type BulkClassOption,
+} from './_components/bulk-operations-client';
 
-import { useState } from 'react';
-import { Upload, Download, QrCode, ClipboardCheck, AlertTriangle, Layers } from 'lucide-react';
+export default async function BulkOperationsPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ tenant: string }>;
+  searchParams: Promise<{ tab?: string }>;
+}) {
+  const { tenant } = await params;
+  const { tab } = await searchParams;
+  const supabase = await createClient();
 
-export default function BulkOperationsPage() {
-  const [selectedOperation, setSelectedOperation] = useState<'import' | 'export' | 'ids'>('import');
+  const { data: tenantData } = await supabase
+    .from('tenants')
+    .select(
+      'id, name, slug, logo_url, primary_color, secondary_color, contact_email, contact_phone, address, city, country, domain',
+    )
+    .eq('slug', tenant)
+    .single();
+
+  const tenantId = tenantData?.id;
+  if (!tenantId) {
+    return (
+      <div className="p-8 text-sm text-[hsl(var(--text-tertiary))]">
+        Tenant not found.
+      </div>
+    );
+  }
+
+  const { data: currentYearRow } = await supabase
+    .from('academic_years')
+    .select('name')
+    .eq('tenant_id', tenantId)
+    .eq('is_current', true)
+    .maybeSingle();
+
+  const schoolInfo = {
+    name: tenantData.name || tenant,
+    slug: tenantData.slug || tenant,
+    logoUrl: tenantData.logo_url || null,
+    primaryColor: tenantData.primary_color || '#0D2C68',
+    secondaryColor: tenantData.secondary_color || '#F4C129',
+    location: formatSchoolLocation({
+      address: tenantData.address,
+      city: tenantData.city,
+      country: tenantData.country,
+    }),
+    contactEmail: tenantData.contact_email || null,
+    contactPhone: tenantData.contact_phone || null,
+    domain: tenantData.domain || null,
+    address: tenantData.address || null,
+    city: tenantData.city || null,
+    country: tenantData.country || null,
+  };
+
+  const [initialIdCardConfig, cardSummaryMap, studentsRes, classRes] = await Promise.all([
+    readStudentIdCardConfigByTenantId(tenantId, schoolInfo, currentYearRow?.name || null),
+    readStudentCardSummariesByTenantId(tenantId),
+    supabase
+      .from('students')
+      .select(
+        `
+        id, first_name, last_name, admission_number, email, phone, gender, date_of_birth,
+        guardian_name, guardian_phone, guardian_relationship, address, blood_group,
+        is_active, admitted_at, avatar_url,
+        class_enrollments(
+          id,
+          sections(id, name, classes(id, name)),
+          academic_years(is_current, name)
+        )
+      `,
+      )
+      .eq('tenant_id', tenantId)
+      .order('first_name', { ascending: true }),
+    supabase
+      .from('classes')
+      .select('id, name, sections(id, name)')
+      .eq('tenant_id', tenantId)
+      .order('name'),
+  ]);
+
+  const houseMap = new Map<string, string>();
+  try {
+    const pool = getPgPool();
+    if (pool) {
+      const houseRes = await pool.query(
+        `SELECT DISTINCT ON (sra.student_id)
+                sra.student_id,
+                sh.name AS house_name
+           FROM public.student_resource_allocations sra
+           JOIN public.school_houses sh ON sh.id = sra.house_id
+          WHERE sra.tenant_id = $1
+            AND sra.house_id IS NOT NULL
+          ORDER BY sra.student_id, sra.created_at DESC`,
+        [tenantId],
+      );
+      for (const row of houseRes.rows) {
+        if (row.student_id && row.house_name) {
+          houseMap.set(String(row.student_id), String(row.house_name));
+        }
+      }
+    }
+  } catch {
+    // Non-fatal: students without house allocations remain null
+  }
+
+  interface SectionRow {
+    id: string;
+    name: string;
+  }
+  interface ClassRow {
+    id: string;
+    name: string;
+    sections?: SectionRow[] | null;
+  }
+  interface EnrollmentRow {
+    id: string;
+    sections?: {
+      id: string;
+      name: string;
+      classes?: { id: string; name: string } | null;
+    } | null;
+    academic_years?: { is_current?: boolean | null; name?: string | null } | null;
+  }
+  interface StudentRow {
+    id: string;
+    first_name: string;
+    last_name: string;
+    admission_number: string | null;
+    email: string | null;
+    phone: string | null;
+    gender: string | null;
+    date_of_birth: string | null;
+    guardian_name: string | null;
+    guardian_phone: string | null;
+    guardian_relationship: string | null;
+    address: string | null;
+    blood_group: string | null;
+    is_active: boolean;
+    admitted_at: string | null;
+    avatar_url: string | null;
+    class_enrollments?: EnrollmentRow[] | null;
+  }
+
+  const classOptions: BulkClassOption[] = ((classRes.data || []) as unknown as ClassRow[]).map(
+    (c) => ({
+      id: c.id,
+      name: c.name,
+      sections: (c.sections || []).map((s) => ({ id: s.id, name: s.name })),
+    }),
+  );
+
+  const students: BulkStudentRecord[] = (
+    (studentsRes.data || []) as unknown as StudentRow[]
+  ).map((s) => {
+    const currentEnrollment = s.class_enrollments?.find((e) => e.academic_years?.is_current);
+    const anyEnrollment = currentEnrollment || s.class_enrollments?.[0];
+    const section = anyEnrollment?.sections;
+    const cls = section?.classes;
+    return {
+      id: s.id,
+      first_name: s.first_name,
+      last_name: s.last_name,
+      admission_number: s.admission_number || '—',
+      email: s.email,
+      phone: s.phone,
+      gender: s.gender,
+      date_of_birth: s.date_of_birth,
+      guardian_name: s.guardian_name,
+      guardian_phone: s.guardian_phone,
+      guardian_relationship: s.guardian_relationship,
+      address: s.address,
+      blood_group: s.blood_group,
+      is_active: s.is_active,
+      admitted_at: s.admitted_at || '',
+      avatar_url: s.avatar_url,
+      classId: cls?.id || '',
+      className: cls?.name || '',
+      sectionId: section?.id || '',
+      sectionName: section?.name || '',
+      houseName: houseMap.get(s.id) || null,
+      cardSummary: cardSummaryMap[s.id] || null,
+    };
+  });
+
+  const initialTab =
+    tab === 'ids' ? 'ids' : tab === 'export' ? 'export' : 'import';
 
   return (
-    <div className="space-y-6 max-w-[1600px] animate-fade-in">
-      <div>
-        <h1 className="text-2xl font-bold text-[hsl(var(--text-primary))]">Bulk Operations Center</h1>
-        <p className="text-sm text-[hsl(var(--text-secondary))] mt-1">Execute bulk registrations, download roster templates, configure admission numbers, or export batches.</p>
-      </div>
-
-      <div className="glass-card p-1 flex gap-1 w-fit">
-        {([
-          { id: 'import', label: 'Bulk Import CSV' },
-          { id: 'export', label: 'Export Batches' },
-          { id: 'ids', label: 'Bulk ID Cards Generation' }
-        ] as const).map((op) => (
-          <button
-            key={op.id}
-            onClick={() => setSelectedOperation(op.id)}
-            className={`px-4 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all ${
-              selectedOperation === op.id
-                ? 'bg-[hsl(var(--accent)/0.12)] text-[hsl(var(--accent))] border border-[hsl(var(--accent)/0.1)]'
-                : 'text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))]'
-            }`}
-          >
-            {op.label}
-          </button>
-        ))}
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 space-y-6">
-          {selectedOperation === 'import' && (
-            <div className="glass-card p-5 space-y-4">
-              <h3 className="text-base font-semibold text-[hsl(var(--text-primary))] pb-2 border-b border-[hsl(var(--border))]">Import Student Rosters</h3>
-              <p className="text-xs text-[hsl(var(--text-secondary))]">Upload student CSV sheet to populate the lifecycle system database. Ensure columns match the required template fields.</p>
-              
-              <div className="border border-dashed border-[hsl(var(--border))] p-8 rounded-xl text-center space-y-3">
-                <Upload className="w-8 h-8 text-[hsl(var(--text-tertiary))] mx-auto" />
-                <p className="text-xs text-[hsl(var(--text-secondary))] font-medium">Drag &amp; drop roster CSV file here</p>
-                <button className="px-4 py-2 bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] rounded-lg text-xs font-semibold text-[hsl(var(--text-secondary))]">Browse Files</button>
-              </div>
-
-              <div className="flex items-center justify-between p-3 rounded-lg bg-[hsl(var(--bg-tertiary)/0.6)] border border-[hsl(var(--border))]">
-                <div className="text-xs text-[hsl(var(--text-secondary))]">
-                  <p className="font-semibold text-[hsl(var(--text-primary))]">Required format template</p>
-                  <p className="text-[10px] text-[hsl(var(--text-tertiary))]">Includes header fields for DOB, name, parent phone, blood group.</p>
-                </div>
-                <button className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] transition-colors">
-                  <Download className="w-3.5 h-3.5" /> Download Template
-                </button>
-              </div>
-            </div>
-          )}
-
-          {selectedOperation === 'export' && (
-            <div className="glass-card p-5 space-y-4">
-              <h3 className="text-base font-semibold text-[hsl(var(--text-primary))] pb-2 border-b border-[hsl(var(--border))]">Export Batch Roster</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-[hsl(var(--text-secondary))] mb-1.5">Roster Cohort</label>
-                  <select className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-secondary))] focus:outline-none focus:border-[hsl(var(--accent))] transition-colors">
-                    <option>All Enrolled Students</option>
-                    <option>Grade 9 Cohort</option>
-                    <option>Grade 10 Cohort</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[hsl(var(--text-secondary))] mb-1.5">File Format</label>
-                  <select className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-secondary))] focus:outline-none focus:border-[hsl(var(--accent))] transition-colors">
-                    <option>Microsoft Excel (.xlsx)</option>
-                    <option>Comma Separated (.csv)</option>
-                  </select>
-                </div>
-              </div>
-              <button className="w-full py-2.5 rounded-lg bg-[hsl(var(--accent))] text-white text-xs font-semibold hover:opacity-95 transition-opacity">
-                Generate &amp; Download Batch
-              </button>
-            </div>
-          )}
-
-          {selectedOperation === 'ids' && (
-            <div className="glass-card p-5 space-y-4">
-              <h3 className="text-base font-semibold text-[hsl(var(--text-primary))] pb-2 border-b border-[hsl(var(--border))]">Bulk ID Card Generator</h3>
-              <p className="text-xs text-[hsl(var(--text-secondary))]">Generate printable Student ID cards complete with barcode scanner tags and profile photos.</p>
-              <button className="w-full py-2.5 rounded-lg bg-[hsl(var(--accent))] text-white text-xs font-semibold hover:opacity-95 transition-opacity flex items-center justify-center gap-1.5">
-                <QrCode className="w-4 h-4" /> Queue ID Cards Compilation Batch
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* Validation side notes */}
-        <div className="glass-card p-5 space-y-4 h-fit text-xs text-[hsl(var(--text-secondary))]">
-          <h3 className="text-base font-semibold text-[hsl(var(--text-primary))] pb-2 border-b border-[hsl(var(--border))]">File Validation Checks</h3>
-          <div className="space-y-3">
-            <div className="flex gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0" />
-              <div>
-                <p className="font-semibold text-[hsl(var(--text-primary))]">Duplicate Check</p>
-                <p className="text-[10px] text-[hsl(var(--text-tertiary))]">Admission numbers will auto-generate if blank to avoid collisions.</p>
-              </div>
-            </div>
-            <div className="flex gap-2">
-              <ClipboardCheck className="w-4 h-4 text-emerald-400 flex-shrink-0" />
-              <div>
-                <p className="font-semibold text-[hsl(var(--text-primary))]">Status Mapping</p>
-                <p className="text-[10px] text-[hsl(var(--text-tertiary))]">By default, imported candidates are placed into &quot;Admission Application&quot; status.</p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
+    <BulkOperationsClient
+      tenant={tenant}
+      schoolInfo={schoolInfo}
+      initialIdCardConfig={initialIdCardConfig}
+      students={students}
+      classOptions={classOptions}
+      initialTab={initialTab}
+    />
   );
 }

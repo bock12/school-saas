@@ -8,6 +8,10 @@ import { getPgPool } from '@/lib/db/pg-fallback';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { revalidatePath } from 'next/cache';
 import { checkDuplicateContact, DuplicateCheckResult } from '@/lib/validation/uniqueness';
+import {
+  provisionPortalAccountWithPassword,
+  type ProvisionedCredentialResult,
+} from '@/app/[tenant]/login/provision-auth';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -52,6 +56,7 @@ export interface StudentPayload {
   medical_notes?: string | null;
   avatar_url?: string | null;
   admission_number?: string | null;
+  generate_credentials?: boolean;
 }
 
 export interface StudentFilters {
@@ -65,11 +70,11 @@ function generateAdmissionNumber(): string {
   return `ADM-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
 }
 
-function normalizeGender(gender: string | null | undefined): 'Male' | 'Female' | 'Other' | null {
+function normalizeGender(gender: string | null | undefined): 'male' | 'female' | 'other' | null {
   const normalized = typeof gender === 'string' ? gender.trim().toLowerCase() : '';
-  if (normalized === 'male') return 'Male';
-  if (normalized === 'female') return 'Female';
-  if (normalized === 'other') return 'Other';
+  if (normalized === 'male' || normalized === 'm') return 'male';
+  if (normalized === 'female' || normalized === 'f') return 'female';
+  if (normalized === 'other') return 'other';
   return null;
 }
 
@@ -234,7 +239,13 @@ export async function addStudent(
   tenantSlug: string,
   payload: StudentPayload,
   sectionId?: string | null
-): Promise<{ success: boolean; student?: StudentRecord; error?: string }> {
+): Promise<{
+  success: boolean;
+  student?: StudentRecord;
+  credentials?: ProvisionedCredentialResult[];
+  credentialWarning?: string;
+  error?: string;
+}> {
   const authorization = await requireServerActionAuthorization({
     permission: 'students.records.manage',
     requestedTenantSlug: tenantSlug,
@@ -321,10 +332,39 @@ export async function addStudent(
         }
       }
 
+      let credentials: ProvisionedCredentialResult[] | undefined;
+      let credentialWarning: string | undefined;
+      if (payload.generate_credentials) {
+        try {
+          const cred = await provisionPortalAccountWithPassword({
+            adminSupabase: createAdminClient(),
+            tenantId,
+            role: 'student',
+            fullName: `${payload.first_name} ${payload.last_name}`.trim(),
+            email: payload.email ?? null,
+            phone: payload.phone ?? null,
+            identifier: admissionNumber,
+            recordTable: 'students',
+            recordId: String(student.id),
+          });
+          student.profile_id = cred.userId;
+          credentials = [cred];
+        } catch (credErr) {
+          credentialWarning =
+            credErr instanceof Error ? credErr.message : 'Student admitted, but portal login creation failed.';
+        }
+      }
+
       revalidatePath(`/${tenantSlug}/admin/students`);
       revalidatePath(`/${tenantSlug}/admin/students/admissions`);
+      revalidatePath(`/${tenantSlug}/admin/users-roles`);
 
-      return { success: true, student: normalizeStudentRecord(student) };
+      return {
+        success: true,
+        student: normalizeStudentRecord(student),
+        credentials,
+        credentialWarning,
+      };
     }
 
     const admin = createAdminClient();
@@ -389,10 +429,39 @@ export async function addStudent(
       }
     }
 
+    let credentials: ProvisionedCredentialResult[] | undefined;
+    let credentialWarning: string | undefined;
+    if (payload.generate_credentials) {
+      try {
+        const cred = await provisionPortalAccountWithPassword({
+          adminSupabase: admin,
+          tenantId,
+          role: 'student',
+          fullName: `${payload.first_name} ${payload.last_name}`.trim(),
+          email: payload.email ?? null,
+          phone: payload.phone ?? null,
+          identifier: admissionNumber,
+          recordTable: 'students',
+          recordId: String(student.id),
+        });
+        student.profile_id = cred.userId;
+        credentials = [cred];
+      } catch (credErr) {
+        credentialWarning =
+          credErr instanceof Error ? credErr.message : 'Student admitted, but portal login creation failed.';
+      }
+    }
+
     revalidatePath(`/${tenantSlug}/admin/students`);
     revalidatePath(`/${tenantSlug}/admin/students/admissions`);
+    revalidatePath(`/${tenantSlug}/admin/users-roles`);
 
-    return { success: true, student: normalizeStudentRecord(student) };
+    return {
+      success: true,
+      student: normalizeStudentRecord(student),
+      credentials,
+      credentialWarning,
+    };
   } catch (err: unknown) {
     console.error('addStudent error:', err);
     return { success: false, error: getErrorMessage(err) };
@@ -636,6 +705,70 @@ export async function toggleStudentActive(
     return { success: true };
   } catch (err: unknown) {
     console.error('toggleStudentActive error:', err);
+    return { success: false, error: getErrorMessage(err) };
+  }
+}
+
+export async function generateStudentPortalCredentials(
+  tenantSlug: string,
+  studentId: string,
+  options?: { email?: string | null; customPassword?: string | null }
+): Promise<{ success: boolean; credential?: ProvisionedCredentialResult; error?: string }> {
+  const authorization = await requireServerActionAuthorization({
+    permission: 'students.records.manage',
+    requestedTenantSlug: tenantSlug,
+  });
+
+  const tenantId = authorization.target.tenantId;
+
+  if (!studentId || !UUID_REGEX.test(studentId)) {
+    return { success: false, error: 'Invalid student identifier.' };
+  }
+
+  try {
+    const admin = createAdminClient();
+    const { data: student, error: fetchError } = await admin
+      .from('students')
+      .select('id, profile_id, admission_number, first_name, last_name, email, phone')
+      .eq('id', studentId)
+      .eq('tenant_id', tenantId)
+      .maybeSingle();
+
+    if (fetchError || !student) {
+      return { success: false, error: 'Student not found.' };
+    }
+
+    const effectiveEmail = options?.email?.trim() || student.email || null;
+    if (options?.email?.trim() && !student.email) {
+      await admin
+        .from('students')
+        .update({ email: options.email.trim().toLowerCase() })
+        .eq('id', studentId)
+        .eq('tenant_id', tenantId);
+    }
+
+    const credential = await provisionPortalAccountWithPassword({
+      adminSupabase: admin,
+      tenantId,
+      role: 'student',
+      fullName: `${student.first_name || ''} ${student.last_name || ''}`.trim() || 'Student',
+      email: effectiveEmail,
+      phone: student.phone,
+      identifier: student.admission_number,
+      recordTable: 'students',
+      recordId: student.id,
+      existingProfileId: student.profile_id,
+      customPassword: options?.customPassword ?? null,
+      resetExistingPassword: true,
+    });
+
+    revalidatePath(`/${tenantSlug}/admin/students`);
+    revalidatePath(`/${tenantSlug}/admin/students/${studentId}`);
+    revalidatePath(`/${tenantSlug}/admin/users-roles`);
+
+    return { success: true, credential };
+  } catch (err: unknown) {
+    console.error('generateStudentPortalCredentials error:', err);
     return { success: false, error: getErrorMessage(err) };
   }
 }

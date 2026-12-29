@@ -390,9 +390,34 @@ export default function TranscriptsPage() {
                   <p className="text-[11px] text-slate-500">Issued Date: {previewTranscript.issued_on}</p>
                 )}
               </div>
-              <div className="text-right">
-                <p className="font-semibold text-slate-800">{workspace.school.principal_name}</p>
-                <p className="text-[11px] text-slate-500">Registrar / Principal Certification</p>
+              <div className="flex flex-wrap items-end gap-6">
+                <div className="text-center min-w-[140px]">
+                  <div className="h-10 flex items-end justify-center border-b border-slate-300 pb-1">
+                    {workspace.school.registrar_signature_url && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={workspace.school.registrar_signature_url}
+                        alt="Registrar signature"
+                        className="max-h-9 max-w-[140px] object-contain"
+                      />
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-1">Registrar / Exam Office</p>
+                </div>
+                <div className="text-center min-w-[150px]">
+                  <div className="h-10 flex items-end justify-center border-b border-slate-300 pb-1">
+                    {workspace.school.principal_signature_url && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={workspace.school.principal_signature_url}
+                        alt="Principal signature"
+                        className="max-h-9 max-w-[140px] object-contain"
+                      />
+                    )}
+                  </div>
+                  <p className="font-semibold text-slate-800 mt-1">{workspace.school.principal_name}</p>
+                  <p className="text-[11px] text-slate-500">Principal Certification</p>
+                </div>
               </div>
             </div>
           </div>

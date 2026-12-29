@@ -6,10 +6,12 @@ import Link from 'next/link';
 import {
   Users, Search, Mail, Phone, BookOpen, Eye, Plus, Filter,
   UserCheck, UserX, GraduationCap, ChevronLeft, ChevronRight,
-  MoreHorizontal, Trash2, Camera, CreditCard, Loader2, CheckCircle2, Edit, Shield, X, Save, AlertCircle,
+  MoreHorizontal, Trash2, Camera, CreditCard, Loader2, CheckCircle2, Edit, Shield, X, Save, AlertCircle, KeyRound,
 } from 'lucide-react';
-import { addStudent, updateStudent, deleteStudent, toggleStudentActive } from '../actions';
+import { addStudent, updateStudent, deleteStudent, toggleStudentActive, generateStudentPortalCredentials } from '../actions';
 import { StudentIdCardModal } from './student-id-card-modal';
+import type { StudentIdCardConfig, StudentIdCardSchoolInfo } from '@/lib/types/student-id-card';
+import { CredentialsRevealModal, type CredentialCardItem } from '@/components/shared/credentials-reveal-modal';
 
 interface Student {
   id: string;
@@ -32,7 +34,9 @@ interface Student {
   avatar_url: string | null;
   className: string;
   sectionName: string;
+  house_name?: string | null;
   isEnrolled: boolean;
+  hasPortalAccount?: boolean;
 }
 
 interface ClassOption {
@@ -53,15 +57,20 @@ export function MergedStudentsClient({
   initialStudents,
   classOptions,
   tenant,
+  schoolInfo,
+  initialIdCardConfig,
 }: {
   initialStudents: Student[];
   classOptions: ClassOption[];
   tenant: string;
+  schoolInfo?: Partial<StudentIdCardSchoolInfo>;
+  initialIdCardConfig?: StudentIdCardConfig;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
 
   const [students, setStudents] = useState<Student[]>(initialStudents);
+  const [idCardConfig, setIdCardConfig] = useState<StudentIdCardConfig | undefined>(initialIdCardConfig);
   const [activeTab, setActiveTab] = useState<Tab>('active');
   const [search, setSearch] = useState('');
   const [classFilter, setClassFilter] = useState('all');
@@ -73,6 +82,9 @@ export function MergedStudentsClient({
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [warningMsg, setWarningMsg] = useState<string | null>(null);
+  const [credentialBusyId, setCredentialBusyId] = useState<string | null>(null);
+  const [revealedCredentials, setRevealedCredentials] = useState<CredentialCardItem[] | null>(null);
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [editModalStudent, setEditModalStudent] = useState<Student | null>(null);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
@@ -102,6 +114,14 @@ export function MergedStudentsClient({
   };
 
   const availableSections = classOptions.find(c => c.id === selectedClassId)?.sections || [];
+
+  useEffect(() => {
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) setStudents(initialStudents);
+    });
+    return () => { active = false; };
+  }, [initialStudents]);
 
   useEffect(() => {
     if (!activeMenu) return;
@@ -152,6 +172,7 @@ export function MergedStudentsClient({
   const handleAddStudent = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setFormError(null);
+    setWarningMsg(null);
     const formEl = e.currentTarget;
     const fd = new FormData(formEl);
     fd.append('tenant', tenant);
@@ -166,11 +187,31 @@ export function MergedStudentsClient({
         formEl.reset();
         setSuccessMsg('Student admitted successfully!');
         setTimeout(() => setSuccessMsg(null), 4000);
+        if (res.credentials && res.credentials.length > 0) {
+          setRevealedCredentials(res.credentials);
+        }
+        if (res.credentialWarning) {
+          setWarningMsg(res.credentialWarning);
+        }
         router.refresh();
       } else {
         setFormError(res.error || 'Failed to add student.');
       }
     });
+  };
+
+  const handleGenerateStudentLogin = async (student: Student) => {
+    setCredentialBusyId(student.id);
+    setWarningMsg(null);
+    const res = await generateStudentPortalCredentials(tenant, student.id);
+    setCredentialBusyId(null);
+    if (res.success && res.credential) {
+      setStudents(prev => prev.map(s => (s.id === student.id ? { ...s, hasPortalAccount: true } : s)));
+      setRevealedCredentials([res.credential]);
+      router.refresh();
+    } else {
+      setWarningMsg(res.error || 'Failed to generate student portal login credentials.');
+    }
   };
 
   // Edit handlers
@@ -292,6 +333,17 @@ export function MergedStudentsClient({
         {successMsg && (
           <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-sm font-semibold flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 shrink-0" /> {successMsg}
+          </div>
+        )}
+
+        {warningMsg && (
+          <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-400 text-xs font-semibold flex items-center justify-between gap-2">
+            <span className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" /> {warningMsg}
+            </span>
+            <button type="button" onClick={() => setWarningMsg(null)} className="text-amber-300 hover:text-amber-100">
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
         )}
 
@@ -420,6 +472,9 @@ export function MergedStudentsClient({
                             Enrolled
                           </span>
                         )}
+                        <span className={`text-[10px] font-medium whitespace-nowrap ${student.hasPortalAccount ? 'text-emerald-400/90' : 'text-[hsl(var(--text-tertiary))]'}`}>
+                          {student.hasPortalAccount ? 'Portal Active' : 'No Portal Login'}
+                        </span>
                       </div>
                     </div>
 
@@ -498,6 +553,13 @@ export function MergedStudentsClient({
                               className="w-full flex items-center gap-2 px-3 py-2.5 rounded-lg text-xs text-blue-400 hover:bg-blue-500/10 transition-colors"
                             >
                               <Edit className="w-3.5 h-3.5" /> Edit Student
+                            </button>
+                            <button
+                              disabled={credentialBusyId === student.id}
+                              onClick={() => { void handleGenerateStudentLogin(student); setActiveMenu(null); }}
+                              className="w-full flex items-center gap-2 px-3 py-2.5 rounded-lg text-xs text-emerald-400 hover:bg-emerald-500/10 transition-colors disabled:opacity-50"
+                            >
+                              <KeyRound className="w-3.5 h-3.5" /> {student.hasPortalAccount ? 'Reset Login' : 'Generate Login'}
                             </button>
                             {student.is_active && (
                               <button
@@ -590,6 +652,9 @@ export function MergedStudentsClient({
                                 Enrolled
                               </span>
                             )}
+                            <span className={`text-[10px] font-medium whitespace-nowrap ${student.hasPortalAccount ? 'text-emerald-400/90' : 'text-[hsl(var(--text-tertiary))]'}`}>
+                              {student.hasPortalAccount ? 'Portal Active' : 'No Portal Login'}
+                            </span>
                           </div>
                         </td>
                         <td className="px-5 py-3.5">
@@ -624,6 +689,13 @@ export function MergedStudentsClient({
                                   </Link>
                                   <button onClick={() => { openEditModal(student); setActiveMenu(null); }} className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-blue-400 hover:bg-blue-500/10 transition-colors">
                                     <Edit className="w-3.5 h-3.5" /> Edit Student
+                                  </button>
+                                  <button
+                                    disabled={credentialBusyId === student.id}
+                                    onClick={() => { void handleGenerateStudentLogin(student); setActiveMenu(null); }}
+                                    className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-emerald-400 hover:bg-emerald-500/10 transition-colors disabled:opacity-50"
+                                  >
+                                    <KeyRound className="w-3.5 h-3.5" /> {student.hasPortalAccount ? 'Reset Login' : 'Generate Login'}
                                   </button>
                                   {student.is_active && (
                                     <button
@@ -692,16 +764,25 @@ export function MergedStudentsClient({
             first_name: idCardStudent.first_name,
             last_name: idCardStudent.last_name,
             admission_number: idCardStudent.admission_number,
-            email: null,
+            email: idCardStudent.email,
             gender: idCardStudent.gender,
             className: idCardStudent.className,
             sectionName: idCardStudent.sectionName,
+            house_name: idCardStudent.house_name || null,
             guardian_name: idCardStudent.guardian_name,
             guardian_phone: idCardStudent.guardian_phone,
+            guardian_relationship: idCardStudent.guardian_relationship,
+            address: idCardStudent.address,
+            blood_group: idCardStudent.blood_group,
             avatar_url: idCardStudent.avatar_url,
             admitted_at: idCardStudent.admitted_at,
           }}
-          orgName={tenant}
+          orgName={schoolInfo?.name || tenant}
+          orgLogoUrl={schoolInfo?.logoUrl}
+          tenantSlug={tenant}
+          schoolInfo={schoolInfo}
+          initialConfig={idCardConfig}
+          onConfigUpdated={setIdCardConfig}
           onClose={() => setIdCardStudent(null)}
         />
       )}
@@ -764,6 +845,24 @@ export function MergedStudentsClient({
                     </select>
                   </div>
                 </div>
+
+                <label className="flex items-start gap-3 p-3 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-tertiary)/0.45)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    name="generate_credentials"
+                    value="true"
+                    defaultChecked
+                    className="mt-0.5 w-4 h-4 rounded border-[hsl(var(--border))] text-[hsl(var(--accent))]"
+                  />
+                  <div>
+                    <p className="text-xs font-bold text-[hsl(var(--text-primary))]">
+                      Generate student portal login credentials
+                    </p>
+                    <p className="text-[11px] text-[hsl(var(--text-tertiary))] mt-0.5">
+                      Creates a portal account immediately so the student can sign in using their Admission Number and temporary password.
+                    </p>
+                  </div>
+                </label>
 
                 {formError && <p className="text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 px-3 py-2 rounded-lg">{formError}</p>}
 
@@ -1004,6 +1103,16 @@ export function MergedStudentsClient({
             </div>
           </div>
         </div>
+      )}
+
+      {revealedCredentials && (
+        <CredentialsRevealModal
+          items={revealedCredentials}
+          tenantSlug={tenant}
+          title="Student Portal Login Credentials"
+          subtitle="Copy or print these one-time credentials. The student can sign in with their Admission Number."
+          onClose={() => setRevealedCredentials(null)}
+        />
       )}
     </>
   );
