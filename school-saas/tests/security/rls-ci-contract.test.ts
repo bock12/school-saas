@@ -56,3 +56,13 @@ test('TASK-0009: calendar migrations use tenant-scoped profiles instead of nonex
     assert.match(migration, /p\\.role::text/);
   }
 });
+
+const academicEngineMigration = fs.readFileSync(path.join(appRoot, 'supabase/migrations/043_academic_engine_phase1.sql'), 'utf8');
+
+test('TASK-0009: academic stream-rule uniqueness uses valid PostgreSQL partial indexes', () => {
+  assert.doesNotMatch(academicEngineMigration, /UNIQUE\\s*\\([^)]*COALESCE/i);
+  assert.match(academicEngineMigration, /CREATE UNIQUE INDEX IF NOT EXISTS idx_ssr_stream_subject_year_unique/);
+  assert.match(academicEngineMigration, /WHERE academic_year_id IS NOT NULL/);
+  assert.match(academicEngineMigration, /CREATE UNIQUE INDEX IF NOT EXISTS idx_ssr_stream_subject_all_years_unique/);
+  assert.match(academicEngineMigration, /WHERE academic_year_id IS NULL/);
+});
