@@ -316,7 +316,7 @@ export function StudentProfileTab({
   async function handleSubmitMissingId(e: React.FormEvent) {
     e.preventDefault();
     setMissingError(null);
-    if (missingDetails.trim().length < 5) {
+    if (missingDescription.trim().length < 5) {
       setMissingError('Please describe where/when the ID card went missing or was damaged.');
       return;
     }
@@ -325,16 +325,18 @@ export function StudentProfileTab({
       const res = await reportMissingStudentIdCardAction(bundle.school.slug, {
         studentId: bundle.student.studentId,
         incidentType: missingType,
-        lastSeenLocation: missingLastSeen,
-        description: missingDetails.trim(),
+        lastSeenLocation: missingLocation,
+        description: missingDescription.trim(),
       });
       if (res.success) {
-        if (res.incident) setOpenIncident(res.incident);
+        if (res.incident) setOpenIncidentState(res.incident);
         if (res.autoRevokedCardSerial || missingType === 'lost_report' || missingType === 'stolen_report') {
-          setCardRevokedOverride(true);
+          setCardSummaryState((current) =>
+            current ? { ...current, status: 'revoked', effectiveStatus: 'revoked' } : current,
+          );
         }
         setShowMissingIdModal(false);
-        setMissingDetails('');
+        setMissingDescription('');
         showToast('ok', res.message);
       } else {
         setMissingError(res.message);
