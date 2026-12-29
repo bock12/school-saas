@@ -53,7 +53,7 @@ test('registration route enforces the plan decision before database and Auth pro
   assert.ok(adminIndex > rejectionIndex, 'route must not create an Auth admin client before plan rejection');
   assert.ok(transactionIndex > rejectionIndex, 'route must not start provisioning transaction before plan rejection');
   assert.match(source, /const dbPlanName = 'Starter';/);
-  assert.match(source, /WHERE name ILIKE \\$1 AND is_active = true LIMIT 1/);
+  assert.match(source, /WHERE name ILIKE \$1 AND is_active = true LIMIT 1/);
   assert.match(source, /const finalStatus = planDecision\.tenantStatus;/);
   assert.match(source, /if \(!planRes\.rows\[0\]\?\.id\)/, 'missing Starter plan configuration must fail closed');
 });
