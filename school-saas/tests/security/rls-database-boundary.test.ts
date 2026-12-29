@@ -97,8 +97,7 @@ export function resolveTestSslConfig(env: Partial<NodeJS.ProcessEnv> | Record<st
 const databaseTest = dbUrl ? test : test.skip;
 
 databaseTest('TASK-0006: Real PostgreSQL RLS & Tenant Isolation Test Harness', async (t) => {
-  // Test Environment TLS Configuration:
-  // Supabase remote cloud poolers utilize intermediate certificates issued by the Supabase Root CA.
+  // Test Environment: loopback PostgreSQL only; no remote TLS connection is permitted.
   // Loopback PostgreSQL in CI is intentionally unencrypted; TLS behavior is
   // independently unit-tested below and no remote host is permitted here.
   const client = new Client({
