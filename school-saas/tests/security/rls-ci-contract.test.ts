@@ -66,3 +66,14 @@ test('TASK-0009: academic stream-rule uniqueness uses valid PostgreSQL partial i
   assert.match(academicEngineMigration, /CREATE UNIQUE INDEX IF NOT EXISTS idx_ssr_stream_subject_all_years_unique/);
   assert.match(academicEngineMigration, /WHERE academic_year_id IS NULL/);
 });
+
+const examFieldsMigration = fs.readFileSync(path.join(appRoot, 'supabase/migrations/052_add_exam_fields.sql'), 'utf8');
+const examSecurityMigration = fs.readFileSync(path.join(appRoot, 'supabase/migrations/046_fix_rls_boundaries_and_exam_security.sql'), 'utf8');
+
+test('TASK-0009: exam fields migration does not recreate or weaken privileged exam-data RLS policies', () => {
+  assert.doesNotMatch(examFieldsMigration, /CREATE POLICY[\\s\\S]*?ON public\\.exam_(?:results_approval|malpractices)/i);
+  for (const table of ['exam_results_approval', 'exam_malpractices']) {
+    assert.match(examSecurityMigration, new RegExp('CREATE POLICY "Privileged roles view ' + table + '"'));
+    assert.match(examSecurityMigration, new RegExp('public\\.is_school_admin\\(\\) OR public\\.is_org_admin\\(\\) OR public\\.is_super_admin\\(\\)'));
+  }
+});
