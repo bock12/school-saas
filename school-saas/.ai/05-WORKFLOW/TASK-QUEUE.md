@@ -211,7 +211,7 @@ The checked-in nested app manifest `school-saas/package.json` declares `papapars
 
 
 ## TASK-0008 — Public Tenant Registration Entitlement Enforcement
-**Status:** IMPLEMENTED / UNDER REVIEW · **Priority:** HIGH · **Owner:** Engineering implementation team · **Supervisor:** ChatGPT Engineering & Security Authority  
+**Status:** COMPLETED / MERGED / POST-MERGE CI PENDING · **Priority:** HIGH · **Owner:** Engineering implementation team · **Supervisor:** ChatGPT Engineering & Security Authority  
 **Specification:** `.ai/05-WORKFLOW/TASK-0008.md`  
 **Implementation report:** `.ai/05-WORKFLOW/TASK-0008-REPORT.md`  
 **Authorization:** `.ai/05-WORKFLOW/messages/MSG-0025.md`  
@@ -221,3 +221,13 @@ The checked-in nested app manifest `school-saas/package.json` declares `papapars
 Prevent public self-service registration from granting paid entitlements from client-supplied plan values. Only the documented Starter trial path is permitted until verified payment-provider or separately authorized administrative entitlement evidence exists. Reject paid/unknown plans before tenant/Auth provisioning; align the registration UI and add regression tests. No live database changes or invented payment integration.
 
 **Explicitly deferred follow-ups:** email ownership verification (the route currently marks email confirmed), public abuse controls/rate limiting, and compensating cleanup for Auth users orphaned by PostgreSQL rollback. These remain HIGH-priority and are not closed by TASK-0008.
+
+
+### TASK-0008 merge closeout — 2026-12-29
+
+- PR [#50](https://github.com/bock12/school-saas/pull/50) merged by squash into `main` at `8ca03cbb75980fa3a1230f088b7c91d5a3c77ad5`.
+- The merged implementation permits only the Starter trial in public self-service registration; paid and malformed plan values are rejected before provisioning side effects, and the UI no longer implies paid activation or a 30-day trial.
+- PR-head primary CI passed typecheck, 420 tests, production dependency audit and production build. CodeQL, Dependency Review and Vercel preview passed. Repository-wide lint baseline failed (559 errors / 1,104 warnings) and remains tracked as existing debt.
+- Main now points to the merge commit. Post-merge push workflows were observed queued at closeout time; do not claim post-merge CI completion until those runs finish.
+- Deferred HIGH risks remain: email ownership verification (`email_confirm: true`), public registration abuse controls/rate limiting, and compensating cleanup for Auth users orphaned by PostgreSQL rollback.
+- No live Supabase database access, migration, or production deployment was performed.
