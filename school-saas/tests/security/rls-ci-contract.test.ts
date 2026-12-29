@@ -7,6 +7,7 @@ const appRoot = process.cwd();
 const workflow = fs.readFileSync(path.join(appRoot, '..', '.github/workflows/node.js.yml'), 'utf8');
 const rlsTest = fs.readFileSync(path.join(appRoot, 'tests/security/rls-database-boundary.test.ts'), 'utf8');
 const bootstrap = fs.readFileSync(path.join(appRoot, 'tests/security/postgres-ci-bootstrap.sql'), 'utf8');
+const hierarchyMigration = fs.readFileSync(path.join(appRoot, 'supabase/migrations/011_hierarchy_columns.sql'), 'utf8');
 
 test('TASK-0009: CI provisions PostgreSQL 17 and applies repository migrations before tests', () => {
   assert.match(workflow, /image:\s*postgres:17/);
@@ -22,6 +23,12 @@ test('TASK-0009: broad RLS test uses canonical CI URL and rejects remote databas
   assert.match(rlsTest, /only permits a loopback disposable PostgreSQL database/);
   assert.doesNotMatch(rlsTest, /const envFile|readFileSync\\(envFile/);
   assert.match(rlsTest, /server_version_num/);
+});
+
+test('TASK-0009: clean migration path handles the tenant slug unique constraint correctly', () => {
+  assert.match(hierarchyMigration, /ALTER TABLE public\\.tenants DROP CONSTRAINT IF EXISTS tenants_slug_key/);
+  assert.match(hierarchyMigration, /DROP INDEX IF EXISTS tenants_slug_key/);
+  assert.match(hierarchyMigration, /CREATE UNIQUE INDEX IF NOT EXISTS idx_tenants_slug_unique/);
 });
 
 test('TASK-0009: bootstrap creates only required Supabase Auth primitives', () => {
