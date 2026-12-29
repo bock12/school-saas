@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import path from 'node:path';
 import pg from 'pg';
 
 const { Client } = pg;
@@ -71,8 +70,9 @@ interface RlsErrorCapture {
  * - When DATABASE_SSL_STRICT is absent/undefined, strict TLS (rejectUnauthorized: true) is enabled by default.
  * - When DATABASE_SSL_STRICT='true', strict TLS is enabled.
  * - When DATABASE_SSL_STRICT='false', verification is disabled only as an explicit test-only opt-out.
- * - When DATABASE_SSL_CA is supplied (or found in supabase/certs/prod-ca-2021.crt), strict TLS verifies against that CA.
+ * - When DATABASE_SSL_CA is supplied as a file path or PEM value, strict TLS verifies against that CA.
  * - JavaScript Boolean() is avoided to prevent string "false" from being treated as truthy.
+ * This helper is independently tested; the RLS database suite itself permits loopback PostgreSQL only.
  */
 export function resolveTestSslConfig(env: Partial<NodeJS.ProcessEnv> | Record<string, string | undefined> = process.env): pg.ConnectionConfig['ssl'] {
   let customCa = env.DATABASE_SSL_CA;
