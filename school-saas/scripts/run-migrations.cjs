@@ -45,7 +45,7 @@ async function runMigrations() {
       console.log(`Running migration: ${file}`);
       // GitHub/Windows-authored SQL files may contain a UTF-8 BOM. PostgreSQL
       // treats it as part of the first token, so remove only a leading BOM before execution.
-      const sql = fs.readFileSync(path.join(migrationsDir, file), 'utf8').replace(/^\\uFEFF/, '');
+      const sql = fs.readFileSync(path.join(migrationsDir, file), 'utf8').replace(/^\uFEFF/, '');
 
       await client.query('BEGIN');
       try {
