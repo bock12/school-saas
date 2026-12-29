@@ -86,3 +86,10 @@ test('TASK-0009: calendar audience policy compares role enum values through text
   assert.match(calendarHardeningMigration, /p\\.role::text IN \\('students?'/);
   assert.doesNotMatch(calendarHardeningMigration, /p\\.role\\s*(?:=|IN\\s*\\()/);
 });
+
+const inquiryMigration = fs.readFileSync(path.join(appRoot, 'supabase/migrations/070_school_inquiries.sql'), 'utf8');
+
+test('TASK-0009: school inquiry RLS compares role enum values through text casts', () => {
+  assert.match(inquiryMigration, /p\.role::text IN \('school_admin', 'org_admin', 'super_admin', 'registrar'\)/);
+  assert.doesNotMatch(inquiryMigration, /p\.role\s+IN\s*\(/);
+});
