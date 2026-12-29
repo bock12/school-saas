@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getPgPool } from '@/lib/db/pg-fallback';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { resolvePublicRegistrationPlan } from '@/lib/registration/public-plan-policy';
 
 const RESERVED_SLUGS = new Set([
   'admin',
@@ -36,7 +37,6 @@ export async function POST(req: Request) {
       schoolLevels = ['JSS', 'SSS'],
       schoolShifts = ['Morning Shift'],
       schools = [],
-      plan = 'starter',
       modules = ['core', 'ai_lesson_planner', 'waec_cass_engine'],
       adminName,
       adminEmail,
@@ -84,6 +84,14 @@ export async function POST(req: Request) {
       );
     }
 
+    const planDecision = resolvePublicRegistrationPlan(body.plan);
+    if (!planDecision.allowed) {
+      return NextResponse.json(
+        { error: planDecision.error },
+        { status: planDecision.httpStatus }
+      );
+    }
+
     const dbPool = getPgPool();
     if (!dbPool) {
       return NextResponse.json({ error: 'Database service is currently unavailable.' }, { status: 500 });
@@ -113,17 +121,20 @@ export async function POST(req: Request) {
     }
 
     // ── 3. Resolve Subscription Plan ───────────────────────────────
-    let planId: string | null = null;
-    const dbPlanName = plan === 'pro' ? 'Professional' : plan === 'enterprise' ? 'Enterprise' : 'Starter';
+    const dbPlanName = 'Starter';
     const planRes = await dbPool.query(
       'SELECT id FROM subscription_plans WHERE name ILIKE $1 LIMIT 1',
       [dbPlanName]
     );
-    if (planRes.rows.length > 0) {
-      planId = planRes.rows[0].id;
+    if (!planRes.rows[0]?.id) {
+      console.error('[register-tenant] Starter subscription plan is not configured.');
+      return NextResponse.json(
+        { error: 'Self-service trial registration is temporarily unavailable.' },
+        { status: 503 }
+      );
     }
-
-    const finalStatus = plan === 'starter' ? 'trial' : 'active';
+    const planId: string = planRes.rows[0].id;
+    const finalStatus = planDecision.tenantStatus;
     const isStandalone = orgMode === 'standalone';
 
     // ── 4. Atomic Database Provisioning ────────────────────────────
