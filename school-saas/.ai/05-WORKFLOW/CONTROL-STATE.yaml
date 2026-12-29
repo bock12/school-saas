@@ -13,16 +13,16 @@ previous_active_task:
   title: "Phase 3D Cohort 3D-2: post-merge authorization verification (Issue #31)"
   branch: security/task-0007-issue-31-behavioral-verification
 active_task:
-  id: TASK-0008
-  parent_task: PUBLIC-REGISTRATION-SECURITY
-  status: COMPLETED
-  title: "Public tenant registration entitlement enforcement"
-  branch: fix/public-registration-entitlement-enforcement
-  github_issue: 49
+  id: TASK-0009
+  parent_task: SECURITY-TEST-RELIABILITY
+  status: ACTIVE
+  title: "Mandatory PostgreSQL RLS boundary verification in CI"
+  branch: security/task-0009-rls-ci-enforcement
+  github_issue: 52
   target_migration: null
 last_completed_task:
   id: TASK-0008
-  status: MERGED_POST_MERGE_CI_PENDING
+  status: MERGED_POST_MERGE_CI_VERIFIED
   commit: 8ca03cbb75980fa3a1230f088b7c91d5a3c77ad5
   pr_number: 50
   branch: fix/public-registration-entitlement-enforcement
@@ -33,12 +33,12 @@ previous_completed_task:
   pr_number: 19
   branch: ai-eos/task-0007-phase-3c-cohort-4-enrollment-rpc
 last_instruction:
-  id: MSG-0025
+  id: MSG-0026
   from: chatgpt
   to: engineering
   type: AUTHORIZED_TASK
-  task_id: TASK-0008
-  status: COMPLETED
+  task_id: TASK-0009
+  status: ACTIVE
 last_response:
   id: MSG-0022
   from: gemini
@@ -164,3 +164,6 @@ protocol:
 # Cohort 3D-3 gate APPROVED to proceed with recorded limitations. GRAD-001 remains BLOCKED pending L1-01 clearance. No live DB migration/test/deployment.
 
 # Updated 2026-12-29: TASK-0008 PR #50 merged to main at 8ca03cbb75980fa3a1230f088b7c91d5a3c77ad5. PR-head primary CI, tests, audit, build, CodeQL and Dependency Review passed; lint baseline remains failing on existing debt. Post-merge main workflows were queued; post-merge verification remains pending. Email verification, public abuse controls, and Auth rollback compensation remain HIGH-priority open follow-ups.
+
+# Updated 2026-12-29: PR #51 merged as e0f6b999034c816f3eb2c69ef4fdeba9c56d6e20; current main verified. TASK-0008 main primary CI and CodeQL passed; lint baseline remains a known failure.
+# TASK-0009 authorized under MSG-0026 / Issue #52: fix silent skip of the broad TASK-0006 RLS suite by aligning DATABASE_URL vs TASK_0007_TEST_DATABASE_URL and preparing a clean disposable PostgreSQL 17 CI database. No live DB access/migration/deployment.
