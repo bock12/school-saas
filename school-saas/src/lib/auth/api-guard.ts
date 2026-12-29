@@ -319,35 +319,6 @@ export async function authorizeApiRequest(
       };
     }
 
-    // Compatibility bridge for unit test mock transports where profile.role === 'exam_officer'
-    // without relational school_staff_assignments in the mock
-    if (
-      profile.role === 'exam_officer' &&
-      authContext.activeAssignments.length === 0 &&
-      profile.tenant_id
-    ) {
-      const activeAssignments = [...authContext.activeAssignments];
-      activeAssignments.push({
-        id: 'mock-exam-officer-assignment',
-        userId: user.id,
-        tenantId: profile.tenant_id,
-        assignmentType: 'exam_officer',
-        academicYearId: 'current-year',
-        status: 'active',
-        isActive: true,
-        effectiveFrom: '2020-01-01',
-        effectiveUntil: '2030-01-01',
-      } as any);
-      authContext = {
-        ...authContext,
-        actorId: profile.id,
-        tenantId: profile.tenant_id,
-        baseRole: 'teacher',
-        isActive: profile.is_active ?? true,
-        activeAssignments,
-      };
-    }
-
     // 3b. Resolve authoritative resource target
 
     if (resolveResource) {

@@ -202,6 +202,18 @@ function createAdmissionsMockEnvironment(options: {
             if (idF?.val === ORG_PARENT_ID) return { data: { id: ORG_PARENT_ID, parent_id: null, type: 'organization' }, error: null };
             return { data: null, error: null };
           }
+          if (table === 'teachers') {
+            const profileFilter = filters.find((f) => f.col === 'profile_id');
+            const tenantFilter = filters.find((f) => f.col === 'tenant_id');
+            const matchesProfile = Boolean(profile && profile.id === profileFilter?.val);
+            const matchesTenant = Boolean(profile && profile.tenant_id === tenantFilter?.val);
+            return {
+              data: matchesProfile && matchesTenant
+                ? { id: 'teacher-1', profile_id: profile.id, tenant_id: profile.tenant_id }
+                : null,
+              error: null,
+            };
+          }
           if (table === 'applicants') {
             const idF = filters.find((f) => f.col === 'id');
             const match = applicants.find((a) => a.id === idF?.val);
@@ -385,6 +397,7 @@ test('CMD-EVALUATE-01: exam_officer with functional assignment -> ALLOW (200) an
         tenant_id: TENANT_A_ID,
         academic_year_id: 'ay-2026-2027',
         status: 'active',
+        is_active: true,
         effective_from: '2026-01-01',
       },
     ],
@@ -522,6 +535,7 @@ test('CMD-PLACE-01: exam_officer -> ALLOW (200) and places stream', async () => 
         tenant_id: TENANT_A_ID,
         academic_year_id: 'ay-2026-2027',
         status: 'active',
+        is_active: true,
         effective_from: '2026-01-01',
       },
     ],
@@ -690,6 +704,7 @@ test('CMD-APPROVE-03: exam_officer -> DENY (403 - exam officer lacks approve per
         tenant_id: TENANT_A_ID,
         academic_year_id: 'ay-2026-2027',
         status: 'active',
+        is_active: true,
         effective_from: '2026-01-01',
       },
     ],
@@ -892,6 +907,7 @@ test('CMD-LETTER-02: exam_officer -> DENY (403 - exam officer lacks letters.disp
         tenant_id: TENANT_A_ID,
         academic_year_id: 'ay-2026-2027',
         status: 'active',
+        is_active: true,
         effective_from: '2026-01-01',
       },
     ],
@@ -986,6 +1002,7 @@ test('CMD-ENROLL-02: exam_officer -> DENY (403 - exam officer lacks enroll permi
         tenant_id: TENANT_A_ID,
         academic_year_id: 'ay-2026-2027',
         status: 'active',
+        is_active: true,
         effective_from: '2026-01-01',
       },
     ],

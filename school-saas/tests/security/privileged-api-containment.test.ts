@@ -112,12 +112,31 @@ interface MockQueryLog {
   payload?: any;
 }
 
+const EXAM_OFFICER_AUTH_FIXTURES = {
+  academicYears: [{ id: 'academic-year-a', tenant_id: TENANT_A.id, is_current: true }],
+  teachers: [{ id: 'teacher-exam-officer-a', profile_id: USER_EXAM_OFFICER_A.id, tenant_id: TENANT_A.id }],
+  staffAssignments: [{
+    id: 'assignment-exam-officer-a',
+    tenant_id: TENANT_A.id,
+    teacher_id: 'teacher-exam-officer-a',
+    academic_year_id: 'academic-year-a',
+    assignment_type: 'exam_officer',
+    status: 'active',
+    is_active: true,
+    effective_from: '2020-01-01',
+    effective_until: null,
+  }],
+};
+
 function createMockTransport(config: {
   user?: { id: string } | null;
   profile?: any | null;
   tenants?: any[];
   applicants?: any[];
   examSessions?: any[];
+  academicYears?: any[];
+  teachers?: any[];
+  staffAssignments?: any[];
   simulateQueryError?: Error | null;
 }) {
   const {
@@ -131,6 +150,9 @@ function createMockTransport(config: {
     examSessions = [
       { id: 'sess-a-1', tenant_id: TENANT_A.id, title: 'WASSCE Mock 2026', status: 'Ongoing' },
     ],
+    academicYears = [],
+    teachers = [],
+    staffAssignments = [],
     simulateQueryError = null,
   } = config;
 
@@ -177,6 +199,11 @@ function createMockTransport(config: {
           return { data: null, error: new Error(`Unknown table ${table}`) };
         },
         async maybeSingle() {
+          if (table === 'profiles') {
+            if (!profile) return { data: null, error: null };
+            const match = filters.every((f) => f.op === 'eq' && (profile as any)[f.col] === f.val);
+            return { data: match ? profile : null, error: null };
+          }
           if (table === 'tenants') {
             const match = tenants.find((t) => {
               return filters.every((f) => f.op === 'eq' && (t as any)[f.col] === f.val);
@@ -190,7 +217,24 @@ function createMockTransport(config: {
             });
             return { data: match ? { ...match } : null, error: null };
           }
+          if (table === 'teachers') {
+            const match = teachers.find((teacher) =>
+              filters.every((f) => f.op === 'eq' && (teacher as any)[f.col] === f.val)
+            );
+            return { data: match || null, error: null };
+          }
           return { data: null, error: null };
+        },
+        then(resolve: (value: any) => any, reject?: (reason: any) => any) {
+          const rows = table === 'academic_years'
+            ? academicYears
+            : table === 'school_staff_assignments'
+              ? staffAssignments
+              : [];
+          const data = rows.filter((row) =>
+            filters.every((f) => f.op === 'eq' && (row as any)[f.col] === f.val)
+          );
+          return Promise.resolve({ data, error: null }).then(resolve, reject);
         },
       };
       return queryObj;
@@ -404,7 +448,7 @@ test('SEC-06: Wrong-role Teacher calling dashboardGET returns 403 Forbidden', as
 
 test('SEC-07: Exam Officer calling admissionsDELETE returns 403 Forbidden (administrative deletion restriction)', async () => {
   // Exam Officer is allowed for GET, POST, PATCH but strictly forbidden from DELETE
-  const transport = createMockTransport({ user: USER_EXAM_OFFICER_A, profile: PROFILE_EXAM_OFFICER_A });
+  const transport = createMockTransport({ user: USER_EXAM_OFFICER_A, profile: PROFILE_EXAM_OFFICER_A, ...EXAM_OFFICER_AUTH_FIXTURES });
   setTestClientOverride(transport.userClient, transport.adminClientFactory);
   try {
     const req = createMockRequest('http://localhost:3000/api/admissions?id=app-a-1', { method: 'DELETE' });
@@ -527,7 +571,7 @@ test('SEC-12: Authorized admissionsGET queries strictly within authorized tenant
 });
 
 test('SEC-13: Authorized cassGET queries strictly within authorized tenant', async () => {
-  const transport = createMockTransport({ user: USER_EXAM_OFFICER_A, profile: PROFILE_EXAM_OFFICER_A });
+  const transport = createMockTransport({ user: USER_EXAM_OFFICER_A, profile: PROFILE_EXAM_OFFICER_A, ...EXAM_OFFICER_AUTH_FIXTURES });
   setTestClientOverride(transport.userClient, transport.adminClientFactory);
   try {
     const req = createMockRequest('http://localhost:3000/api/cass-export?schoolLevel=SSS&examType=WASSCE');
@@ -546,7 +590,7 @@ test('SEC-13: Authorized cassGET queries strictly within authorized tenant', asy
 });
 
 test('SEC-14: Authorized dashboardGET queries all 10 tables strictly within authorized tenant', async () => {
-  const transport = createMockTransport({ user: USER_EXAM_OFFICER_A, profile: PROFILE_EXAM_OFFICER_A });
+  const transport = createMockTransport({ user: USER_EXAM_OFFICER_A, profile: PROFILE_EXAM_OFFICER_A, ...EXAM_OFFICER_AUTH_FIXTURES });
   setTestClientOverride(transport.userClient, transport.adminClientFactory);
   try {
     const req = createMockRequest('http://localhost:3000/api/exam-office/dashboard');
@@ -748,6 +792,7 @@ test('SEC-20: Dashboard returns 500 DATABASE_ERROR when a database query fails (
   const transport = createMockTransport({
     user: USER_EXAM_OFFICER_A,
     profile: PROFILE_EXAM_OFFICER_A,
+    ...EXAM_OFFICER_AUTH_FIXTURES,
     simulateQueryError: new Error('Postgres connection timeout'),
   });
   setTestClientOverride(transport.userClient, transport.adminClientFactory);
