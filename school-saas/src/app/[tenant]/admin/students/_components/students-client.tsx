@@ -12,6 +12,8 @@ import {
 import Link from 'next/link';
 import { addStudent } from '../actions';
 import { StudentIdCardModal } from './student-id-card-modal';
+import AvatarCropModal from '@/components/shared/AvatarCropModal';
+import { readProfileImageFileAsDataUrl } from '@/lib/utils/avatar-crop';
 
 export interface Student {
   id: string;
@@ -63,15 +65,20 @@ export function StudentsClient({
   const [formError, setFormError] = useState<string | null>(null);
   const [selectedClassId, setSelectedClassId] = useState('');
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [cropSourceUrl, setCropSourceUrl] = useState<string | null>(null);
+  const [lastRawPhotoUrl, setLastRawPhotoUrl] = useState<string | null>(null);
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setAvatarUrl(reader.result as string);
-      };
-      reader.readAsDataURL(file);
+    e.target.value = '';
+    if (!file) return;
+    try {
+      setFormError(null);
+      const dataUrl = await readProfileImageFileAsDataUrl(file);
+      setLastRawPhotoUrl(dataUrl);
+      setCropSourceUrl(dataUrl);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Unable to read selected image.');
     }
   };
 
@@ -93,6 +100,8 @@ export function StudentsClient({
     setFormError(null);
     setSelectedClassId('');
     setAvatarUrl(null);
+    setCropSourceUrl(null);
+    setLastRawPhotoUrl(null);
   }
 
   function handleSubmit(formData: FormData) {
@@ -298,14 +307,23 @@ export function StudentsClient({
               )}
               <input
                 type="file"
-                accept="image/*"
+                accept="image/png,image/jpeg,image/webp,image/gif"
                 onChange={handlePhotoUpload}
                 className="absolute inset-0 opacity-0 cursor-pointer"
               />
             </div>
             <div className="text-center sm:text-left">
               <p className="text-sm font-semibold text-[hsl(var(--text-primary))]">Profile Picture</p>
-              <p className="text-[11px] text-[hsl(var(--text-tertiary))] mt-0.5">Optional. Max 2MB.</p>
+              <p className="text-[11px] text-[hsl(var(--text-tertiary))] mt-0.5">Optional. PNG, JPG, WebP or GIF up to 8MB. Auto-framed for ID cards.</p>
+              {avatarUrl && (
+                <button
+                  type="button"
+                  onClick={() => setCropSourceUrl(lastRawPhotoUrl || avatarUrl)}
+                  className="mt-1.5 text-[11px] font-semibold text-[hsl(var(--accent))] hover:underline"
+                >
+                  Adjust crop &amp; position
+                </button>
+              )}
             </div>
           </div>
           <input type="hidden" name="avatar_url" value={avatarUrl || ''} />
@@ -358,6 +376,16 @@ export function StudentsClient({
           </div>
         </form>
       </Modal>
+      <AvatarCropModal
+        isOpen={Boolean(cropSourceUrl)}
+        imageSrc={cropSourceUrl}
+        onCancel={() => setCropSourceUrl(null)}
+        onApply={({ avatarDataUrl }) => {
+          setAvatarUrl(avatarDataUrl);
+          setCropSourceUrl(null);
+        }}
+        title="Crop Student Profile Photo"
+      />
     </div>
   );
 }

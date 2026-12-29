@@ -547,8 +547,8 @@ export function StudentIdCardModal({
       aria-modal="true"
       aria-label="CR80 Student ID Card Generator"
     >
-      {/* Full-screen native sheet on mobile; crisp centered dialog on tablet/desktop */}
-      <div className="bg-[hsl(var(--bg-primary))] sm:border border-[hsl(var(--border))] rounded-none sm:rounded-2xl w-full max-w-6xl h-[100dvh] sm:h-auto sm:max-h-[92vh] shadow-2xl flex flex-col overflow-hidden">
+      {/* Full-screen native sheet on mobile; spacious studio dialog on desktop */}
+      <div className="bg-[hsl(var(--bg-primary))] sm:border border-[hsl(var(--border))] rounded-none sm:rounded-2xl w-full max-w-[1440px] h-[100dvh] sm:h-[90vh] sm:max-h-[940px] shadow-2xl flex flex-col overflow-hidden">
         {/* Compact Responsive Header */}
         <div className="shrink-0 px-4 sm:px-6 py-3 sm:py-3.5 border-b border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))]">
           <div className="flex items-start sm:items-center justify-between gap-3">
@@ -632,45 +632,37 @@ export function StudentIdCardModal({
           </div>
         </div>
 
-        {/* Scrollable Workspace Body */}
-        <div className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-4">
-          {feedback && (
-            <div
-              className={cn(
-                'px-3.5 py-2.5 rounded-xl border text-xs font-semibold flex items-center gap-2',
-                feedback.type === 'ok'
-                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400'
-                  : 'bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-400',
-              )}
-            >
-              {feedback.type === 'ok' ? (
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-              ) : (
-                <AlertCircle className="w-4 h-4 shrink-0" />
-              )}
-              <span>{feedback.text}</span>
-            </div>
-          )}
-
-          {/* Main Grid: Preview Stage + Optional Settings Sidebar */}
+        {/* Scrollable Workspace Body — true split-pane studio on desktop */}
+        <div className="flex-1 min-h-0 overflow-y-auto lg:overflow-hidden flex flex-col lg:flex-row">
+          {/* Main Preview Studio Column */}
           <div
             className={cn(
-              'grid gap-4 sm:gap-5 items-start',
-              showSettings ? 'lg:grid-cols-12' : 'lg:grid-cols-1',
+              'flex-1 min-w-0 lg:overflow-y-auto p-3.5 sm:p-5 lg:p-6 space-y-4 lg:space-y-5',
+              mobilePane !== 'preview' && 'hidden lg:block',
             )}
           >
-            {/* Preview Column (visible on desktop always; toggled on <lg) */}
-            <div
-              className={cn(
-                'space-y-3.5 min-w-0',
-                mobilePane !== 'preview' && 'hidden lg:block',
-                showSettings && 'lg:col-span-8',
-              )}
-            >
-              {/* Clean 2-Row Responsive Toolbar */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                {/* Row 1 / Left: Orientation Toggle */}
-                <div className="grid grid-cols-2 sm:inline-flex gap-1 p-1 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))]">
+            {feedback && (
+              <div
+                className={cn(
+                  'px-3.5 py-2.5 rounded-xl border text-xs font-semibold flex items-center gap-2',
+                  feedback.type === 'ok'
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400'
+                    : 'bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-400',
+                )}
+              >
+                {feedback.type === 'ok' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                )}
+                <span>{feedback.text}</span>
+              </div>
+            )}
+
+            {/* Clean Single-Row Desktop Toolbar */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              {/* Left: Orientation Toggle */}
+              <div className="grid grid-cols-2 sm:inline-flex gap-1 p-1 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] shrink-0">
                   {(['portrait', 'landscape'] as const).map((orient) => {
                     const isActiveVersion = config.activeOrientation === orient;
                     const isSelected = previewOrientation === orient;
@@ -748,14 +740,18 @@ export function StudentIdCardModal({
               </div>
 
               {/* Studio Card Presentation Stage */}
-              <div className="rounded-2xl border border-[hsl(var(--border))] bg-gradient-to-br from-slate-200/80 via-slate-100 to-slate-200/70 dark:from-slate-900 dark:via-slate-800/80 dark:to-slate-900 p-4 sm:p-6 md:p-8 flex flex-col items-center justify-center">
+              <div className="rounded-2xl border border-[hsl(var(--border))] bg-slate-100/90 dark:bg-slate-900/75 p-4 sm:p-6 lg:p-8 xl:p-10 min-h-[380px] lg:min-h-[440px] flex flex-col items-center justify-center">
                 <div
                   className={cn(
-                    'w-full grid items-start justify-items-center gap-5 sm:gap-7',
+                    'w-full grid items-start justify-items-center gap-6 lg:gap-8',
                     viewMode === 'both'
                       ? previewOrientation === 'portrait'
-                        ? 'grid-cols-1 sm:grid-cols-2 max-w-[660px]'
-                        : 'grid-cols-1 xl:grid-cols-2 max-w-[940px]'
+                        ? showSettings
+                          ? 'grid-cols-1 sm:grid-cols-2 max-w-[680px] xl:max-w-[740px]'
+                          : 'grid-cols-1 sm:grid-cols-2 max-w-[780px]'
+                        : showSettings
+                          ? 'grid-cols-1 xl:grid-cols-2 max-w-[1000px]'
+                          : 'grid-cols-1 lg:grid-cols-2 max-w-[1140px]'
                       : 'grid-cols-1',
                   )}
                 >
@@ -764,12 +760,16 @@ export function StudentIdCardModal({
                       className={cn(
                         'w-full mx-auto',
                         previewOrientation === 'portrait'
-                          ? 'max-w-[295px] sm:max-w-[300px]'
-                          : 'max-w-[440px] sm:max-w-[480px]',
+                          ? viewMode === 'both'
+                            ? 'max-w-[300px] sm:max-w-[320px] xl:max-w-[345px]'
+                            : 'max-w-[320px] sm:max-w-[360px] xl:max-w-[380px]'
+                          : viewMode === 'both'
+                            ? 'max-w-[460px] xl:max-w-[490px]'
+                            : 'max-w-[520px] lg:max-w-[620px]',
                       )}
                     >
-                      <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400 text-center mb-2">
-                        Front · CR80 {previewOrientation}
+                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 text-center mb-2.5 tracking-wide">
+                        Front <span aria-hidden="true">·</span> CR80 {previewOrientation}
                       </p>
                       <StudentCr80IdCard
                         student={cardStudent}
@@ -786,12 +786,16 @@ export function StudentIdCardModal({
                       className={cn(
                         'w-full mx-auto',
                         previewOrientation === 'portrait'
-                          ? 'max-w-[295px] sm:max-w-[300px]'
-                          : 'max-w-[440px] sm:max-w-[480px]',
+                          ? viewMode === 'both'
+                            ? 'max-w-[300px] sm:max-w-[320px] xl:max-w-[345px]'
+                            : 'max-w-[320px] sm:max-w-[360px] xl:max-w-[380px]'
+                          : viewMode === 'both'
+                            ? 'max-w-[460px] xl:max-w-[490px]'
+                            : 'max-w-[520px] lg:max-w-[620px]',
                       )}
                     >
-                      <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400 text-center mb-2">
-                        Back · CR80 {previewOrientation}
+                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 text-center mb-2.5 tracking-wide">
+                        Back <span aria-hidden="true">·</span> CR80 {previewOrientation}
                       </p>
                       <StudentCr80IdCard
                         student={cardStudent}
@@ -804,10 +808,11 @@ export function StudentIdCardModal({
                   )}
                 </div>
 
-                <p className="mt-4 text-[11px] text-center text-slate-600 dark:text-slate-400 max-w-lg leading-relaxed">
-                  Physical size: <span className="font-semibold text-slate-800 dark:text-slate-200">{dims.label}</span>. Students only see the{' '}
-                  <span className="font-semibold text-slate-800 dark:text-slate-200 capitalize">{config.activeOrientation}</span>{' '}
-                  card inside the Student Portal.
+                <p className="mt-5 text-[11px] text-center text-slate-600 dark:text-slate-400 max-w-xl leading-relaxed tabular-nums">
+                  Physical size: <span className="font-semibold text-slate-800 dark:text-slate-200">{dims.label}</span>
+                  <span className="mx-1.5" aria-hidden="true">·</span>
+                  Active student portal version:{' '}
+                  <span className="font-semibold text-slate-800 dark:text-slate-200 capitalize">{config.activeOrientation}</span>
                 </p>
               </div>
 
@@ -1020,20 +1025,20 @@ export function StudentIdCardModal({
               </div>
             </div>
 
-            {/* Template Settings Column (toggle on <lg via pane tabs; right sidebar on lg+) */}
+            {/* Template Settings Column — independently scrollable inspector on desktop */}
             <form
               onSubmit={handleSaveTemplateSettings}
               className={cn(
-                'rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] p-4 space-y-3.5',
+                'p-4 sm:p-5 bg-[hsl(var(--bg-secondary))] space-y-4 shrink-0 lg:overflow-y-auto lg:border-l lg:border-[hsl(var(--border))]',
                 mobilePane !== 'settings' && 'hidden',
-                showSettings ? 'lg:block lg:col-span-4' : 'lg:hidden',
+                showSettings ? 'lg:block lg:w-[370px] xl:w-[410px]' : 'lg:hidden',
               )}
             >
-              <div className="flex items-center justify-between border-b border-[hsl(var(--border))] pb-2">
+              <div className="flex items-center justify-between border-b border-[hsl(var(--border))] pb-2.5">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-[hsl(var(--text-primary))]">
                   Template Settings
                 </h3>
-                <span className="text-[10px] text-[hsl(var(--text-tertiary))]">All students</span>
+                <span className="text-[11px] text-[hsl(var(--text-tertiary))]">All students</span>
               </div>
 
               {/* Hybrid ID Card Color Theme Section */}
@@ -1529,7 +1534,6 @@ export function StudentIdCardModal({
                 Save Template Settings
               </button>
             </form>
-          </div>
         </div>
 
         {/* Sticky Responsive Action Footer */}

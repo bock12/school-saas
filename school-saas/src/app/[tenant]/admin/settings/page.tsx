@@ -2,6 +2,8 @@
 
 import React, { useState, useRef, useEffect, useTransition } from 'react';
 import { useParams } from 'next/navigation';
+import AvatarCropModal from '@/components/shared/AvatarCropModal';
+import { readProfileImageFileAsDataUrl } from '@/lib/utils/avatar-crop';
 import {
   Palette,
   Image as ImageIcon,
@@ -37,6 +39,7 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import { saveOrgSettings } from '@/app/actions/tenant';
+import { updateMyProfile } from '@/app/actions/users';
 import { createClient } from '@/lib/supabase/client';
 import { AIConfigModal } from '@/components/shared/AIConfigModal';
 import DigitalSignatureModal from '@/components/shared/DigitalSignatureModal';
@@ -309,7 +312,19 @@ export default function AdminSettingsPage() {
       }
       if (user) {
         setUserEmail(user.email || '');
-        setDisplayName(user.user_metadata?.full_name || user.email || '');
+        const { data: profileRow } = await supabase
+          .from('profiles')
+          .select('full_name, avatar_url, phone')
+          .eq('id', user.id)
+          .maybeSingle();
+        if (cancelled) return;
+        setDisplayName(profileRow?.full_name || user.user_metadata?.full_name || user.email || '');
+        if (profileRow?.avatar_url) {
+          setUserPhotoUrl(profileRow.avatar_url);
+        }
+        if (profileRow?.phone) {
+          setContactPhone(profileRow.phone);
+        }
       }
       setLoadingTenantSettings(false);
     };
@@ -352,18 +367,21 @@ export default function AdminSettingsPage() {
     }
   };
 
-  const handleUserPhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const [avatarCropSourceUrl, setAvatarCropSourceUrl] = useState<string | null>(null);
+  const [lastRawAvatarUrl, setLastRawAvatarUrl] = useState<string | null>(null);
+  const [profilePhotoStatus, setProfilePhotoStatus] = useState<string | null>(null);
+
+  const handleUserPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 2 * 1024 * 1024) {
-        alert('Avatar image must be under 2MB');
-        return;
-      }
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setUserPhotoUrl(reader.result as string);
-      };
-      reader.readAsDataURL(file);
+    e.target.value = '';
+    if (!file) return;
+    try {
+      setErrorMsg(null);
+      const dataUrl = await readProfileImageFileAsDataUrl(file);
+      setLastRawAvatarUrl(dataUrl);
+      setAvatarCropSourceUrl(dataUrl);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to read selected image.');
     }
   };
 
@@ -446,6 +464,16 @@ export default function AdminSettingsPage() {
 
       if (res && !res.success) {
         throw new Error(res.error || 'Failed to persist settings.');
+      }
+
+      const profileRes = await updateMyProfile({
+        fullName: displayName,
+        phone: contactPhone || null,
+        avatarUrl: userPhotoUrl || null,
+        tenantSlug: tenant,
+      });
+      if (!profileRes.success) {
+        throw new Error(profileRes.error || 'Failed to save your profile changes.');
       }
 
       setSaved(true);
@@ -1177,14 +1205,33 @@ export default function AdminSettingsPage() {
                     <Upload className="w-5 h-5" />
                   </button>
                 </div>
-                <input type="file" ref={userFileInputRef} onChange={handleUserPhotoUpload} accept="image/*" className="hidden" />
-                <button
-                  type="button"
-                  onClick={() => userFileInputRef.current?.click()}
-                  className="px-4 py-2 rounded-xl bg-[hsl(var(--accent))] text-white text-xs font-bold"
-                >
-                  Choose Picture
-                </button>
+                <input type="file" ref={userFileInputRef} onChange={handleUserPhotoUpload} accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" />
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => userFileInputRef.current?.click()}
+                    className="px-4 py-2 rounded-xl bg-[hsl(var(--accent))] text-white text-xs font-bold"
+                  >
+                    Choose Picture
+                  </button>
+                  {userPhotoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setAvatarCropSourceUrl(lastRawAvatarUrl || userPhotoUrl)}
+                      className="px-3 py-2 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-primary))] text-xs font-bold hover:border-[hsl(var(--accent)/0.5)] transition-colors"
+                    >
+                      Adjust Crop
+                    </button>
+                  )}
+                </div>
+                <p className="text-[10px] text-[hsl(var(--text-tertiary))]">
+                  Crop &amp; reposition for avatar. Auto-framed to 35×45mm passport size for ID cards.
+                </p>
+                {profilePhotoStatus && (
+                  <p className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                    {profilePhotoStatus}
+                  </p>
+                )}
               </div>
 
               <div className="glass-card p-6 md:p-8 space-y-3">
@@ -1824,6 +1871,29 @@ export default function AdminSettingsPage() {
           setIsSignModalOpen(false);
           setActiveSigRole(null);
         }}
+      />
+      <AvatarCropModal
+        isOpen={Boolean(avatarCropSourceUrl)}
+        imageSrc={avatarCropSourceUrl}
+        onCancel={() => setAvatarCropSourceUrl(null)}
+        onApply={async ({ avatarDataUrl }) => {
+          setAvatarCropSourceUrl(null);
+          setErrorMsg(null);
+          setProfilePhotoStatus('Saving profile photo…');
+          setUserPhotoUrl(avatarDataUrl);
+          const res = await updateMyProfile({
+            avatarUrl: avatarDataUrl,
+            tenantSlug: tenant,
+          });
+          if (!res.success) {
+            setProfilePhotoStatus(null);
+            setErrorMsg(res.error || 'Failed to save cropped profile photo.');
+            return;
+          }
+          setProfilePhotoStatus('Profile photo saved.');
+          setTimeout(() => setProfilePhotoStatus(null), 3500);
+        }}
+        title="Crop Profile Avatar"
       />
     </div>
   );

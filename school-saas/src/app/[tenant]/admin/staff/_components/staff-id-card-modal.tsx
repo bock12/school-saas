@@ -338,43 +338,41 @@ export function StaffIdCardModal({
   const sanitizedSig = sanitizeSignatureDataUrl(config.authorizedSignatureUrl);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-3 sm:p-6">
-      <div className="w-full max-w-6xl max-h-[92vh] rounded-3xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] shadow-2xl flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-3 sm:p-5">
+      <div className="w-full max-w-[1440px] h-[92vh] sm:h-[90vh] sm:max-h-[940px] rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] shadow-2xl flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-5 sm:px-6 py-4 border-b border-[hsl(var(--border))] bg-[hsl(var(--bg-primary)/0.6)]">
+        <div className="shrink-0 flex flex-wrap lg:flex-nowrap items-center justify-between gap-3 px-5 sm:px-6 py-3.5 border-b border-[hsl(var(--border))] bg-[hsl(var(--bg-primary)/0.7)]">
           <div className="min-w-0">
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <h2 className="text-lg font-extrabold text-[hsl(var(--text-primary))] truncate">
-                Staff CR80 ID Card — {staff.fullName}
-              </h2>
-              <span
-                className={`text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${
-                  staff.category === 'teaching'
-                    ? 'bg-blue-500/15 text-blue-400 border border-blue-500/30'
-                    : 'bg-teal-500/15 text-teal-400 border border-teal-500/30'
-                }`}
-              >
-                {staff.category === 'teaching' ? 'Teaching Faculty' : 'Support Staff'}
-              </span>
+            <h2 className="text-base sm:text-lg font-bold text-[hsl(var(--text-primary))] truncate leading-tight">
+              Staff CR80 ID Card — {staff.fullName}
+            </h2>
+            <p className="text-xs text-[hsl(var(--text-secondary))] mt-0.5 truncate tabular-nums">
+              {staff.category === 'teaching' ? 'Teaching Faculty' : 'Support Staff'}
+              <span className="mx-1.5" aria-hidden="true">·</span>
+              {staff.position}
+              <span className="mx-1.5" aria-hidden="true">·</span>
+              {staff.department}
+              <span className="mx-1.5" aria-hidden="true">·</span>
+              <span className="font-mono">{staff.employeeId}</span>
               {activeCard && (
-                <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                  Active · {activeCard.cardSerial}
-                </span>
+                <>
+                  <span className="mx-1.5" aria-hidden="true">·</span>
+                  <span className="font-mono font-semibold text-emerald-600 dark:text-emerald-400">
+                    Active {activeCard.cardSerial}
+                  </span>
+                </>
               )}
-            </div>
-            <p className="text-xs text-[hsl(var(--text-secondary))] mt-0.5 truncate">
-              {staff.position} • {staff.department} • ID: {staff.employeeId}
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <div className="flex items-center rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] p-1">
               {(['preview', 'design', 'security'] as const).map((t) => (
                 <button
                   key={t}
                   type="button"
                   onClick={() => setActiveTab(t)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold capitalize transition-colors cursor-pointer ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     activeTab === t
                       ? 'bg-[hsl(var(--accent))] text-white shadow-sm'
                       : 'text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))]'
@@ -498,23 +496,27 @@ export function StaffIdCardModal({
                 </div>
               </div>
 
-              {/* Card Previews */}
-              <div className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-primary)/0.7)] p-5 sm:p-8 flex items-center justify-center">
+              {/* Card Previews — Studio Mat Stage */}
+              <div className="rounded-2xl border border-[hsl(var(--border))] bg-slate-100/90 dark:bg-slate-900/75 p-5 sm:p-8 lg:p-10 min-h-[420px] lg:min-h-[500px] flex flex-col items-center justify-center">
                 <div
-                  className={`w-full grid gap-6 items-start justify-items-center ${
+                  className={`w-full grid gap-6 lg:gap-10 items-start justify-items-center ${
                     viewMode === 'both'
                       ? orientation === 'portrait'
-                        ? 'grid-cols-1 md:grid-cols-2 max-w-3xl'
-                        : 'grid-cols-1 lg:grid-cols-2 max-w-5xl'
+                        ? 'grid-cols-1 sm:grid-cols-2 max-w-[780px]'
+                        : 'grid-cols-1 lg:grid-cols-2 max-w-[1160px]'
                       : orientation === 'portrait'
-                        ? 'grid-cols-1 max-w-sm'
-                        : 'grid-cols-1 max-w-xl'
+                        ? 'grid-cols-1 max-w-[360px] xl:max-w-[390px]'
+                        : 'grid-cols-1 max-w-[580px] xl:max-w-[650px]'
                   }`}
                 >
                   {(viewMode === 'both' || viewMode === 'front') && (
-                    <div className="w-full space-y-2">
-                      <p className="text-[10px] font-bold uppercase tracking-widest text-[hsl(var(--text-tertiary))] text-center">
-                        Front Side
+                    <div
+                      className={`w-full space-y-2.5 ${
+                        orientation === 'portrait' ? 'max-w-[350px]' : 'max-w-[560px]'
+                      }`}
+                    >
+                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 text-center tracking-wide">
+                        Front <span aria-hidden="true">·</span> CR80 {orientation}
                       </p>
                       <StaffCr80IdCard
                         staff={previewStaff}
@@ -526,9 +528,13 @@ export function StaffIdCardModal({
                     </div>
                   )}
                   {(viewMode === 'both' || viewMode === 'back') && (
-                    <div className="w-full space-y-2">
-                      <p className="text-[10px] font-bold uppercase tracking-widest text-[hsl(var(--text-tertiary))] text-center">
-                        Back Side
+                    <div
+                      className={`w-full space-y-2.5 ${
+                        orientation === 'portrait' ? 'max-w-[350px]' : 'max-w-[560px]'
+                      }`}
+                    >
+                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 text-center tracking-wide">
+                        Back <span aria-hidden="true">·</span> CR80 {orientation}
                       </p>
                       <StaffCr80IdCard
                         staff={previewStaff}
@@ -540,11 +546,18 @@ export function StaffIdCardModal({
                     </div>
                   )}
                 </div>
+                <p className="mt-6 text-[11px] text-slate-600 dark:text-slate-400 text-center tabular-nums">
+                  {orientation === 'portrait' ? '53.98 × 85.6 mm' : '85.6 × 53.98 mm'}
+                  <span className="mx-1.5" aria-hidden="true">·</span>
+                  ISO/IEC 7810 ID-1 CR80
+                  <span className="mx-1.5" aria-hidden="true">·</span>
+                  300 DPI print-ready export
+                </p>
               </div>
             </div>
           ) : activeTab === 'design' ? (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              <div className="lg:col-span-6 space-y-4">
+            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_440px] xl:grid-cols-[minmax(0,1fr)_520px] gap-6 items-start">
+              <div className="space-y-4 min-w-0">
                 {/* Theme presets */}
                 <div className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-primary)/0.5)] p-4 space-y-3">
                   <div className="flex items-center justify-between">
@@ -771,25 +784,82 @@ export function StaffIdCardModal({
                 </div>
               </div>
 
-              <div className="lg:col-span-6 space-y-4">
-                <div className="flex items-center justify-between">
-                  <p className="text-xs font-bold text-[hsl(var(--text-secondary))]">Live Preview</p>
-                  <button
-                    type="button"
-                    onClick={() => setConfig(buildDefaultStaffIdCardConfig(school, config.academicYear))}
-                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-primary))] cursor-pointer"
-                  >
-                    <RotateCcw className="w-3 h-3" /> Reset Defaults
-                  </button>
+              {/* Sticky Live Studio Preview on Desktop */}
+              <div className="lg:sticky lg:top-0 space-y-3.5 rounded-2xl border border-[hsl(var(--border))] bg-slate-100/90 dark:bg-slate-900/75 p-4 sm:p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[hsl(var(--bg-primary))] border border-[hsl(var(--border))]">
+                    {(['front', 'back', 'both'] as const).map((v) => (
+                      <button
+                        key={v}
+                        type="button"
+                        onClick={() => setViewMode(v)}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-semibold capitalize whitespace-nowrap cursor-pointer ${
+                          viewMode === v
+                            ? 'bg-[hsl(var(--accent))] text-white'
+                            : 'text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))]'
+                        }`}
+                      >
+                        {v}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[hsl(var(--bg-primary))] border border-[hsl(var(--border))]">
+                      {(['landscape', 'portrait'] as const).map((o) => (
+                        <button
+                          key={o}
+                          type="button"
+                          onClick={() => setOrientation(o)}
+                          className={`px-2 py-1 rounded-md text-[11px] font-semibold capitalize whitespace-nowrap cursor-pointer ${
+                            orientation === o
+                              ? 'bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-primary))]'
+                              : 'text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-primary))]'
+                          }`}
+                        >
+                          {o}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setConfig(buildDefaultStaffIdCardConfig(school, config.academicYear))}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] whitespace-nowrap cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3" /> Reset
+                    </button>
+                  </div>
                 </div>
-                <StaffCr80IdCard staff={previewStaff} school={school} config={config} orientation={orientation} side="front" />
-                <StaffCr80IdCard staff={previewStaff} school={school} config={config} orientation={orientation} side="back" />
+
+                <div
+                  className={`grid gap-4 justify-items-center items-start ${
+                    viewMode === 'both' && orientation === 'portrait'
+                      ? 'grid-cols-1 sm:grid-cols-2'
+                      : 'grid-cols-1'
+                  }`}
+                >
+                  {(viewMode === 'both' || viewMode === 'front') && (
+                    <div className={`w-full ${orientation === 'portrait' ? 'max-w-[260px]' : 'max-w-[460px]'}`}>
+                      <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400 text-center mb-1.5">
+                        Front
+                      </p>
+                      <StaffCr80IdCard staff={previewStaff} school={school} config={config} orientation={orientation} side="front" />
+                    </div>
+                  )}
+                  {(viewMode === 'both' || viewMode === 'back') && (
+                    <div className={`w-full ${orientation === 'portrait' ? 'max-w-[260px]' : 'max-w-[460px]'}`}>
+                      <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400 text-center mb-1.5">
+                        Back
+                      </p>
+                      <StaffCr80IdCard staff={previewStaff} school={school} config={config} orientation={orientation} side="back" />
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           ) : (
-            <div className="space-y-5">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
               {/* Issue / Reissue Panel */}
-              <div className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-primary)/0.5)] p-5 space-y-4">
+              <div className="lg:col-span-5 rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-primary)/0.5)] p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-extrabold text-[hsl(var(--text-primary))] flex items-center gap-2">
@@ -835,7 +905,7 @@ export function StaffIdCardModal({
 
               {/* Revoke Confirmation */}
               {revokeTarget && (
-                <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 space-y-3">
+                <div className="lg:col-span-12 rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 space-y-3">
                   <p className="text-xs font-bold text-rose-300">
                     Revoke card <span className="font-mono">{revokeTarget.cardSerial}</span>? This immediately invalidates it on QR scans and campus gates.
                   </p>
@@ -871,7 +941,7 @@ export function StaffIdCardModal({
               )}
 
               {/* Issuance History */}
-              <div className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-primary)/0.5)] overflow-hidden">
+              <div className="lg:col-span-7 rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-primary)/0.5)] overflow-hidden">
                 <div className="px-4 py-3 border-b border-[hsl(var(--border))] flex items-center gap-2">
                   <History className="w-4 h-4 text-[hsl(var(--accent))]" />
                   <h3 className="text-xs font-extrabold uppercase tracking-wider text-[hsl(var(--text-primary))]">

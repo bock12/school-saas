@@ -146,4 +146,13 @@ test('Staff ID Card UI components, hub route, staff page buttons, and verify pag
   assert.ok(verifySrc.includes('verifyPublicStaffIdCard'));
   assert.ok(verifySrc.includes('type=staff'));
   assert.ok(verifySrc.includes('Staff Identity Verification'));
+
+  const containerWrappers = cardSrc.match(/className=\{cn\('w-full @container', className\)\}/g) || [];
+  assert.equal(containerWrappers.length, 4, 'All 4 StaffCr80IdCard views must wrap in outer @container');
+  assert.ok(
+    !/@container[^"']*rounded-\[[^"']*cqw/.test(cardSrc),
+    '@container must not share the same className as a cqw border-radius',
+  );
+  assert.ok(cardSrc.includes('rounded-[clamp(10px,4.5cqw,16px)]'));
+  assert.ok(cardSrc.includes('rounded-[clamp(10px,3.1cqw,16px)]'));
 });

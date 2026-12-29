@@ -14,6 +14,8 @@ import { StudentIdCardModal } from '../../_components/student-id-card-modal';
 import type { StudentIdCardConfig, StudentIdCardSchoolInfo } from '@/lib/types/student-id-card';
 import { CredentialsRevealModal, type CredentialCardItem } from '@/components/shared/credentials-reveal-modal';
 import type { StudentDisciplineSummaryData } from '@/lib/actions/discipline';
+import AvatarCropModal from '@/components/shared/AvatarCropModal';
+import { readProfileImageFileAsDataUrl } from '@/lib/utils/avatar-crop';
 
 interface StudentData {
   id: string;
@@ -133,21 +135,31 @@ export function StudentDetailClient({
     avatar: student.avatar_url || '',
   });
 
-  const handleAvatarFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const [cropSourceUrl, setCropSourceUrl] = useState<string | null>(null);
+  const [lastRawPhotoUrl, setLastRawPhotoUrl] = useState<string | null>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [savedAvatarOverride, setSavedAvatarOverride] = useState<string | null>(null);
+  const effectiveAvatarUrl = savedAvatarOverride ?? student.avatar_url;
+
+  const handleAvatarFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = ev => {
-      const dataUrl = ev.target?.result as string;
-      setAvatarPreview(dataUrl);
-      setFormData(prev => ({ ...prev, avatar: dataUrl }));
-    };
-    reader.readAsDataURL(file);
+    try {
+      setPhotoError(null);
+      const dataUrl = await readProfileImageFileAsDataUrl(file);
+      setLastRawPhotoUrl(dataUrl);
+      setCropSourceUrl(dataUrl);
+    } catch (err) {
+      setPhotoError(err instanceof Error ? err.message : 'Unable to read selected image.');
+    }
   };
 
   const handleEdit = () => setEditModalOpen(true);
 
   const handleUpdate = async () => {
+    setEditError(null);
     startTransition(async () => {
       const fd = new FormData();
       fd.append('tenant', tenant);
@@ -169,9 +181,11 @@ export function StudentDetailClient({
 
       const res = await updateStudent(fd);
       if (res.success) {
+        setSavedAvatarOverride(formData.avatar || '');
         setEditModalOpen(false);
         router.refresh();
       } else {
+        setEditError(res.error || 'Could not save student profile changes.');
         console.error(res.error);
       }
     });
@@ -300,8 +314,8 @@ export function StudentDetailClient({
       <div className="glass-card p-4 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4 sm:gap-6">
         <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
           <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-gradient-to-br from-pink-500/20 to-purple-500/20 border border-[hsl(var(--border))] flex items-center justify-center text-pink-400 text-xl sm:text-2xl font-bold flex-shrink-0 overflow-hidden">
-            {student.avatar_url ? (
-              <img src={student.avatar_url} alt={`${student.first_name} ${student.last_name}`} className="w-full h-full object-cover" />
+            {effectiveAvatarUrl ? (
+              <img src={effectiveAvatarUrl} alt={`${student.first_name} ${student.last_name}`} className="w-full h-full object-cover" />
             ) : (
               `${student.first_name[0]}${student.last_name[0]}`
             )}
@@ -875,6 +889,11 @@ export function StudentDetailClient({
 
             <div className="overflow-y-auto p-4 sm:p-5 flex-1">
               <form onSubmit={(e) => { e.preventDefault(); handleUpdate(); }} className="space-y-4">
+                {editError && (
+                  <div className="px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-500">
+                    {editError}
+                  </div>
+                )}
                 {/* Avatar Upload */}
                 <div>
                   <label className="text-xs text-[hsl(var(--text-tertiary))]">Profile Picture</label>
@@ -887,14 +906,28 @@ export function StudentDetailClient({
                       )}
                     </div>
                     <div className="flex-1 min-w-0 space-y-1.5">
-                      <input ref={avatarFileRef} type="file" accept="image/*" onChange={handleAvatarFile} className="hidden" />
-                      <button
-                        type="button"
-                        onClick={() => avatarFileRef.current?.click()}
-                        className="inline-flex items-center justify-center gap-2 min-h-[40px] px-3 py-1.5 rounded-lg border border-dashed border-[hsl(var(--border))] text-xs text-[hsl(var(--text-secondary))] hover:border-[hsl(var(--accent)/0.4)] transition-all"
-                      >
-                        <Upload className="w-3.5 h-3.5" /> Upload Photo
-                      </button>
+                      <input ref={avatarFileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={handleAvatarFile} className="hidden" />
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => avatarFileRef.current?.click()}
+                          className="inline-flex items-center justify-center gap-2 min-h-[40px] px-3 py-1.5 rounded-lg border border-dashed border-[hsl(var(--border))] text-xs text-[hsl(var(--text-secondary))] hover:border-[hsl(var(--accent)/0.4)] transition-all"
+                        >
+                          <Upload className="w-3.5 h-3.5" /> Upload Photo
+                        </button>
+                        {formData.avatar && (
+                          <button
+                            type="button"
+                            onClick={() => setCropSourceUrl(lastRawPhotoUrl || formData.avatar)}
+                            className="text-xs font-semibold text-[hsl(var(--accent))] hover:underline"
+                          >
+                            Adjust crop
+                          </button>
+                        )}
+                      </div>
+                      {photoError && (
+                        <p className="text-[11px] text-red-500">{photoError}</p>
+                      )}
                       {!formData.avatar && (
                         <input
                           type="url"
@@ -1111,7 +1144,7 @@ export function StudentDetailClient({
             guardian_relationship: student.guardian_relationship,
             address: student.address,
             blood_group: student.blood_group,
-            avatar_url: student.avatar_url,
+            avatar_url: effectiveAvatarUrl,
             admitted_at: student.admitted_at,
           }}
           orgName={schoolInfo?.name || tenant}
@@ -1133,6 +1166,17 @@ export function StudentDetailClient({
           onClose={() => setRevealedCredentials(null)}
         />
       )}
+      <AvatarCropModal
+        isOpen={Boolean(cropSourceUrl)}
+        imageSrc={cropSourceUrl}
+        onCancel={() => setCropSourceUrl(null)}
+        onApply={({ avatarDataUrl }) => {
+          setAvatarPreview(avatarDataUrl);
+          setFormData(prev => ({ ...prev, avatar: avatarDataUrl }));
+          setCropSourceUrl(null);
+        }}
+        title="Crop Student Profile Photo"
+      />
     </div>
   );
 }

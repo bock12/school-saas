@@ -716,4 +716,17 @@ describe('Senior Officer & Staff Official Signatures (Draw & Upload Onboarding)'
     assert.match(read('src/components/shared/student-id-card/cr80-export.ts'), /trimSignatureImageSource/);
     assert.match(read('src/components/shared/staff-id-card/staff-cr80-export.ts'), /trimSignatureImageSource/);
   });
+
+  test('StudentCr80IdCard separates @container wrapper from capped cqw corner radius across all views', () => {
+    const cr80 = read('src/components/shared/student-id-card/StudentCr80IdCard.tsx');
+    const containerWrappers = cr80.match(/className=\{cn\('w-full @container', className\)\}/g) || [];
+    assert.equal(containerWrappers.length, 4, 'All 4 StudentCr80IdCard views must wrap in outer @container');
+    assert.doesNotMatch(
+      cr80,
+      /@container[^"']*rounded-\[[^"']*cqw/,
+      '@container must not share the same className as a cqw border-radius',
+    );
+    assert.match(cr80, /rounded-\[clamp\(10px,4\.5cqw,16px\)\]/);
+    assert.match(cr80, /rounded-\[clamp\(10px,3\.1cqw,16px\)\]/);
+  });
 });

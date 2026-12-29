@@ -7,6 +7,8 @@ import {
 } from 'lucide-react';
 import { updateStaffProfile } from '@/app/actions/tenant';
 import { cn } from '@/lib/utils';
+import AvatarCropModal from '@/components/shared/AvatarCropModal';
+import { readProfileImageFileAsDataUrl } from '@/lib/utils/avatar-crop';
 
 interface School { id: string; name: string; slug: string; }
 
@@ -75,16 +77,21 @@ export function EditStaffModal({ staff, orgId, schools, onClose, onSuccess }: Ed
   const inputCls = 'w-full h-9 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] placeholder:text-[hsl(var(--text-tertiary))] focus:outline-none focus:border-[hsl(var(--accent))] transition-colors';
   const labelCls = 'block text-[10px] font-semibold text-[hsl(var(--text-secondary))] uppercase tracking-wider mb-1.5';
 
-  const handleAvatarFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const [cropSourceUrl, setCropSourceUrl] = useState<string | null>(null);
+  const [lastRawPhotoUrl, setLastRawPhotoUrl] = useState<string | null>(null);
+
+  const handleAvatarFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = ev => {
-      const dataUrl = ev.target?.result as string;
-      setAvatarPreview(dataUrl);
-      setAvatarUrl(dataUrl); // In production, upload to Supabase Storage and get the URL
-    };
-    reader.readAsDataURL(file);
+    try {
+      setError(null);
+      const dataUrl = await readProfileImageFileAsDataUrl(file);
+      setLastRawPhotoUrl(dataUrl);
+      setCropSourceUrl(dataUrl);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to read selected image.');
+    }
   };
 
   const handleSubmit = () => {
@@ -161,14 +168,25 @@ export function EditStaffModal({ staff, orgId, schools, onClose, onSuccess }: Ed
                   )}
                 </div>
                 <div className="flex-1 space-y-1.5">
-                  <input ref={avatarFileRef} type="file" accept="image/*" onChange={handleAvatarFile} className="hidden" />
-                  <button
-                    type="button"
-                    onClick={() => avatarFileRef.current?.click()}
-                    className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-dashed border-[hsl(var(--border))] text-xs text-[hsl(var(--text-secondary))] hover:border-[hsl(var(--accent)/0.4)] transition-all"
-                  >
-                    <Upload className="w-3.5 h-3.5" /> Change Photo
-                  </button>
+                  <input ref={avatarFileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={handleAvatarFile} className="hidden" />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => avatarFileRef.current?.click()}
+                      className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-dashed border-[hsl(var(--border))] text-xs text-[hsl(var(--text-secondary))] hover:border-[hsl(var(--accent)/0.4)] transition-all"
+                    >
+                      <Upload className="w-3.5 h-3.5" /> Change Photo
+                    </button>
+                    {avatarPreview && (
+                      <button
+                        type="button"
+                        onClick={() => setCropSourceUrl(lastRawPhotoUrl || avatarPreview)}
+                        className="text-xs font-semibold text-[hsl(var(--accent))] hover:underline"
+                      >
+                        Adjust crop
+                      </button>
+                    )}
+                  </div>
                   {!avatarPreview && (
                     <input type="url" value={avatarUrl} onChange={e => setAvatarUrl(e.target.value)}
                       placeholder="Or paste image URL…" className={cn(inputCls, 'text-xs')} />
@@ -278,6 +296,17 @@ export function EditStaffModal({ staff, orgId, schools, onClose, onSuccess }: Ed
           </div>
         )}
       </div>
+      <AvatarCropModal
+        isOpen={Boolean(cropSourceUrl)}
+        imageSrc={cropSourceUrl}
+        onCancel={() => setCropSourceUrl(null)}
+        onApply={({ avatarDataUrl }) => {
+          setAvatarPreview(avatarDataUrl);
+          setAvatarUrl(avatarDataUrl);
+          setCropSourceUrl(null);
+        }}
+        title="Crop Staff Profile Photo"
+      />
     </div>
   );
 }

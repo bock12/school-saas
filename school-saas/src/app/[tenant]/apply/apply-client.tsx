@@ -7,6 +7,8 @@ import {
   BookOpen, Building2, UserCheck, HelpCircle
 } from 'lucide-react';
 import { submitPublicApplication } from './actions';
+import AvatarCropModal from '@/components/shared/AvatarCropModal';
+import { readProfileImageFileAsDataUrl } from '@/lib/utils/avatar-crop';
 
 function compressFileToBase64(file: File): Promise<string> {
   return new Promise((resolve) => {
@@ -258,11 +260,21 @@ export function ApplyClient({ tenantSlug, schoolName, schoolLevels }: { tenantSl
     }
   };
 
+  const [cropSourceUrl, setCropSourceUrl] = useState<string | null>(null);
+  const [lastRawPhotoUrl, setLastRawPhotoUrl] = useState<string | null>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const dataUrl = await compressFileToBase64(file);
-      setFormData(prev => ({ ...prev, photo: dataUrl }));
+    e.target.value = '';
+    if (!file) return;
+    try {
+      setPhotoError(null);
+      const dataUrl = await readProfileImageFileAsDataUrl(file);
+      setLastRawPhotoUrl(dataUrl);
+      setCropSourceUrl(dataUrl);
+    } catch (err) {
+      setPhotoError(err instanceof Error ? err.message : 'Unable to read selected image.');
     }
   };
 
@@ -491,7 +503,7 @@ export function ApplyClient({ tenantSlug, schoolName, schoolLevels }: { tenantSl
             )}
             <input
               type="file"
-              accept="image/*"
+              accept="image/png,image/jpeg,image/webp,image/gif"
               onChange={handlePhotoUpload}
               className="absolute inset-0 opacity-0 cursor-pointer"
             />
@@ -499,8 +511,20 @@ export function ApplyClient({ tenantSlug, schoolName, schoolLevels }: { tenantSl
           <div className="text-center sm:text-left space-y-1">
             <h4 className="text-sm font-black text-[hsl(var(--text-primary))]">Applicant Passport Photograph</h4>
             <p className="text-xs text-[hsl(var(--text-tertiary))]">
-              Recent color passport photo with clear white background. (Max 2MB, PNG/JPG).
+              Recent color photo with clear background. PNG, JPG, WebP or GIF up to 8MB. Automatically cropped to passport ID format.
             </p>
+            {formData.photo && (
+              <button
+                type="button"
+                onClick={() => setCropSourceUrl(lastRawPhotoUrl || formData.photo)}
+                className="text-xs font-bold text-[hsl(var(--accent))] hover:underline"
+              >
+                Adjust crop &amp; position
+              </button>
+            )}
+            {photoError && (
+              <p className="text-xs text-red-500 font-medium">{photoError}</p>
+            )}
           </div>
         </div>
 
@@ -1040,6 +1064,16 @@ export function ApplyClient({ tenantSlug, schoolName, schoolLevels }: { tenantSl
           </button>
         </div>
       </form>
+      <AvatarCropModal
+        isOpen={Boolean(cropSourceUrl)}
+        imageSrc={cropSourceUrl}
+        onCancel={() => setCropSourceUrl(null)}
+        onApply={({ avatarDataUrl }) => {
+          setFormData(prev => ({ ...prev, photo: avatarDataUrl }));
+          setCropSourceUrl(null);
+        }}
+        title="Crop Applicant Profile Photo"
+      />
     </div>
   );
 }

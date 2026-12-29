@@ -8,6 +8,8 @@ import {
   ClipboardList, Shield, X,
 } from 'lucide-react';
 import { addStudent } from '../actions';
+import AvatarCropModal from '@/components/shared/AvatarCropModal';
+import { readProfileImageFileAsDataUrl } from '@/lib/utils/avatar-crop';
 
 const inputCls = 'w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] placeholder:text-[hsl(var(--text-tertiary))] focus:outline-none focus:border-[hsl(var(--accent))] transition-colors';
 const selectCls = 'w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-secondary))] focus:outline-none focus:border-[hsl(var(--accent))] transition-colors';
@@ -64,12 +66,20 @@ export function DirectAdmissionsClient({
     section_id: '',
   });
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const [cropSourceUrl, setCropSourceUrl] = useState<string | null>(null);
+  const [lastRawPhotoUrl, setLastRawPhotoUrl] = useState<string | null>(null);
+
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => setAvatarUrl(reader.result as string);
-      reader.readAsDataURL(file);
+    e.target.value = '';
+    if (!file) return;
+    try {
+      setFormError(null);
+      const dataUrl = await readProfileImageFileAsDataUrl(file);
+      setLastRawPhotoUrl(dataUrl);
+      setCropSourceUrl(dataUrl);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Unable to read selected image.');
     }
   };
 
@@ -203,11 +213,20 @@ export function DirectAdmissionsClient({
                   {avatarUrl ? <img src={avatarUrl} alt="Preview" className="w-full h-full object-cover" /> : (
                     <><Camera className="w-6 h-6 text-[hsl(var(--text-tertiary))]" /><span className="text-[9px] text-[hsl(var(--text-tertiary))] mt-0.5">Photo</span></>
                   )}
-                  <input type="file" accept="image/*" onChange={handlePhotoUpload} className="absolute inset-0 opacity-0 cursor-pointer" />
+                  <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={handlePhotoUpload} className="absolute inset-0 opacity-0 cursor-pointer" />
                 </div>
                 <div>
                   <p className="text-xs font-bold text-[hsl(var(--text-primary))]">Upload Student Photo</p>
-                  <p className="text-[10px] text-[hsl(var(--text-tertiary))] mt-0.5">PNG, JPG or JPEG. Max 2MB.</p>
+                  <p className="text-[10px] text-[hsl(var(--text-tertiary))] mt-0.5">PNG, JPG, WebP or GIF. Max 8MB. Auto-framed for ID cards.</p>
+                  {avatarUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setCropSourceUrl(lastRawPhotoUrl || avatarUrl)}
+                      className="mt-1 text-[11px] font-semibold text-[hsl(var(--accent))] hover:underline"
+                    >
+                      Adjust crop &amp; position
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -461,6 +480,16 @@ export function DirectAdmissionsClient({
           </div>
         </div>
       </div>
+      <AvatarCropModal
+        isOpen={Boolean(cropSourceUrl)}
+        imageSrc={cropSourceUrl}
+        onCancel={() => setCropSourceUrl(null)}
+        onApply={({ avatarDataUrl }) => {
+          setAvatarUrl(avatarDataUrl);
+          setCropSourceUrl(null);
+        }}
+        title="Crop Student Profile Photo"
+      />
     </div>
   );
 }

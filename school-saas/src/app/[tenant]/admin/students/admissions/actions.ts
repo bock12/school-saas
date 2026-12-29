@@ -2,6 +2,7 @@
 
 import { randomInt } from 'node:crypto';
 import { revalidatePath } from 'next/cache';
+import { sanitizeProfileAvatarUrl } from '@/lib/utils/avatar-crop';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { authorizeServerAction } from '@/lib/auth/server-action-guard';
 import type { CanonicalPermission } from '@/lib/auth/permissions-registry';
@@ -281,7 +282,7 @@ export async function createApplicant(formData: FormData) {
       parent_phone: sanitizeText(formData.get('parent_phone'), 40),
       parent_email: sanitizeText(formData.get('parent_email'), 180),
       parent_relation: sanitizeText(formData.get('parent_relation'), 60),
-      avatar_url: sanitizeText(formData.get('avatar_url'), 2000) || null,
+      avatar_url: sanitizeProfileAvatarUrl(formData.get('avatar_url')),
       stage: 'Application',
       status: 'active',
       source: 'admin',

@@ -12,6 +12,8 @@ import { addStudent, updateStudent, deleteStudent, toggleStudentActive, generate
 import { StudentIdCardModal } from './student-id-card-modal';
 import type { StudentIdCardConfig, StudentIdCardSchoolInfo } from '@/lib/types/student-id-card';
 import { CredentialsRevealModal, type CredentialCardItem } from '@/components/shared/credentials-reveal-modal';
+import AvatarCropModal from '@/components/shared/AvatarCropModal';
+import { readProfileImageFileAsDataUrl } from '@/lib/utils/avatar-crop';
 
 interface Student {
   id: string;
@@ -105,12 +107,22 @@ export function MergedStudentsClient({
     medical_notes: '',
   });
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const [cropSourceUrl, setCropSourceUrl] = useState<string | null>(null);
+  const [lastRawPhotoUrl, setLastRawPhotoUrl] = useState<string | null>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    const reader = new FileReader();
-    reader.onloadend = () => setAvatarUrl(reader.result as string);
-    reader.readAsDataURL(file);
+    try {
+      setPhotoError(null);
+      const dataUrl = await readProfileImageFileAsDataUrl(file);
+      setLastRawPhotoUrl(dataUrl);
+      setCropSourceUrl(dataUrl);
+    } catch (err) {
+      setPhotoError(err instanceof Error ? err.message : 'Unable to read selected image.');
+    }
   };
 
   const availableSections = classOptions.find(c => c.id === selectedClassId)?.sections || [];
@@ -810,11 +822,23 @@ export function MergedStudentsClient({
                 <div className="flex items-center gap-4 p-3 rounded-xl bg-[hsl(var(--bg-tertiary)/0.5)] border border-[hsl(var(--border))]">
                   <div className="relative w-16 h-16 rounded-full bg-[hsl(var(--bg-tertiary))] border-2 border-dashed border-[hsl(var(--border))] flex flex-col items-center justify-center overflow-hidden flex-shrink-0">
                     {avatarUrl ? <img src={avatarUrl} alt="Preview" className="w-full h-full object-cover" /> : <Camera className="w-5 h-5 text-[hsl(var(--text-tertiary))]" />}
-                    <input type="file" accept="image/*" onChange={handlePhotoUpload} className="absolute inset-0 opacity-0 cursor-pointer" />
+                    <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={handlePhotoUpload} className="absolute inset-0 opacity-0 cursor-pointer" />
                   </div>
                   <div>
                     <p className="text-xs font-bold text-[hsl(var(--text-primary))]">Upload Photo (optional)</p>
-                    <p className="text-[10px] text-[hsl(var(--text-tertiary))] mt-0.5">PNG, JPG. Max 2MB.</p>
+                    <p className="text-[10px] text-[hsl(var(--text-tertiary))] mt-0.5">PNG, JPG, WebP or GIF. Max 8MB. Auto-framed for ID cards.</p>
+                    {avatarUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setCropSourceUrl(lastRawPhotoUrl || avatarUrl)}
+                        className="mt-1 text-[11px] font-semibold text-[hsl(var(--accent))] hover:underline"
+                      >
+                        Adjust crop &amp; position
+                      </button>
+                    )}
+                    {photoError && (
+                      <p className="mt-1 text-[11px] text-red-500">{photoError}</p>
+                    )}
                   </div>
                 </div>
 
@@ -1114,6 +1138,16 @@ export function MergedStudentsClient({
           onClose={() => setRevealedCredentials(null)}
         />
       )}
+      <AvatarCropModal
+        isOpen={Boolean(cropSourceUrl)}
+        imageSrc={cropSourceUrl}
+        onCancel={() => setCropSourceUrl(null)}
+        onApply={({ avatarDataUrl }) => {
+          setAvatarUrl(avatarDataUrl);
+          setCropSourceUrl(null);
+        }}
+        title="Crop Student Profile Photo"
+      />
     </>
   );
 }

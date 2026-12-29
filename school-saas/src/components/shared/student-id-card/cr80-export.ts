@@ -9,6 +9,7 @@ import {
 } from '@/lib/types/student-id-card';
 import { sanitizeSignatureDataUrl } from '@/lib/types/officer-signatures';
 import { trimSignatureImageSource } from '@/lib/utils/signature-image';
+import { computeCoverSourceRect } from '@/lib/utils/avatar-crop';
 import { buildQrMatrix, buildStudentVerifyUrl, encodeCode39Bars } from './id-card-codes';
 import { hexToRgba, resolveIdCardTheme, type ResolvedIdCardTheme } from './id-card-theme';
 
@@ -73,20 +74,9 @@ function drawCoverImage(
   y: number,
   w: number,
   h: number,
+  verticalAlign: number = 0.15,
 ): void {
-  const imgRatio = img.width / (img.height || 1);
-  const boxRatio = w / (h || 1);
-  let sx = 0;
-  let sy = 0;
-  let sw = img.width;
-  let sh = img.height;
-  if (imgRatio > boxRatio) {
-    sw = img.height * boxRatio;
-    sx = (img.width - sw) / 2;
-  } else {
-    sh = img.width / boxRatio;
-    sy = Math.min((img.height - sh) * 0.15, img.height - sh); // bias toward head/top
-  }
+  const { sx, sy, sw, sh } = computeCoverSourceRect(img.width, img.height, w, h, verticalAlign);
   ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
 }
 

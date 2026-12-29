@@ -125,14 +125,12 @@ export function StaffCr80IdCard({
      ===================================================================== */
   if (orientation === 'portrait' && side === 'front') {
     return (
-      <div
-        className={cn(
-          'relative w-full @container aspect-[53.98/85.6] rounded-[4.8cqw] overflow-hidden bg-[#FCFCFD] text-[#0F172A] ring-1 ring-slate-900/12 select-none',
-          className,
-        )}
-        style={{ boxShadow: `0 14px 34px ${theme.shadowRgba}` }}
-        data-staff-cr80-card="portrait-front"
-      >
+      <div className={cn('w-full @container', className)}>
+        <div
+          className="relative w-full aspect-[53.98/85.6] rounded-[clamp(10px,4.5cqw,16px)] overflow-hidden bg-[#FCFCFD] text-[#0F172A] ring-1 ring-slate-900/12 select-none"
+          style={{ boxShadow: `0 14px 34px ${theme.shadowRgba}` }}
+          data-staff-cr80-card="portrait-front"
+        >
         <svg
           viewBox="0 0 540 430"
           preserveAspectRatio="none"
@@ -330,6 +328,7 @@ export function StaffCr80IdCard({
             {verifiedFooterText}
           </p>
         </div>
+        </div>
       </div>
     );
   }
@@ -339,14 +338,12 @@ export function StaffCr80IdCard({
      ===================================================================== */
   if (orientation === 'portrait' && side === 'back') {
     return (
-      <div
-        className={cn(
-          'relative w-full @container aspect-[53.98/85.6] rounded-[4.8cqw] overflow-hidden bg-[#FCFCFD] text-[#0F172A] ring-1 ring-slate-900/12 select-none flex flex-col',
-          className,
-        )}
-        style={{ boxShadow: `0 14px 34px ${theme.shadowRgba}` }}
-        data-staff-cr80-card="portrait-back"
-      >
+      <div className={cn('w-full @container', className)}>
+        <div
+          className="relative w-full aspect-[53.98/85.6] rounded-[clamp(10px,4.5cqw,16px)] overflow-hidden bg-[#FCFCFD] text-[#0F172A] ring-1 ring-slate-900/12 select-none flex flex-col"
+          style={{ boxShadow: `0 14px 34px ${theme.shadowRgba}` }}
+          data-staff-cr80-card="portrait-back"
+        >
         <div className="relative h-[10.5%] bg-[#FFFFFF] shrink-0">
           {config.showLanyardSlot && (
             <div
@@ -486,6 +483,7 @@ export function StaffCr80IdCard({
             FOUNDED {config.foundedYear} • {config.motto.toUpperCase()}
           </p>
         </div>
+        </div>
       </div>
     );
   }
@@ -495,14 +493,12 @@ export function StaffCr80IdCard({
      ===================================================================== */
   if (orientation === 'landscape' && side === 'front') {
     return (
-      <div
-        className={cn(
-          'relative w-full @container aspect-[85.6/53.98] rounded-[3.2cqw] overflow-hidden bg-[#FCFCFD] text-[#0F172A] ring-1 ring-slate-900/12 select-none',
-          className,
-        )}
-        style={{ boxShadow: `0 14px 34px ${theme.shadowRgba}` }}
-        data-staff-cr80-card="landscape-front"
-      >
+      <div className={cn('w-full @container', className)}>
+        <div
+          className="relative w-full aspect-[85.6/53.98] rounded-[clamp(10px,3.1cqw,16px)] overflow-hidden bg-[#FCFCFD] text-[#0F172A] ring-1 ring-slate-900/12 select-none"
+          style={{ boxShadow: `0 14px 34px ${theme.shadowRgba}` }}
+          data-staff-cr80-card="landscape-front"
+        >
         <svg
           viewBox="0 0 856 215"
           preserveAspectRatio="none"
@@ -702,6 +698,7 @@ export function StaffCr80IdCard({
             className="w-full h-full drop-shadow-sm"
           />
         </div>
+        </div>
       </div>
     );
   }
@@ -710,14 +707,12 @@ export function StaffCr80IdCard({
      4. LANDSCAPE BACK — CR80 (85.6 × 53.98 mm)
      ===================================================================== */
   return (
-    <div
-      className={cn(
-        'relative w-full @container aspect-[85.6/53.98] rounded-[3.2cqw] overflow-hidden bg-[#FCFCFD] text-[#0F172A] ring-1 ring-slate-900/12 select-none flex flex-col',
-        className,
-      )}
-      style={{ boxShadow: `0 14px 34px ${theme.shadowRgba}` }}
-      data-staff-cr80-card="landscape-back"
-    >
+    <div className={cn('w-full @container', className)}>
+      <div
+        className="relative w-full aspect-[85.6/53.98] rounded-[clamp(10px,3.1cqw,16px)] overflow-hidden bg-[#FCFCFD] text-[#0F172A] ring-1 ring-slate-900/12 select-none flex flex-col"
+        style={{ boxShadow: `0 14px 34px ${theme.shadowRgba}` }}
+        data-staff-cr80-card="landscape-back"
+      >
       <div className="relative h-[13.5%] bg-[#FFFFFF] shrink-0">
         {config.showLanyardSlot && (
           <div
@@ -848,6 +843,7 @@ export function StaffCr80IdCard({
         <p className="font-extrabold uppercase tracking-[0.04em] text-[1.95cqw] truncate leading-none">
           {schoolNameUpper} • {locationUpper} • FOUNDED {config.foundedYear}
         </p>
+      </div>
       </div>
     </div>
   );

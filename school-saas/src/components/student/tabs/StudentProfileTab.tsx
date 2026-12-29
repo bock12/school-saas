@@ -996,19 +996,21 @@ export function StudentProfileTab({
               </div>
             )}
 
-            <div
-              className={cn(
-                'mt-4 mx-auto w-full',
-                activeOrientation === 'portrait' ? 'max-w-[270px]' : 'max-w-[420px]',
-              )}
-            >
-              <StudentCr80IdCard
-                student={idCardStudent}
-                school={idCardSchool}
-                config={activeIdCardConfig}
-                orientation={activeOrientation}
-                side={idCardSide}
-              />
+            <div className="mt-4 rounded-xl bg-slate-100/90 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 flex items-center justify-center">
+              <div
+                className={cn(
+                  'mx-auto w-full',
+                  activeOrientation === 'portrait' ? 'max-w-[290px] xl:max-w-[305px]' : 'max-w-[460px]',
+                )}
+              >
+                <StudentCr80IdCard
+                  student={idCardStudent}
+                  school={idCardSchool}
+                  config={activeIdCardConfig}
+                  orientation={activeOrientation}
+                  side={idCardSide}
+                />
+              </div>
             </div>
 
             <div className="mt-4 grid grid-cols-2 gap-2">

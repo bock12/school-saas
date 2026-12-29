@@ -279,19 +279,19 @@ export function StaffIdCardsClient({ tenantSlug }: StaffIdCardsClientProps) {
       ) : (
         <div className="space-y-4">
           {/* Summary Stats */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
             {[
-              { label: 'Total Staff', value: staff.length, icon: Users, tone: 'text-blue-400' },
-              { label: 'Active Cards', value: activeCardsCount, icon: ShieldCheck, tone: 'text-emerald-400' },
-              { label: 'Unissued Cards', value: Math.max(0, staff.length - Object.keys(summaries).length), icon: CreditCard, tone: 'text-amber-400' },
-              { label: 'Revoked Badges', value: stats.revokedCards, icon: ShieldAlert, tone: 'text-rose-400' },
+              { label: 'Total Staff', value: staff.length, icon: Users, tone: 'text-blue-500 dark:text-blue-400' },
+              { label: 'Active Cards', value: activeCardsCount, icon: ShieldCheck, tone: 'text-emerald-600 dark:text-emerald-400' },
+              { label: 'Unissued Cards', value: Math.max(0, staff.length - Object.keys(summaries).length), icon: CreditCard, tone: 'text-amber-600 dark:text-amber-400' },
+              { label: 'Revoked Badges', value: stats.revokedCards, icon: ShieldAlert, tone: 'text-rose-600 dark:text-rose-400' },
             ].map((item) => (
-              <div key={item.label} className="glass-card p-4 rounded-2xl border border-[hsl(var(--border))] flex items-center justify-between">
-                <div>
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-[hsl(var(--text-tertiary))]">{item.label}</p>
-                  <p className="text-2xl font-black text-[hsl(var(--text-primary))] mt-1">{item.value}</p>
+              <div key={item.label} className="glass-card px-5 py-4 rounded-2xl border border-[hsl(var(--border))] flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-[hsl(var(--text-secondary))]">{item.label}</p>
+                  <p className="text-2xl font-bold text-[hsl(var(--text-primary))] mt-1 tabular-nums">{item.value}</p>
                 </div>
-                <item.icon className={`w-6 h-6 ${item.tone}`} />
+                <item.icon className={`w-5 h-5 shrink-0 ${item.tone}`} />
               </div>
             ))}
           </div>
@@ -330,26 +330,28 @@ export function StaffIdCardsClient({ tenantSlug }: StaffIdCardsClientProps) {
               </select>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 shrink-0">
               <button
                 type="button"
                 disabled={selectedEntries.length === 0 || bulkIssuing}
                 onClick={() => void handleBulkIssue()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {bulkIssuing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-                Bulk Issue ({selectedEntries.length})
+                <span className="tabular-nums">Bulk Issue ({selectedEntries.length})</span>
               </button>
               <button
                 type="button"
                 disabled={exportingBulk || filteredStaff.length === 0}
                 onClick={() => void handleExportBulkPdf()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[hsl(var(--accent))] hover:opacity-90 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[hsl(var(--accent))] hover:opacity-90 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {exportingBulk ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
-                {exportProgress
-                  ? `Rendering ${exportProgress.done}/${exportProgress.total}...`
-                  : `Export A4 Sheet (${selectedEntries.length > 0 ? selectedEntries.length : filteredStaff.length})`}
+                <span className="tabular-nums">
+                  {exportProgress
+                    ? `Rendering ${exportProgress.done}/${exportProgress.total}...`
+                    : `Export A4 Sheet (${selectedEntries.length > 0 ? selectedEntries.length : filteredStaff.length})`}
+                </span>
               </button>
             </div>
           </div>
@@ -423,12 +425,12 @@ export function StaffIdCardsClient({ tenantSlug }: StaffIdCardsClientProps) {
                               </div>
                             </div>
                           </td>
-                          <td className="px-4 py-3 whitespace-nowrap">
+                          <td className="px-4 py-3 whitespace-nowrap text-xs">
                             <span
-                              className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                              className={`font-medium ${
                                 emp.category === 'teaching'
-                                  ? 'bg-blue-500/15 text-blue-400'
-                                  : 'bg-teal-500/15 text-teal-400'
+                                  ? 'text-blue-600 dark:text-blue-400'
+                                  : 'text-teal-600 dark:text-teal-400'
                               }`}
                             >
                               {emp.category === 'teaching' ? 'Teaching' : 'Support'}
@@ -436,36 +438,38 @@ export function StaffIdCardsClient({ tenantSlug }: StaffIdCardsClientProps) {
                           </td>
                           <td className="px-4 py-3 whitespace-nowrap text-xs">
                             <p className="font-semibold text-[hsl(var(--text-primary))]">{emp.position}</p>
-                            <p className="text-[10px] text-[hsl(var(--text-tertiary))]">{emp.department}</p>
+                            <p className="text-[11px] text-[hsl(var(--text-tertiary))]">{emp.department}</p>
                           </td>
-                          <td className="px-4 py-3 whitespace-nowrap font-mono text-xs text-[hsl(var(--text-secondary))]">
+                          <td className="px-4 py-3 whitespace-nowrap font-mono tabular-nums text-xs text-[hsl(var(--text-secondary))]">
                             {emp.employeeId}
                           </td>
                           <td className="px-4 py-3 whitespace-nowrap text-xs">
                             {sum ? (
-                              <div className="space-y-0.5">
-                                <span
-                                  className={`inline-block text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                              <div className="space-y-0.5 tabular-nums">
+                                <p
+                                  className={`font-semibold capitalize ${
                                     sum.effectiveStatus === 'active'
-                                      ? 'bg-emerald-500/15 text-emerald-400'
+                                      ? 'text-emerald-600 dark:text-emerald-400'
                                       : sum.effectiveStatus === 'revoked'
-                                        ? 'bg-rose-500/15 text-rose-400'
-                                        : 'bg-amber-500/15 text-amber-400'
+                                        ? 'text-rose-600 dark:text-rose-400'
+                                        : 'text-amber-600 dark:text-amber-400'
                                   }`}
                                 >
-                                  {sum.effectiveStatus} · v{sum.cardVersion}
-                                </span>
-                                <p className="text-[10px] font-mono text-[hsl(var(--text-tertiary))]">{sum.cardSerial}</p>
+                                  {sum.effectiveStatus}
+                                  <span className="mx-1 text-[hsl(var(--text-tertiary))]" aria-hidden="true">·</span>
+                                  v{sum.cardVersion}
+                                </p>
+                                <p className="text-[11px] font-mono text-[hsl(var(--text-tertiary))]">{sum.cardSerial}</p>
                               </div>
                             ) : (
-                              <span className="text-[10px] font-semibold text-[hsl(var(--text-tertiary))]">Unissued</span>
+                              <span className="text-[11px] text-[hsl(var(--text-tertiary))]">Unissued</span>
                             )}
                           </td>
                           <td className="px-4 py-3 whitespace-nowrap">
                             <button
                               type="button"
                               onClick={() => setModalEntry(emp)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[hsl(var(--accent)/0.12)] hover:bg-[hsl(var(--accent))] text-[hsl(var(--accent))] hover:text-white text-xs font-bold transition-colors cursor-pointer"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] hover:bg-[hsl(var(--accent))] text-[hsl(var(--text-primary))] hover:text-white text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer"
                             >
                               <CreditCard className="w-3.5 h-3.5" />
                               ID Card

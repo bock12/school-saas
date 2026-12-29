@@ -12,6 +12,7 @@ import {
   type SignatureCaptureMethod,
 } from '@/lib/types/officer-signatures';
 import { buildTenantAuthCallbackUrl } from '@/lib/tenant-url';
+import { sanitizeProfileAvatarUrl } from '@/lib/utils/avatar-crop';
 import {
   generateSecureTempPassword,
   isValidEmailFormat,
@@ -643,6 +644,88 @@ export async function provisionSchoolUserAccount(
     return {
       success: false,
       error: err instanceof Error ? err.message : 'Failed to provision user account.',
+    };
+  }
+}
+
+export async function updateMyProfile(input: {
+  fullName?: string;
+  phone?: string | null;
+  avatarUrl?: string | null;
+  tenantSlug?: string;
+}): Promise<{ success: boolean; error?: string; avatarUrl?: string | null }> {
+  try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
+
+    if (authError || !user) {
+      return { success: false, error: 'You must be signed in to update your profile.' };
+    }
+
+    const updates: Record<string, unknown> = {
+      updated_at: new Date().toISOString(),
+    };
+
+    if (input.fullName !== undefined) {
+      const cleanName = input.fullName.trim().slice(0, 160);
+      if (cleanName) updates.full_name = cleanName;
+    }
+
+    if (input.phone !== undefined) {
+      updates.phone = input.phone ? input.phone.trim().slice(0, 40) : null;
+    }
+
+    let safeAvatar: string | null | undefined = undefined;
+    if (input.avatarUrl !== undefined) {
+      if (!input.avatarUrl) {
+        safeAvatar = null;
+      } else {
+        const validated = sanitizeProfileAvatarUrl(input.avatarUrl);
+        if (!validated) {
+          return {
+            success: false,
+            error: 'Invalid profile image. Please upload a PNG, JPEG, WebP, or GIF photo.',
+          };
+        }
+        safeAvatar = validated;
+      }
+      updates.avatar_url = safeAvatar;
+    }
+
+    const admin = createAdminClient();
+    const { error: updateError } = await admin
+      .from('profiles')
+      .update(updates)
+      .eq('id', user.id);
+
+    if (updateError) {
+      return { success: false, error: updateError.message };
+    }
+
+    // Only sync lightweight name into auth metadata (never base64 avatar data URLs).
+    if (typeof updates.full_name === 'string') {
+      await admin.auth.admin.updateUserById(user.id, {
+        user_metadata: {
+          ...(user.user_metadata || {}),
+          full_name: updates.full_name,
+        },
+      });
+    }
+
+    if (input.tenantSlug) {
+      revalidatePath(`/${input.tenantSlug}/admin/settings`);
+      revalidatePath(`/${input.tenantSlug}/admin/org-staff`);
+      revalidatePath(`/${input.tenantSlug}/admin/staff/id-cards`);
+    }
+
+    return { success: true, avatarUrl: safeAvatar };
+  } catch (err) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to update your profile.',
     };
   }
 }
