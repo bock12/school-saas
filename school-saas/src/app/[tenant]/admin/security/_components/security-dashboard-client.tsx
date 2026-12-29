@@ -479,9 +479,16 @@ export function SecurityDashboardClient({
         }
       } else {
         if (action === 'reissued') {
+          if (!incident.staffSource) {
+            setNotice({
+              type: 'err',
+              text: 'Cannot reissue this card because its staff record source is missing. Refresh the security workspace and try again.',
+            });
+            return;
+          }
           const issued = await issueStaffIdCardAction(tenant, {
             staffRecordId: incident.personId,
-            staffSource: incident.staffSource || 'staff_records',
+            staffSource: incident.staffSource,
             employeeId: incident.identifier,
             notes: `Replacement issued after ${incident.incidentType.replace(/_/g, ' ')}`,
           });
