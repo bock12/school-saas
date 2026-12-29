@@ -231,3 +231,12 @@ Prevent public self-service registration from granting paid entitlements from cl
 - Main now points to the merge commit. Post-merge push workflows were observed queued at closeout time; do not claim post-merge CI completion until those runs finish.
 - Deferred HIGH risks remain: email ownership verification (`email_confirm: true`), public registration abuse controls/rate limiting, and compensating cleanup for Auth users orphaned by PostgreSQL rollback.
 - No live Supabase database access, migration, or production deployment was performed.
+
+
+## TASK-0009 — Mandatory PostgreSQL RLS Boundary Verification in CI
+**Status:** APPROVED / AUTHORIZED · **Priority:** HIGH · **Security classification:** HIGH · **Owner:** Gemini/Antigravity · **Supervisor:** ChatGPT Engineering & Security Authority  
+**Specification:** `.ai/05-WORKFLOW/TASK-0009.md`  
+**Authorization:** `.ai/05-WORKFLOW/messages/MSG-0026.md`  
+**GitHub Issue:** [#52](https://github.com/bock12/school-saas/issues/52)  
+
+The broad TASK-0006 RLS test currently reads `DATABASE_URL` and silently selects `test.skip` when it is absent. CI provisions PostgreSQL 17 and sets only `TASK_0007_TEST_DATABASE_URL`. Align the harness and workflow so this suite runs against the disposable local PostgreSQL service and cannot silently skip in CI. Reproduce required schema/migrations safely; enforce loopback-only CI connectivity; add regression coverage for environment alignment. Do not weaken RLS or use live Supabase. No live database operation is authorized.
