@@ -199,6 +199,11 @@ function createMockTransport(config: {
           return { data: null, error: new Error(`Unknown table ${table}`) };
         },
         async maybeSingle() {
+          if (table === 'profiles') {
+            if (!profile) return { data: null, error: null };
+            const match = filters.every((f) => f.op === 'eq' && (profile as any)[f.col] === f.val);
+            return { data: match ? profile : null, error: null };
+          }
           if (table === 'tenants') {
             const match = tenants.find((t) => {
               return filters.every((f) => f.op === 'eq' && (t as any)[f.col] === f.val);
@@ -787,6 +792,7 @@ test('SEC-20: Dashboard returns 500 DATABASE_ERROR when a database query fails (
   const transport = createMockTransport({
     user: USER_EXAM_OFFICER_A,
     profile: PROFILE_EXAM_OFFICER_A,
+    ...EXAM_OFFICER_AUTH_FIXTURES,
     simulateQueryError: new Error('Postgres connection timeout'),
   });
   setTestClientOverride(transport.userClient, transport.adminClientFactory);
