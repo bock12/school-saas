@@ -51,9 +51,9 @@ const calendarHardeningMigration = fs.readFileSync(path.join(appRoot, 'supabase/
 
 test('TASK-0009: calendar migrations use tenant-scoped profiles instead of nonexistent legacy role tables', () => {
   for (const migration of [calendarPolicyMigration, calendarHardeningMigration]) {
-    assert.doesNotMatch(migration, /public\\.user_roles|public\\.roles\\b/);
-    assert.match(migration, /p\\.tenant_id = public\\.academic_calendar_events\\.tenant_id/);
-    assert.match(migration, /p\\.role::text/);
+    assert.doesNotMatch(migration, /public\.user_roles|public\.roles\b/);
+    assert.match(migration, /p\.tenant_id = public\.academic_calendar_events\.tenant_id/);
+    assert.match(migration, /p\.role::text/);
   }
 });
 
@@ -75,7 +75,7 @@ test('TASK-0009: exam malpractice subject index has a corresponding idempotent c
 });
 
 test('TASK-0009: exam fields migration does not recreate or weaken privileged exam-data RLS policies', () => {
-  assert.equal(/CREATE POLICY[\\s\\S]*?ON public\.exam_(?:results_approval|malpractices)/i.test(examFieldsMigration), false);
+  assert.equal(/CREATE POLICY[\s\S]*?ON public\.exam_(?:results_approval|malpractices)/i.test(examFieldsMigration), false);
   for (const table of ['exam_results_approval', 'exam_malpractices']) {
     assert.match(examSecurityMigration, new RegExp('CREATE POLICY "Privileged roles view ' + table + '"'));
     assert.match(examSecurityMigration, new RegExp('public\\.is_school_admin\\(\\) OR public\\.is_org_admin\\(\\) OR public\\.is_super_admin\\(\\)'));
