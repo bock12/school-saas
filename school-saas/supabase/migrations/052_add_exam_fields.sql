@@ -38,6 +38,7 @@ ALTER TABLE public.exam_results_approval ADD COLUMN IF NOT EXISTS principal_appr
 
 -- Add columns to exam_malpractices if they don't exist
 ALTER TABLE public.exam_malpractices ADD COLUMN IF NOT EXISTS student_id TEXT;
+ALTER TABLE public.exam_malpractices ADD COLUMN IF NOT EXISTS subject_id TEXT;
 ALTER TABLE public.exam_malpractices ADD COLUMN IF NOT EXISTS exam_schedule_id UUID;
 ALTER TABLE public.exam_malpractices ADD COLUMN IF NOT EXISTS class_name TEXT;
 ALTER TABLE public.exam_malpractices ADD COLUMN IF NOT EXISTS resolution TEXT;
