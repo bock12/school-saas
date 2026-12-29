@@ -6,14 +6,20 @@ authority:
   coding_assistant: copilot
 source_of_truth: github
 engineering_memory: .ai/
-active_task:
+previous_active_task:
   id: TASK-0007-PHASE-3D-COHORT-2
   parent_task: TASK-0007
   status: COMPLETED
   title: "Phase 3D Cohort 3D-2: post-merge authorization verification (Issue #31)"
   branch: security/task-0007-issue-31-behavioral-verification
+active_task:
+  id: TASK-0008
+  parent_task: PUBLIC-REGISTRATION-SECURITY
+  status: ACTIVE
+  title: "Public tenant registration entitlement enforcement"
+  branch: fix/public-registration-entitlement-enforcement
+  github_issue: 49
   target_migration: null
-  canonical_permissions: 70
 last_completed_task:
   id: TASK-0007-PHASE-3D-COHORT-2
   status: MERGED_AND_POST_MERGE_VERIFIED
@@ -27,11 +33,11 @@ previous_completed_task:
   pr_number: 19
   branch: ai-eos/task-0007-phase-3c-cohort-4-enrollment-rpc
 last_instruction:
-  id: MSG-0024
+  id: MSG-0025
   from: chatgpt
-  to: gemini
+  to: engineering
   type: AUTHORIZED_TASK
-  task_id: TASK-0007-PHASE-3D-COHORT-2
+  task_id: TASK-0008
   status: ACTIVE
 last_response:
   id: MSG-0022
