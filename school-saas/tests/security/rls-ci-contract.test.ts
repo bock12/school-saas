@@ -23,10 +23,10 @@ test('TASK-0009: CI provisions PostgreSQL 17 and applies repository migrations b
 });
 
 test('TASK-0009: calendar database tests use an isolated disposable database', () => {
-  assert.match(calendarRlsTest, /process\\.env\\.CALENDAR_TEST_DATABASE_URL/);
-  assert.match(calendarIntegrityTest, /process\\.env\\.CALENDAR_TEST_DATABASE_URL/);
-  assert.doesNotMatch(calendarRlsTest, /process\\.env\\.TASK_0007_TEST_DATABASE_URL/);
-  assert.doesNotMatch(calendarIntegrityTest, /process\\.env\\.TASK_0007_TEST_DATABASE_URL/);
+    assert.match(calendarRlsTest, /process\.env\.CALENDAR_TEST_DATABASE_URL/);
+    assert.match(calendarIntegrityTest, /process\.env\.CALENDAR_TEST_DATABASE_URL/);
+    assert.doesNotMatch(calendarRlsTest, /process\.env\.TASK_0007_TEST_DATABASE_URL/);
+    assert.doesNotMatch(calendarIntegrityTest, /process\.env\.TASK_0007_TEST_DATABASE_URL/);
 });
 
 test('TASK-0009: broad RLS test uses canonical CI URL and rejects remote databases', () => {
