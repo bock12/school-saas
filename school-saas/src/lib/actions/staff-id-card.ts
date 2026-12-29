@@ -1445,7 +1445,12 @@ export async function scanStaffIdForFacilityAccessAction(
           avatarUrl: r.avatar_url,
           cardSerial: r.card_serial,
           cardVersion: r.card_version,
-          cardStatus: r.card_status === 'inactive' ? null : r.card_status,
+          cardStatus:
+            r.card_status === 'valid'
+              ? 'active'
+              : r.card_status === 'inactive' || r.card_status === 'unissued'
+                ? null
+                : r.card_status,
         },
         openIncident: null,
       },
