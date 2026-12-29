@@ -208,3 +208,15 @@ The checked-in nested app manifest `school-saas/package.json` declares `papapars
 - **Cohort 3D-3 gate: APPROVED to proceed**, with the above test-scope and lint limitations retained as known risks; this approval does not waive the security requirements for Cohort 3D-3.
 - **GRAD-001 remains BLOCKED pending L1-01 governance/architecture baseline clearance.**
 - No live database migration, live database test, or deployment was performed.
+
+
+## TASK-0008 — Public Tenant Registration Entitlement Enforcement
+**Status:** ACTIVE / AUTHORIZED · **Priority:** HIGH · **Owner:** Engineering implementation team · **Supervisor:** ChatGPT Engineering & Security Authority  
+**Specification:** `.ai/05-WORKFLOW/TASK-0008.md`  
+**Authorization:** `.ai/05-WORKFLOW/messages/MSG-0025.md`  
+**GitHub Issue:** [#49](https://github.com/bock12/school-saas/issues/49)  
+**Implementation branch:** `fix/public-registration-entitlement-enforcement`
+
+Prevent public self-service registration from granting paid entitlements from client-supplied plan values. Only the documented Starter trial path is permitted until verified payment-provider or separately authorized administrative entitlement evidence exists. Reject paid/unknown plans before tenant/Auth provisioning; align the registration UI and add regression tests. No live database changes or invented payment integration.
+
+**Explicitly deferred follow-ups:** email ownership verification (the route currently marks email confirmed), public abuse controls/rate limiting, and compensating cleanup for Auth users orphaned by PostgreSQL rollback. These remain HIGH-priority and are not closed by TASK-0008.
