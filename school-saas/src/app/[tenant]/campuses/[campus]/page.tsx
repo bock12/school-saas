@@ -2,7 +2,12 @@ import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, ArrowRight, Building2, ChevronRight, GraduationCap, LogIn, Mail, MapPin, Phone, School, Sparkles } from 'lucide-react';
 import { createClient } from '@/lib/supabase/server';
-import { getPgPool } from '@/lib/db/pg-fallback';
+import {
+  getPgPool,
+  isPgPoolBusy,
+  isPgPoolExhaustedError,
+  markPgPoolBusy,
+} from '@/lib/db/pg-fallback';
 import { tenantPath } from '@/lib/tenant-url';
 
 type PublicTenant = {
@@ -20,27 +25,43 @@ type PublicTenant = {
 };
 
 async function findTenant(slug: string, parentId?: string): Promise<PublicTenant | null> {
-  const pool = getPgPool();
-  if (pool) {
-    const query = parentId
-      ? `SELECT id, name, slug, type, logo_url, address, city, country, contact_email, contact_phone, primary_color
-           FROM tenants WHERE slug = $1 AND parent_id = $2 LIMIT 1`
-      : `SELECT id, name, slug, type, logo_url, primary_color FROM tenants WHERE slug = $1 LIMIT 1`;
-    const result = await pool.query(query, parentId ? [slug, parentId] : [slug]);
-    return result.rows[0] ?? null;
+  try {
+    const supabase = await createClient();
+    let query = supabase
+      .from('tenants')
+      .select(parentId
+        ? 'id,name,slug,type,logo_url,address,city,country,contact_email,contact_phone,primary_color'
+        : 'id,name,slug,type,logo_url,primary_color')
+      .eq('slug', slug)
+      .limit(1);
+    if (parentId) query = query.eq('parent_id', parentId);
+    const { data, error } = await query.maybeSingle();
+    if (!error) {
+      return (data as PublicTenant | null) ?? null;
+    }
+  } catch {
+    // Fallback to PG pool below
   }
 
-  const supabase = await createClient();
-  let query = supabase
-    .from('tenants')
-    .select(parentId
-      ? 'id,name,slug,type,logo_url,address,city,country,contact_email,contact_phone,primary_color'
-      : 'id,name,slug,type,logo_url,primary_color')
-    .eq('slug', slug)
-    .limit(1);
-  if (parentId) query = query.eq('parent_id', parentId);
-  const { data } = await query.maybeSingle();
-  return (data as PublicTenant | null) ?? null;
+  if (!isPgPoolBusy()) {
+    const pool = getPgPool();
+    if (pool) {
+      try {
+        const query = parentId
+          ? `SELECT id, name, slug, type, logo_url, address, city, country, contact_email, contact_phone, primary_color
+               FROM tenants WHERE slug = $1 AND parent_id = $2 LIMIT 1`
+          : `SELECT id, name, slug, type, logo_url, primary_color FROM tenants WHERE slug = $1 LIMIT 1`;
+        const result = await pool.query(query, parentId ? [slug, parentId] : [slug]);
+        return result.rows[0] ?? null;
+      } catch (err) {
+        if (isPgPoolExhaustedError(err)) {
+          markPgPoolBusy();
+        }
+      }
+    }
+  }
+
+  return null;
 }
 
 export default async function CampusWebsitePage({

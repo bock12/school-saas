@@ -2,7 +2,12 @@
 
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { getPgPool } from '@/lib/db/pg-fallback';
+import {
+  getPgPool,
+  isPgPoolBusy,
+  isPgPoolExhaustedError,
+  markPgPoolBusy,
+} from '@/lib/db/pg-fallback';
 import { tenantPath } from '@/lib/tenant-url';
 import { buildSyntheticStudentEmail } from './provision-auth';
 
@@ -73,9 +78,27 @@ export async function loginToTenant(
     }
   }
 
-  // 1b. Resolve Tenant via PG Pool first, then fallback to Supabase
+  // 1b. Resolve Tenant via Supabase REST first (avoids PG session-mode pool slots), fallback to PG Pool
   let tenant: { id: string; name: string; slug: string; parent_id: string | null } | null = null;
-  if (pool) {
+  let adminTenantLookupSucceeded = false;
+  try {
+    const { data: tenantData, error: tenantError } = await adminSupabase
+      .from('tenants')
+      .select('id, name, slug, parent_id')
+      .eq('slug', tenantSlug)
+      .maybeSingle();
+
+    if (!tenantError) {
+      adminTenantLookupSucceeded = true;
+      if (tenantData) {
+        tenant = tenantData;
+      }
+    }
+  } catch {
+    // Fallback to direct PG below
+  }
+
+  if (!adminTenantLookupSucceeded && !tenant && pool && !isPgPoolBusy()) {
     try {
       const res = await pool.query(
         `SELECT id, name, slug, parent_id
@@ -88,19 +111,14 @@ export async function loginToTenant(
         tenant = res.rows[0];
       }
     } catch (pgErr) {
-      console.warn('[loginToTenant] Direct PG lookup error:', pgErr);
-    }
-  }
-
-  if (!tenant) {
-    const { data: tenantData } = await adminSupabase
-      .from('tenants')
-      .select('id, name, slug, parent_id')
-      .eq('slug', tenantSlug)
-      .maybeSingle();
-
-    if (tenantData) {
-      tenant = tenantData;
+      if (isPgPoolExhaustedError(pgErr)) {
+        markPgPoolBusy();
+      } else {
+        console.warn(
+          '[loginToTenant] Direct PG lookup error:',
+          pgErr instanceof Error ? pgErr.message : String(pgErr)
+        );
+      }
     }
   }
 

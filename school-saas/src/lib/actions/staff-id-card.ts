@@ -421,7 +421,7 @@ export async function saveStaffIdCardConfigAction(
     merged.updatedAt = new Date().toISOString();
 
     await pool.query(
-      `INSERT INTO public.audit_logs (tenant_id, user_id, action, entity_type, metadata)
+      `INSERT INTO public.audit_logs (tenant_id, actor_id, action, entity_type, metadata)
        VALUES ($1, $2, $3, 'staff_id_card', $4::jsonb)`,
       [tenantId, authorization.user.id, STAFF_ID_CARD_AUDIT_ACTION, JSON.stringify(merged)],
     );
@@ -548,9 +548,9 @@ export async function issueStaffIdCardAction(
   const pool = getPgPool();
   if (!pool) return { success: false, error: 'Database unavailable.' };
 
+  await ensureStaffIdCardTables(pool);
   const client = await pool.connect();
   try {
-    await ensureStaffIdCardTables(pool);
     await client.query('BEGIN');
 
     // Confirm staff member belongs to this tenant
@@ -621,7 +621,7 @@ export async function issueStaffIdCardAction(
     );
 
     await client.query(
-      `INSERT INTO public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, metadata)
+      `INSERT INTO public.audit_logs (tenant_id, actor_id, action, entity_type, entity_id, metadata)
        VALUES ($1, $2, $3, 'staff_id_card', $4, $5::jsonb)`,
       [
         tenantId,
@@ -740,7 +740,7 @@ export async function bulkIssueStaffIdCardsAction(
     }
 
     await pool.query(
-      `INSERT INTO public.audit_logs (tenant_id, user_id, action, entity_type, metadata)
+      `INSERT INTO public.audit_logs (tenant_id, actor_id, action, entity_type, metadata)
        VALUES ($1, $2, $3, 'staff_id_card', $4::jsonb)`,
       [
         tenantId,
@@ -787,9 +787,9 @@ export async function revokeStaffIdCardAction(
   const pool = getPgPool();
   if (!pool) return { success: false, error: 'Database unavailable.' };
 
+  await ensureStaffIdCardTables(pool);
   const client = await pool.connect();
   try {
-    await ensureStaffIdCardTables(pool);
     await client.query('BEGIN');
 
     const upd = await client.query(
@@ -812,7 +812,7 @@ export async function revokeStaffIdCardAction(
     }
 
     await client.query(
-      `INSERT INTO public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, metadata)
+      `INSERT INTO public.audit_logs (tenant_id, actor_id, action, entity_type, entity_id, metadata)
        VALUES ($1, $2, $3, 'staff_id_card', $4, $5::jsonb)`,
       [
         authorization.target.tenantId,
@@ -1154,9 +1154,9 @@ export async function reportMissingStaffIdCardAction(
   const pool = getPgPool();
   if (!pool) return { success: false, message: 'Database unavailable.' };
 
+  await ensureStaffIdCardTables(pool);
   const client = await pool.connect();
   try {
-    await ensureStaffIdCardTables(pool);
     await client.query('BEGIN');
 
     let autoRevokedCardSerial: string | null = null;
@@ -1220,7 +1220,7 @@ export async function reportMissingStaffIdCardAction(
     );
 
     await client.query(
-      `INSERT INTO public.audit_logs (tenant_id, user_id, action, entity_type, entity_id, metadata)
+      `INSERT INTO public.audit_logs (tenant_id, actor_id, action, entity_type, entity_id, metadata)
        VALUES ($1, $2, $3, 'staff_id_card_incident', $4, $5::jsonb)`,
       [
         tenantId,
@@ -1411,7 +1411,7 @@ export async function scanStaffIdForFacilityAccessAction(
         ],
       );
       await pool.query(
-        `INSERT INTO public.audit_logs (tenant_id, user_id, action, entity_type, metadata)
+        `INSERT INTO public.audit_logs (tenant_id, actor_id, action, entity_type, metadata)
          VALUES ($1, $2, $3, 'staff_id_card_access', $4::jsonb)`,
         [
           tenantId,

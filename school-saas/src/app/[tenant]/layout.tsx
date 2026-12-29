@@ -4,7 +4,12 @@ import { redirect } from 'next/navigation';
 import { ShieldAlert, ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 
-import { getPgPool } from '@/lib/db/pg-fallback';
+import {
+  getPgPool,
+  isPgPoolBusy,
+  isPgPoolExhaustedError,
+  markPgPoolBusy,
+} from '@/lib/db/pg-fallback';
 import { getConfiguredAppOrigin, supportsSubdomainRouting } from '@/lib/tenant-url';
 
 export default async function TenantLayout({
@@ -24,28 +29,10 @@ export default async function TenantLayout({
     primary_color: string | null;
     logo_url: string | null;
   } | null = null;
+  let adminLookupSucceeded = false;
 
-  // 1. Direct PG Pool lookup (fastest & robust against Supabase key format issues)
-  const pool = getPgPool();
-  if (pool) {
-    try {
-      const res = await pool.query(
-        `SELECT id, name, slug, status, primary_color, logo_url
-         FROM tenants
-         WHERE slug = $1
-         LIMIT 1`,
-        [tenant]
-      );
-      if (res.rows.length > 0) {
-        school = res.rows[0];
-      }
-    } catch (pgErr) {
-      console.warn('[TenantLayout] Direct PG lookup failed, falling back to Supabase client:', pgErr);
-    }
-  }
-
-  // 2. Supabase client fallback
-  if (!school) {
+  // 1. Prefer Supabase REST API (does not consume session-mode PG pool slots on every RSC render)
+  try {
     const adminSupabase = createAdminClient();
     const { data, error } = await adminSupabase
       .from('tenants')
@@ -53,8 +40,57 @@ export default async function TenantLayout({
       .eq('slug', tenant)
       .maybeSingle();
 
-    if (data && !error) {
-      school = data;
+    if (!error) {
+      adminLookupSucceeded = true;
+      school = data ?? null;
+    }
+  } catch {
+    // Service-role key may be unavailable or malformed; fall through to PG / SSR client fallback.
+  }
+
+  // 2. Direct PG Pool fallback when Supabase admin REST is unavailable or errored
+  if (!adminLookupSucceeded && !school && !isPgPoolBusy()) {
+    const pool = getPgPool();
+    if (pool) {
+      try {
+        const res = await pool.query(
+          `SELECT id, name, slug, status, primary_color, logo_url
+           FROM tenants
+           WHERE slug = $1
+           LIMIT 1`,
+          [tenant]
+        );
+        if (res.rows.length > 0) {
+          school = res.rows[0];
+        }
+      } catch (pgErr) {
+        if (isPgPoolExhaustedError(pgErr)) {
+          markPgPoolBusy();
+        } else {
+          console.warn(
+            '[TenantLayout] Direct PG lookup failed, falling back to Supabase client:',
+            pgErr instanceof Error ? pgErr.message : String(pgErr)
+          );
+        }
+      }
+    }
+  }
+
+  // 3. Final SSR Supabase client fallback
+  if (!adminLookupSucceeded && !school) {
+    try {
+      const supabase = await createClient();
+      const { data, error } = await supabase
+        .from('tenants')
+        .select('id, name, slug, status, primary_color, logo_url')
+        .eq('slug', tenant)
+        .maybeSingle();
+
+      if (data && !error) {
+        school = data;
+      }
+    } catch {
+      // Handled by redirect below when tenant cannot be resolved.
     }
   }
 
