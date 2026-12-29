@@ -1389,7 +1389,7 @@ export default function RegisterPage() {
                       <div>
                         <span className="text-[10px] text-[hsl(var(--text-tertiary))] uppercase block">Selected Plan</span>
                         <span className="font-bold text-[hsl(var(--text-primary))] capitalize">
-                          {selectedPlan} Tier (30-Day Free Trial)
+                          {selectedPlan} Tier (Trial)
                         </span>
                       </div>
                     </div>
