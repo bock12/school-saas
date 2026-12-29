@@ -548,9 +548,9 @@ export async function issueStaffIdCardAction(
   const pool = getPgPool();
   if (!pool) return { success: false, error: 'Database unavailable.' };
 
+  await ensureStaffIdCardTables(pool);
   const client = await pool.connect();
   try {
-    await ensureStaffIdCardTables(pool);
     await client.query('BEGIN');
 
     // Confirm staff member belongs to this tenant
@@ -787,9 +787,9 @@ export async function revokeStaffIdCardAction(
   const pool = getPgPool();
   if (!pool) return { success: false, error: 'Database unavailable.' };
 
+  await ensureStaffIdCardTables(pool);
   const client = await pool.connect();
   try {
-    await ensureStaffIdCardTables(pool);
     await client.query('BEGIN');
 
     const upd = await client.query(
@@ -1154,9 +1154,9 @@ export async function reportMissingStaffIdCardAction(
   const pool = getPgPool();
   if (!pool) return { success: false, message: 'Database unavailable.' };
 
+  await ensureStaffIdCardTables(pool);
   const client = await pool.connect();
   try {
-    await ensureStaffIdCardTables(pool);
     await client.query('BEGIN');
 
     let autoRevokedCardSerial: string | null = null;

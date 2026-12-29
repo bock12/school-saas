@@ -1,6 +1,11 @@
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
-import { getPgPool } from '@/lib/db/pg-fallback';
+import {
+  getPgPool,
+  isPgPoolBusy,
+  isPgPoolExhaustedError,
+  markPgPoolBusy,
+} from '@/lib/db/pg-fallback';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { TenantLoginForm } from './login-form';
 import { tenantPath } from '@/lib/tenant-url';
@@ -34,28 +39,44 @@ export default async function TenantLoginPage({
     }
   }
 
-  // ── Fetch real school name from DB ──
+  // ── Fetch real school name from DB (prefer Supabase REST to preserve PG session pool) ──
   let school: { id: string; name: string } | null = null;
-  const pool = getPgPool();
-  if (pool) {
-    try {
-      const res = await pool.query('SELECT id, name FROM tenants WHERE slug = $1 LIMIT 1', [tenant]);
-      if (res.rows.length > 0) {
-        school = res.rows[0];
-      }
-    } catch (err) {
-      console.warn('[TenantLoginPage] PG query failed:', err);
-    }
-  }
+  let adminLookupSucceeded = false;
 
-  if (!school) {
+  try {
     const adminSupabase = createAdminClient();
-    const { data } = await adminSupabase
+    const { data, error } = await adminSupabase
       .from('tenants')
       .select('id, name')
       .eq('slug', tenant)
       .maybeSingle();
-    school = data;
+    if (!error) {
+      adminLookupSucceeded = true;
+      school = data;
+    }
+  } catch {
+    // Fall back to direct PG or anon client below
+  }
+
+  if (!adminLookupSucceeded && !school && !isPgPoolBusy()) {
+    const pool = getPgPool();
+    if (pool) {
+      try {
+        const res = await pool.query('SELECT id, name FROM tenants WHERE slug = $1 LIMIT 1', [tenant]);
+        if (res.rows.length > 0) {
+          school = res.rows[0];
+        }
+      } catch (err) {
+        if (isPgPoolExhaustedError(err)) {
+          markPgPoolBusy();
+        } else {
+          console.warn(
+            '[TenantLoginPage] PG query failed:',
+            err instanceof Error ? err.message : String(err)
+          );
+        }
+      }
+    }
   }
 
   const tenantName =
