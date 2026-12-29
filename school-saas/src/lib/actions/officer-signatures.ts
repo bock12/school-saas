@@ -249,7 +249,7 @@ export async function getOfficerSignaturesAction(
   tenantSlug: string,
 ): Promise<{ success: boolean; signatures: OfficerSignatureRecord[]; error?: string }> {
   const authorization = await authorizeServerAction({
-    permission: 'staff.accounts.view',
+    permission: 'staff.directory.view',
     requestedTenantSlug: tenantSlug,
   });
   if (!authorization.ok) {
