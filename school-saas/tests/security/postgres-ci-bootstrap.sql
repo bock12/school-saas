@@ -60,6 +60,13 @@ AS $function$
   )
 $function$;
 
+-- Match Supabase's default public-schema grants for tables created by the postgres
+-- migration owner. RLS policies remain the authorization boundary under test.
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+  GRANT ALL ON TABLES TO anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+  GRANT USAGE, SELECT ON SEQUENCES TO anon, authenticated, service_role;
+
 GRANT USAGE ON SCHEMA auth TO anon, authenticated, service_role;
 GRANT SELECT, INSERT, UPDATE, DELETE ON auth.users TO service_role;
 GRANT EXECUTE ON FUNCTION auth.uid(), auth.role(), auth.jwt() TO anon, authenticated, service_role;
