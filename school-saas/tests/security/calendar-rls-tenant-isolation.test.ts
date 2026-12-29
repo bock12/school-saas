@@ -171,7 +171,7 @@ const integrityMigration = fs.readFileSync(
 
         await client.query(`
           GRANT USAGE ON SCHEMA public, auth TO authenticated;
-          GRANT SELECT ON public.roles, public.user_roles TO authenticated;
+          GRANT SELECT ON public.profiles, public.roles, public.user_roles TO authenticated;
           GRANT SELECT, INSERT, UPDATE, DELETE ON public.academic_calendar_events TO authenticated;
           GRANT EXECUTE ON FUNCTION auth.uid(), public.get_user_tenant_id(), public.is_super_admin() TO authenticated;
         `);
