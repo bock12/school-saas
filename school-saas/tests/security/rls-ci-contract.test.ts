@@ -45,3 +45,14 @@ test('TASK-0009: bootstrap creates only required Supabase Auth primitives', () =
   assert.match(bootstrap, /CREATE ROLE service_role NOLOGIN BYPASSRLS/);
   assert.doesNotMatch(bootstrap, /CREATE POLICY|ENABLE ROW LEVEL SECURITY/i);
 });
+
+const calendarPolicyMigration = fs.readFileSync(path.join(appRoot, 'supabase/migrations/040_academic_calendar_events.sql'), 'utf8');
+const calendarHardeningMigration = fs.readFileSync(path.join(appRoot, 'supabase/migrations/068_academic_calendar_visibility_and_constraints.sql'), 'utf8');
+
+test('TASK-0009: calendar migrations use tenant-scoped profiles instead of nonexistent legacy role tables', () => {
+  for (const migration of [calendarPolicyMigration, calendarHardeningMigration]) {
+    assert.doesNotMatch(migration, /public\\.user_roles|public\\.roles\\b/);
+    assert.match(migration, /p\\.tenant_id = public\\.academic_calendar_events\\.tenant_id/);
+    assert.match(migration, /p\\.role::text/);
+  }
+});
