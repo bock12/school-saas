@@ -123,7 +123,7 @@ export async function POST(req: Request) {
     // ── 3. Resolve Subscription Plan ───────────────────────────────
     const dbPlanName = 'Starter';
     const planRes = await dbPool.query(
-      'SELECT id FROM subscription_plans WHERE name ILIKE $1 LIMIT 1',
+      'SELECT id FROM subscription_plans WHERE name ILIKE $1 AND is_active = true LIMIT 1',
       [dbPlanName]
     );
     if (!planRes.rows[0]?.id) {
