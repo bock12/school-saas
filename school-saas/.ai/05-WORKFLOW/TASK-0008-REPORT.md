@@ -1,10 +1,10 @@
 # TASK-0008 — Implementation & Verification Report
 
-**Status:** IMPLEMENTED / UNDER REVIEW  
+**Status:** MERGED — POST-MERGE CI PENDING  
 **GitHub Issue:** #49  
 **Pull Request:** #50 — https://github.com/bock12/school-saas/pull/50  
 **Branch:** `fix/public-registration-entitlement-enforcement`  
-**Verified head at report time:** `2291defd534f3cb8ca4e6b4697d7bf5e2a14b132`  
+**Final PR head:** `6eff341185ca1f491ed0aa12c5c96fa816b0bd01`  
 **Base main at PR creation:** `1b187cf216f27e0f6d81050d4b4259d9c00c7b0f`
 
 ## Implemented
@@ -27,7 +27,7 @@
 
 ## Verification evidence
 
-Latest PR head: `2291defd534f3cb8ca4e6b4697d7bf5e2a14b132`.
+Final PR head: `6eff341185ca1f491ed0aa12c5c96fa816b0bd01`.
 
 | Check | Result |
 |---|---|
@@ -60,4 +60,13 @@ The lint baseline failure is not treated as green. The changed helper and new te
 
 ## Review decision
 
-Implementation and primary CI/security gates are complete. PR #50 is open and mergeable. Lint baseline remains a known failure. No merge is authorized by this report; human owner approval remains required.
+PR #50 was squash-merged on 2026-12-29 at `8ca03cbb75980fa3a1230f088b7c91d5a3c77ad5` after explicit owner authorization. PR-head primary CI/security checks passed; lint baseline remains failed as documented. Post-merge main workflows were queued at closeout time and are not yet recorded as passed.
+
+
+## Merge verification — 2026-12-29
+
+- GitHub reports PR #50 closed and merged at 2026-12-29T12:22:42Z.
+- Merge commit: `8ca03cbb75980fa3a1230f088b7c91d5a3c77ad5`; verified as current `main` HEAD immediately after merge.
+- PR-head checks: typecheck/security tests/audit/build PASS; 420 tests, 0 failures; CodeQL PASS; Dependency Review PASS; Vercel preview PASS; lint baseline FAIL (559 errors, 1,104 warnings).
+- Main push workflow runs were queued at observation time. Their eventual outcomes must be appended after completion.
+- No live Supabase access, migration, or production deployment occurred.

@@ -15,17 +15,17 @@ previous_active_task:
 active_task:
   id: TASK-0008
   parent_task: PUBLIC-REGISTRATION-SECURITY
-  status: ACTIVE
+  status: COMPLETED
   title: "Public tenant registration entitlement enforcement"
   branch: fix/public-registration-entitlement-enforcement
   github_issue: 49
   target_migration: null
 last_completed_task:
-  id: TASK-0007-PHASE-3D-COHORT-2
-  status: MERGED_AND_POST_MERGE_VERIFIED
-  commit: 91a00013b73457e8f39bcde0c7b747bdbe62649c
-  pr_number: 43
-  branch: security/task-0007-issue-31-behavioral-verification
+  id: TASK-0008
+  status: MERGED_POST_MERGE_CI_PENDING
+  commit: 8ca03cbb75980fa3a1230f088b7c91d5a3c77ad5
+  pr_number: 50
+  branch: fix/public-registration-entitlement-enforcement
 previous_completed_task:
   id: TASK-0007-PHASE-3C-COHORT-4
   status: MERGED_ON_MAIN
@@ -38,7 +38,7 @@ last_instruction:
   to: engineering
   type: AUTHORIZED_TASK
   task_id: TASK-0008
-  status: ACTIVE
+  status: COMPLETED
 last_response:
   id: MSG-0022
   from: gemini
@@ -162,3 +162,5 @@ protocol:
 # TASK-0007 Phase 3D-2 closed 2026-12-22: PR #43 merged at 91a00013b73457e8f39bcde0c7b747bdbe62649c; post-merge CI 51036702324 primary job passed; CodeQL 51036702399 passed. Lint baseline remains failing on existing debt.
 # PapaParse diagnostic: nested app package.json ^5.7.1 and package-lock resolves 5.7.1; npm ci passed post-merge. Supplied 5.7.2 vs 5.7.0 error did not match checked-in main.
 # Cohort 3D-3 gate APPROVED to proceed with recorded limitations. GRAD-001 remains BLOCKED pending L1-01 clearance. No live DB migration/test/deployment.
+
+# Updated 2026-12-29: TASK-0008 PR #50 merged to main at 8ca03cbb75980fa3a1230f088b7c91d5a3c77ad5. PR-head primary CI, tests, audit, build, CodeQL and Dependency Review passed; lint baseline remains failing on existing debt. Post-merge main workflows were queued; post-merge verification remains pending. Email verification, public abuse controls, and Auth rollback compensation remain HIGH-priority open follow-ups.
