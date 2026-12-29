@@ -46,7 +46,7 @@ const PLANS = [
   {
     id: 'starter',
     name: 'Starter Campus',
-    badge: '30-Day Free Trial',
+    badge: 'Free Trial',
     price: 'Free Trial',
     period: 'No credit card required',
     desc: 'Perfect for standalone primary or secondary schools getting started with digitized academic records.',
@@ -263,6 +263,11 @@ export default function RegisterPage() {
   }, [step, structure, orgName, orgSlug, slugStatus, selectedLevels, branches, adminName, adminEmail, password, agreedTerms]);
 
   const handleLaunch = async () => {
+    if (selectedPlan !== 'starter') {
+      setProvisionError('Paid plans require verified payment or administrative approval. Select the Starter trial to continue self-service registration.');
+      return;
+    }
+
     setSubmitting(true);
     setProvisionError(null);
     setProvisionProgress(15);
@@ -1168,7 +1173,7 @@ export default function RegisterPage() {
                       Select Your Subscription Tier
                     </h2>
                     <p className="text-xs sm:text-sm text-[hsl(var(--text-secondary))] leading-relaxed">
-                      All accounts include a 30-day full access trial. You can upgrade or switch anytime.
+                      Start with the Starter trial. Paid tiers require verified payment or administrator approval and cannot be activated through this self-service form.
                     </p>
                   </div>
 
@@ -1384,7 +1389,7 @@ export default function RegisterPage() {
                       <div>
                         <span className="text-[10px] text-[hsl(var(--text-tertiary))] uppercase block">Selected Plan</span>
                         <span className="font-bold text-[hsl(var(--text-primary))] capitalize">
-                          {selectedPlan} Tier (30-Day Free Trial)
+                          {selectedPlan} Tier (Trial)
                         </span>
                       </div>
                     </div>
@@ -1442,11 +1447,20 @@ export default function RegisterPage() {
                     </div>
                   )}
 
+                  {selectedPlan !== 'starter' && (
+                    <div
+                      role="alert"
+                      className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-xs leading-relaxed text-amber-600"
+                    >
+                      Paid plans require verified payment or administrative approval. This public form can provision only the Starter trial. Choose Starter to continue.
+                    </div>
+                  )}
+
                   {/* Final Launch Action */}
                   <div className="pt-2">
                     <button
                       type="button"
-                      disabled={submitting}
+                      disabled={submitting || selectedPlan !== 'starter'}
                       onClick={handleLaunch}
                       className="w-full py-3.5 sm:py-4 rounded-2xl bg-gradient-to-r from-[hsl(var(--accent))] via-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white font-black text-xs sm:text-sm shadow-xl shadow-[hsl(var(--accent)/0.3)] hover:opacity-95 hover:scale-[1.01] transition-all flex items-center justify-center gap-2 disabled:opacity-50"
                     >
@@ -1458,7 +1472,7 @@ export default function RegisterPage() {
                       ) : (
                         <>
                           <Zap className="w-4 h-4" />
-                          <span>Launch School Environment Now</span>
+                          <span>{selectedPlan === 'starter' ? 'Launch School Environment Now' : 'Paid Plan Activation Unavailable'}</span>
                         </>
                       )}
                     </button>

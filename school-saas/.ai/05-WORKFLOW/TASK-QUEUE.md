@@ -211,8 +211,9 @@ The checked-in nested app manifest `school-saas/package.json` declares `papapars
 
 
 ## TASK-0008 — Public Tenant Registration Entitlement Enforcement
-**Status:** ACTIVE / AUTHORIZED · **Priority:** HIGH · **Owner:** Engineering implementation team · **Supervisor:** ChatGPT Engineering & Security Authority  
+**Status:** IMPLEMENTED / UNDER REVIEW · **Priority:** HIGH · **Owner:** Engineering implementation team · **Supervisor:** ChatGPT Engineering & Security Authority  
 **Specification:** `.ai/05-WORKFLOW/TASK-0008.md`  
+**Implementation report:** `.ai/05-WORKFLOW/TASK-0008-REPORT.md`  
 **Authorization:** `.ai/05-WORKFLOW/messages/MSG-0025.md`  
 **GitHub Issue:** [#49](https://github.com/bock12/school-saas/issues/49)  
 **Implementation branch:** `fix/public-registration-entitlement-enforcement`
