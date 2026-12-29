@@ -990,10 +990,10 @@ export async function getAllTerms(
       };
     }
 
-    // Authenticated Supabase RLS fallback
+    // Authenticated Supabase RLS fallback (avoid embedded academic_years join due to composite tenant FKs)
     let query = auth.supabase
       .from('terms')
-      .select('id, tenant_id, academic_year_id, name, start_date, end_date, is_current, sort_order, academic_years(name, start_date, end_date)')
+      .select('id, tenant_id, academic_year_id, name, start_date, end_date, is_current, sort_order')
       .eq('tenant_id', tenantId);
 
     if (filterYearId) {
@@ -1005,13 +1005,34 @@ export async function getAllTerms(
       return { success: false, data: [], error: error.message };
     }
 
-    const formatted: DetailedTermRecord[] = ((terms || []) as Array<Record<string, unknown>>).map((t) => {
-      const yr = (t.academic_years as { name?: string; start_date?: string; end_date?: string } | null) || null;
+    const termRows = (terms || []) as Array<Record<string, unknown>>;
+    const yearIds = Array.from(
+      new Set(
+        termRows
+          .map((t) => (typeof t.academic_year_id === 'string' ? t.academic_year_id : ''))
+          .filter(Boolean)
+      )
+    );
+    const yearMap = new Map<string, { name?: string; start_date?: string; end_date?: string }>();
+    if (yearIds.length > 0) {
+      const { data: yearRows } = await auth.supabase
+        .from('academic_years')
+        .select('id, name, start_date, end_date')
+        .eq('tenant_id', tenantId)
+        .in('id', yearIds);
+      for (const y of yearRows || []) {
+        yearMap.set(String(y.id), y);
+      }
+    }
+
+    const formatted: DetailedTermRecord[] = termRows.map((t) => {
+      const yearId = String(t.academic_year_id || '');
+      const yr = yearMap.get(yearId) || null;
       const isCurrent = Boolean(t.is_current);
       return {
         id: String(t.id),
         tenant_id: String(t.tenant_id),
-        academic_year_id: String(t.academic_year_id),
+        academic_year_id: yearId,
         academic_year_name: yr?.name || 'Unknown Session',
         academic_year_start_date: formatDt(yr?.start_date),
         academic_year_end_date: formatDt(yr?.end_date),

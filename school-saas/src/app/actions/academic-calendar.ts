@@ -249,10 +249,11 @@ export async function getAcademicCalendarEvents(
     const isCalendarAdmin = allowedAudiences === null;
 
     // Keep tenant-user reads on the session client so PostgreSQL RLS remains in force.
-    // A read action must never fall back to privileged PostgreSQL or seed records.
+    // Avoid PostgREST embedded joins here because tenant-safe composite FKs create multiple
+    // relationships between academic_calendar_events and academic_years/terms.
     let query = supabase
       .from('academic_calendar_events')
-      .select('*, academic_years(name), terms(name)')
+      .select('*')
       .eq('tenant_id', tenantId);
 
     const cleanedYearId = cleanUuid(filters?.academicYearId);
@@ -284,9 +285,43 @@ export async function getAcademicCalendarEvents(
     const { data: events, error } = await query.order('start_date', { ascending: true });
     if (error) return { success: false, data: [], error: formatCalendarDbError(error, 'Failed to load calendar events.') };
 
-    let formatted: AcademicCalendarEvent[] = (events || []).map((event: Record<string, unknown>) => {
-      const yearObj = event.academic_years as { name?: string } | null;
-      const termObj = event.terms as { name?: string } | null;
+    const eventRows = (events || []) as Array<Record<string, unknown>>;
+    const yearIds = Array.from(
+      new Set(
+        eventRows
+          .map((row) => (typeof row.academic_year_id === 'string' ? row.academic_year_id : ''))
+          .filter(Boolean)
+      )
+    );
+    const termIds = Array.from(
+      new Set(
+        eventRows
+          .map((row) => (typeof row.term_id === 'string' ? row.term_id : ''))
+          .filter(Boolean)
+      )
+    );
+
+    const [yearsRes, termsRes] = await Promise.all([
+      yearIds.length > 0
+        ? supabase.from('academic_years').select('id, name').eq('tenant_id', tenantId).in('id', yearIds)
+        : Promise.resolve({ data: [] as Array<{ id: string; name: string }> }),
+      termIds.length > 0
+        ? supabase.from('terms').select('id, name').eq('tenant_id', tenantId).in('id', termIds)
+        : Promise.resolve({ data: [] as Array<{ id: string; name: string }> }),
+    ]);
+
+    const yearNameById = new Map<string, string>();
+    for (const y of yearsRes.data || []) {
+      yearNameById.set(String(y.id), String(y.name));
+    }
+    const termNameById = new Map<string, string>();
+    for (const t of termsRes.data || []) {
+      termNameById.set(String(t.id), String(t.name));
+    }
+
+    let formatted: AcademicCalendarEvent[] = eventRows.map((event) => {
+      const yearId = (event.academic_year_id as string | null) ?? null;
+      const termId = (event.term_id as string | null) ?? null;
       const rawCat = String(event.category || 'Academic');
       const normalizedCat = (
         rawCat === 'Holidays' ? 'Holiday' : rawCat === 'Co-Curricular' ? 'Sports' : rawCat
@@ -295,10 +330,10 @@ export async function getAcademicCalendarEvents(
       return {
         id: String(event.id),
         tenant_id: String(event.tenant_id),
-        academic_year_id: (event.academic_year_id as string | null) ?? null,
-        academic_year_name: yearObj?.name || 'All Sessions',
-        term_id: (event.term_id as string | null) ?? null,
-        term_name: termObj?.name,
+        academic_year_id: yearId,
+        academic_year_name: (yearId && yearNameById.get(yearId)) || 'All Sessions',
+        term_id: termId,
+        term_name: termId ? termNameById.get(termId) : undefined,
         title: String(event.title || ''),
         description: (event.description as string | null) || undefined,
         category: normalizedCat,

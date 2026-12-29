@@ -172,100 +172,175 @@ CREATE POLICY "Super admins manage calendar events" ON public.academic_calendar_
   WITH CHECK (public.is_super_admin());
 
 DROP POLICY IF EXISTS "School admins manage calendar events" ON public.academic_calendar_events;
-CREATE POLICY "School admins manage calendar events" ON public.academic_calendar_events
-  FOR ALL TO authenticated
-  USING (
-    tenant_id = public.get_user_tenant_id()
-    AND (
-      EXISTS (
-        SELECT 1 FROM public.user_roles ur
-        JOIN public.roles r ON ur.role_id = r.id
-        WHERE ur.user_id = auth.uid()
-          AND ur.tenant_id = public.academic_calendar_events.tenant_id
-          AND r.name IN ('school_admin', 'super_admin', 'org_admin')
-      )
-      OR EXISTS (
-        SELECT 1 FROM public.profiles p
-        WHERE p.id = auth.uid()
-          AND p.tenant_id = public.academic_calendar_events.tenant_id
-          AND p.role IN ('school_admin', 'super_admin', 'org_admin')
-      )
-    )
-  )
-  WITH CHECK (
-    tenant_id = public.get_user_tenant_id()
-    AND (
-      EXISTS (
-        SELECT 1 FROM public.user_roles ur
-        JOIN public.roles r ON ur.role_id = r.id
-        WHERE ur.user_id = auth.uid()
-          AND ur.tenant_id = public.academic_calendar_events.tenant_id
-          AND r.name IN ('school_admin', 'super_admin', 'org_admin')
-      )
-      OR EXISTS (
-        SELECT 1 FROM public.profiles p
-        WHERE p.id = auth.uid()
-          AND p.tenant_id = public.academic_calendar_events.tenant_id
-          AND p.role IN ('school_admin', 'super_admin', 'org_admin')
-      )
-    )
-  );
-
 DROP POLICY IF EXISTS "Tenant users view calendar events" ON public.academic_calendar_events;
-CREATE POLICY "Tenant users view calendar events" ON public.academic_calendar_events
-  FOR SELECT TO authenticated
-  USING (
-    tenant_id = public.get_user_tenant_id()
-    AND (
-      public.is_super_admin()
-      OR EXISTS (
-        SELECT 1
-        FROM public.user_roles ur
-        JOIN public.roles r ON ur.role_id = r.id
-        WHERE ur.user_id = auth.uid()
-          AND ur.tenant_id = public.academic_calendar_events.tenant_id
-          AND r.name IN ('school_admin', 'org_admin', 'super_admin')
-      )
-      OR EXISTS (
-        SELECT 1
-        FROM public.profiles p
-        WHERE p.id = auth.uid()
-          AND p.tenant_id = public.academic_calendar_events.tenant_id
-          AND p.role IN ('school_admin', 'org_admin', 'super_admin')
-      )
-      OR (
-        COALESCE(is_published, true) = true
-        AND (
-          COALESCE(audience, 'all') = 'all'
-          OR EXISTS (
-            SELECT 1
-            FROM public.profiles p
-            WHERE p.id = auth.uid()
-              AND p.tenant_id = public.academic_calendar_events.tenant_id
-              AND (
-                (audience = 'students' AND p.role = 'student')
-                OR (audience = 'parents' AND p.role IN ('parent', 'guardian'))
-                OR (audience = 'teachers' AND p.role IN ('teacher', 'faculty', 'hod', 'academic_director'))
-                OR (audience = 'staff' AND p.role IN ('staff', 'teacher', 'faculty', 'hod', 'bursar', 'accountant', 'registrar', 'exam_officer', 'librarian', 'counselor', 'nurse', 'academic_director'))
-              )
-          )
-          OR EXISTS (
-            SELECT 1
-            FROM public.user_roles ur
-            JOIN public.roles r ON ur.role_id = r.id
-            WHERE ur.user_id = auth.uid()
-              AND ur.tenant_id = public.academic_calendar_events.tenant_id
-              AND (
-                (audience = 'students' AND r.name = 'student')
-                OR (audience = 'parents' AND r.name IN ('parent', 'guardian'))
-                OR (audience = 'teachers' AND r.name IN ('teacher', 'hod', 'academic_director'))
-                OR (audience = 'staff' AND r.name IN ('staff', 'teacher', 'hod', 'bursar', 'accountant', 'registrar', 'exam_officer', 'librarian', 'counselor', 'nurse', 'academic_director'))
-              )
+
+DO $$
+DECLARE
+  v_has_user_roles BOOLEAN := (
+    to_regclass('public.user_roles') IS NOT NULL
+    AND to_regclass('public.roles') IS NOT NULL
+  );
+BEGIN
+  IF v_has_user_roles THEN
+    EXECUTE $policy$
+      CREATE POLICY "School admins manage calendar events" ON public.academic_calendar_events
+        FOR ALL TO authenticated
+        USING (
+          tenant_id = public.get_user_tenant_id()
+          AND (
+            EXISTS (
+              SELECT 1 FROM public.user_roles ur
+              JOIN public.roles r ON ur.role_id = r.id
+              WHERE ur.user_id = auth.uid()
+                AND ur.tenant_id = public.academic_calendar_events.tenant_id
+                AND r.name IN ('school_admin', 'super_admin', 'org_admin')
+            )
+            OR EXISTS (
+              SELECT 1 FROM public.profiles p
+              WHERE p.id = auth.uid()
+                AND p.tenant_id = public.academic_calendar_events.tenant_id
+                AND p.role::text IN ('school_admin', 'super_admin', 'org_admin')
+            )
           )
         )
-      )
-    )
-  );
+        WITH CHECK (
+          tenant_id = public.get_user_tenant_id()
+          AND (
+            EXISTS (
+              SELECT 1 FROM public.user_roles ur
+              JOIN public.roles r ON ur.role_id = r.id
+              WHERE ur.user_id = auth.uid()
+                AND ur.tenant_id = public.academic_calendar_events.tenant_id
+                AND r.name IN ('school_admin', 'super_admin', 'org_admin')
+            )
+            OR EXISTS (
+              SELECT 1 FROM public.profiles p
+              WHERE p.id = auth.uid()
+                AND p.tenant_id = public.academic_calendar_events.tenant_id
+                AND p.role::text IN ('school_admin', 'super_admin', 'org_admin')
+            )
+          )
+        )
+    $policy$;
+
+    EXECUTE $policy$
+      CREATE POLICY "Tenant users view calendar events" ON public.academic_calendar_events
+        FOR SELECT TO authenticated
+        USING (
+          tenant_id = public.get_user_tenant_id()
+          AND (
+            public.is_super_admin()
+            OR EXISTS (
+              SELECT 1
+              FROM public.user_roles ur
+              JOIN public.roles r ON ur.role_id = r.id
+              WHERE ur.user_id = auth.uid()
+                AND ur.tenant_id = public.academic_calendar_events.tenant_id
+                AND r.name IN ('school_admin', 'org_admin', 'super_admin')
+            )
+            OR EXISTS (
+              SELECT 1
+              FROM public.profiles p
+              WHERE p.id = auth.uid()
+                AND p.tenant_id = public.academic_calendar_events.tenant_id
+                AND p.role::text IN ('school_admin', 'org_admin', 'super_admin')
+            )
+            OR (
+              COALESCE(is_published, true) = true
+              AND (
+                COALESCE(audience, 'all') = 'all'
+                OR EXISTS (
+                  SELECT 1
+                  FROM public.profiles p
+                  WHERE p.id = auth.uid()
+                    AND p.tenant_id = public.academic_calendar_events.tenant_id
+                    AND (
+                      (audience = 'students' AND p.role::text = 'student')
+                      OR (audience = 'parents' AND p.role::text IN ('parent', 'guardian'))
+                      OR (audience = 'teachers' AND p.role::text IN ('teacher', 'faculty', 'hod', 'academic_director'))
+                      OR (audience = 'staff' AND p.role::text IN ('staff', 'teacher', 'faculty', 'hod', 'bursar', 'accountant', 'registrar', 'exam_officer', 'librarian', 'counselor', 'nurse', 'academic_director'))
+                    )
+                )
+                OR EXISTS (
+                  SELECT 1
+                  FROM public.user_roles ur
+                  JOIN public.roles r ON ur.role_id = r.id
+                  WHERE ur.user_id = auth.uid()
+                    AND ur.tenant_id = public.academic_calendar_events.tenant_id
+                    AND (
+                      (audience = 'students' AND r.name = 'student')
+                      OR (audience = 'parents' AND r.name IN ('parent', 'guardian'))
+                      OR (audience = 'teachers' AND r.name IN ('teacher', 'hod', 'academic_director'))
+                      OR (audience = 'staff' AND r.name IN ('staff', 'teacher', 'hod', 'bursar', 'accountant', 'registrar', 'exam_officer', 'librarian', 'counselor', 'nurse', 'academic_director'))
+                    )
+                )
+              )
+            )
+          )
+        )
+    $policy$;
+  ELSE
+    EXECUTE $policy$
+      CREATE POLICY "School admins manage calendar events" ON public.academic_calendar_events
+        FOR ALL TO authenticated
+        USING (
+          tenant_id = public.get_user_tenant_id()
+          AND EXISTS (
+            SELECT 1 FROM public.profiles p
+            WHERE p.id = auth.uid()
+              AND p.tenant_id = public.academic_calendar_events.tenant_id
+              AND p.role::text IN ('school_admin', 'super_admin', 'org_admin')
+          )
+        )
+        WITH CHECK (
+          tenant_id = public.get_user_tenant_id()
+          AND EXISTS (
+            SELECT 1 FROM public.profiles p
+            WHERE p.id = auth.uid()
+              AND p.tenant_id = public.academic_calendar_events.tenant_id
+              AND p.role::text IN ('school_admin', 'super_admin', 'org_admin')
+          )
+        )
+    $policy$;
+
+    EXECUTE $policy$
+      CREATE POLICY "Tenant users view calendar events" ON public.academic_calendar_events
+        FOR SELECT TO authenticated
+        USING (
+          tenant_id = public.get_user_tenant_id()
+          AND (
+            public.is_super_admin()
+            OR EXISTS (
+              SELECT 1
+              FROM public.profiles p
+              WHERE p.id = auth.uid()
+                AND p.tenant_id = public.academic_calendar_events.tenant_id
+                AND p.role::text IN ('school_admin', 'org_admin', 'super_admin')
+            )
+            OR (
+              COALESCE(is_published, true) = true
+              AND (
+                COALESCE(audience, 'all') = 'all'
+                OR EXISTS (
+                  SELECT 1
+                  FROM public.profiles p
+                  WHERE p.id = auth.uid()
+                    AND p.tenant_id = public.academic_calendar_events.tenant_id
+                    AND (
+                      (audience = 'students' AND p.role::text = 'student')
+                      OR (audience = 'parents' AND p.role::text IN ('parent', 'guardian'))
+                      OR (audience = 'teachers' AND p.role::text IN ('teacher', 'faculty', 'hod', 'academic_director'))
+                      OR (audience = 'staff' AND p.role::text IN ('staff', 'teacher', 'faculty', 'hod', 'bursar', 'accountant', 'registrar', 'exam_officer', 'librarian', 'counselor', 'nurse', 'academic_director'))
+                    )
+                )
+              )
+            )
+          )
+        )
+    $policy$;
+  END IF;
+END
+$$;
 
 -- ------------------------------------------------------------
 -- 5. SEED PERMISSION KEY (idempotent with 060)
