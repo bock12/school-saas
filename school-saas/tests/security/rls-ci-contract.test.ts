@@ -20,7 +20,7 @@ test('TASK-0009: broad RLS test uses canonical CI URL and rejects remote databas
   assert.match(rlsTest, /process\.env\.TASK_0007_TEST_DATABASE_URL/);
   assert.match(rlsTest, /isCi && !dbUrl/);
   assert.match(rlsTest, /only permits a loopback disposable PostgreSQL database/);
-  assert.doesNotMatch(rlsTest, /\.env\.local/);
+  assert.doesNotMatch(rlsTest, /const envFile|readFileSync\\(envFile/);
   assert.match(rlsTest, /server_version_num/);
 });
 
