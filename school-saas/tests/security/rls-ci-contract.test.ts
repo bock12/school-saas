@@ -81,3 +81,8 @@ test('TASK-0009: exam fields migration does not recreate or weaken privileged ex
     assert.match(examSecurityMigration, new RegExp('public\\.is_school_admin\\(\\) OR public\\.is_org_admin\\(\\) OR public\\.is_super_admin\\(\\)'));
   }
 });
+
+test('TASK-0009: calendar audience policy compares role enum values through text casts', () => {
+  assert.match(calendarHardeningMigration, /p\\.role::text IN \\('students?'/);
+  assert.doesNotMatch(calendarHardeningMigration, /p\\.role\\s*(?:=|IN\\s*\\()/);
+});
