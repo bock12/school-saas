@@ -21,12 +21,13 @@ test('TASK-0009: broad RLS test uses canonical CI URL and rejects remote databas
   assert.match(rlsTest, /process\.env\.TASK_0007_TEST_DATABASE_URL/);
   assert.match(rlsTest, /isCi && !dbUrl/);
   assert.match(rlsTest, /only permits a loopback disposable PostgreSQL database/);
-  assert.doesNotMatch(rlsTest, /const envFile|readFileSync\\(envFile/);
+  assert.equal(rlsTest.includes('const envFile'), false);
+  assert.equal(rlsTest.includes('readFileSync(envFile'), false);
   assert.match(rlsTest, /server_version_num/);
 });
 
 test('TASK-0009: clean migration path handles the tenant slug unique constraint correctly', () => {
-  assert.match(hierarchyMigration, /ALTER TABLE public\\.tenants DROP CONSTRAINT IF EXISTS tenants_slug_key/);
+  assert.ok(hierarchyMigration.includes('ALTER TABLE public.tenants DROP CONSTRAINT IF EXISTS tenants_slug_key'));
   assert.match(hierarchyMigration, /DROP INDEX IF EXISTS tenants_slug_key/);
   assert.match(hierarchyMigration, /CREATE UNIQUE INDEX IF NOT EXISTS idx_tenants_slug_unique/);
 });
