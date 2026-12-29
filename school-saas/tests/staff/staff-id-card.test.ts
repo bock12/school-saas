@@ -155,4 +155,8 @@ test('Staff ID Card UI components, hub route, staff page buttons, and verify pag
   );
   assert.ok(cardSrc.includes('rounded-[clamp(10px,4.5cqw,16px)]'));
   assert.ok(cardSrc.includes('rounded-[clamp(10px,3.1cqw,16px)]'));
+
+  const staffActionsSrc = readRepoFile('src/lib/actions/staff-id-card.ts');
+  assert.ok(!/INSERT INTO public\.audit_logs[^)]*\buser_id\b/i.test(staffActionsSrc), 'audit_logs uses actor_id, not user_id');
+  assert.ok(/INSERT INTO public\.audit_logs[^)]*\bactor_id\b/i.test(staffActionsSrc), 'audit_logs inserts must specify actor_id');
 });
