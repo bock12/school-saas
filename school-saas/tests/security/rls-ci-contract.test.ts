@@ -70,6 +70,10 @@ test('TASK-0009: academic stream-rule uniqueness uses valid PostgreSQL partial i
 const examFieldsMigration = fs.readFileSync(path.join(appRoot, 'supabase/migrations/052_add_exam_fields.sql'), 'utf8');
 const examSecurityMigration = fs.readFileSync(path.join(appRoot, 'supabase/migrations/046_fix_rls_boundaries_and_exam_security.sql'), 'utf8');
 
+test('TASK-0009: exam malpractice subject index has a corresponding idempotent column', () => {
+  assert.match(examFieldsMigration, /ALTER TABLE public\\.exam_malpractices ADD COLUMN IF NOT EXISTS subject_id TEXT/);
+});
+
 test('TASK-0009: exam fields migration does not recreate or weaken privileged exam-data RLS policies', () => {
   assert.doesNotMatch(examFieldsMigration, /CREATE POLICY[\\s\\S]*?ON public\\.exam_(?:results_approval|malpractices)/i);
   for (const table of ['exam_results_approval', 'exam_malpractices']) {
