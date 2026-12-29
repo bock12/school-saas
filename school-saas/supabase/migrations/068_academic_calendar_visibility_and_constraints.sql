@@ -223,18 +223,6 @@ CREATE POLICY "Tenant users view calendar events" ON public.academic_calendar_ev
             WHERE p.id = auth.uid()
               AND p.tenant_id = public.academic_calendar_events.tenant_id
               AND (
-                (audience = 'students' AND p.role = 'student')
-                OR (audience = 'parents' AND p.role IN ('parent', 'guardian'))
-                OR (audience = 'teachers' AND p.role IN ('teacher', 'faculty', 'hod', 'academic_director'))
-                OR (audience = 'staff' AND p.role IN ('staff', 'teacher', 'faculty', 'hod', 'bursar', 'accountant', 'registrar', 'exam_officer', 'librarian', 'counselor', 'nurse', 'academic_director'))
-              )
-          )
-          OR EXISTS (
-            SELECT 1
-            FROM public.profiles p
-            WHERE p.id = auth.uid()
-              AND p.tenant_id = public.academic_calendar_events.tenant_id
-              AND (
                 (audience = 'students' AND p.role::text = 'student')
                 OR (audience = 'parents' AND p.role::text IN ('parent', 'guardian'))
                 OR (audience = 'teachers' AND p.role::text IN ('teacher', 'hod', 'academic_director'))
