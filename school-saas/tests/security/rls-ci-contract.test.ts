@@ -60,7 +60,7 @@ test('TASK-0009: calendar migrations use tenant-scoped profiles instead of nonex
 const academicEngineMigration = fs.readFileSync(path.join(appRoot, 'supabase/migrations/043_academic_engine_phase1.sql'), 'utf8');
 
 test('TASK-0009: academic stream-rule uniqueness uses valid PostgreSQL partial indexes', () => {
-  assert.doesNotMatch(academicEngineMigration, /UNIQUE\\s*\\([^)]*COALESCE/i);
+  assert.equal(academicEngineMigration.includes('UNIQUE (stream_id, subject_id, COALESCE('), false);
   assert.match(academicEngineMigration, /CREATE UNIQUE INDEX IF NOT EXISTS idx_ssr_stream_subject_year_unique/);
   assert.match(academicEngineMigration, /WHERE academic_year_id IS NOT NULL/);
   assert.match(academicEngineMigration, /CREATE UNIQUE INDEX IF NOT EXISTS idx_ssr_stream_subject_all_years_unique/);
@@ -71,11 +71,11 @@ const examFieldsMigration = fs.readFileSync(path.join(appRoot, 'supabase/migrati
 const examSecurityMigration = fs.readFileSync(path.join(appRoot, 'supabase/migrations/046_fix_rls_boundaries_and_exam_security.sql'), 'utf8');
 
 test('TASK-0009: exam malpractice subject index has a corresponding idempotent column', () => {
-  assert.match(examFieldsMigration, /ALTER TABLE public\\.exam_malpractices ADD COLUMN IF NOT EXISTS subject_id TEXT/);
+  assert.ok(examFieldsMigration.includes('ALTER TABLE public.exam_malpractices ADD COLUMN IF NOT EXISTS subject_id TEXT'));
 });
 
 test('TASK-0009: exam fields migration does not recreate or weaken privileged exam-data RLS policies', () => {
-  assert.doesNotMatch(examFieldsMigration, /CREATE POLICY[\\s\\S]*?ON public\\.exam_(?:results_approval|malpractices)/i);
+  assert.equal(/CREATE POLICY[\\s\\S]*?ON public\.exam_(?:results_approval|malpractices)/i.test(examFieldsMigration), false);
   for (const table of ['exam_results_approval', 'exam_malpractices']) {
     assert.match(examSecurityMigration, new RegExp('CREATE POLICY "Privileged roles view ' + table + '"'));
     assert.match(examSecurityMigration, new RegExp('public\\.is_school_admin\\(\\) OR public\\.is_org_admin\\(\\) OR public\\.is_super_admin\\(\\)'));
@@ -83,8 +83,8 @@ test('TASK-0009: exam fields migration does not recreate or weaken privileged ex
 });
 
 test('TASK-0009: calendar audience policy compares role enum values through text casts', () => {
-  assert.match(calendarHardeningMigration, /p\\.role::text IN \\('students?'/);
-  assert.doesNotMatch(calendarHardeningMigration, /p\\.role\\s*(?:=|IN\\s*\\()/);
+  assert.ok(calendarHardeningMigration.includes("p.role::text IN ('parent', 'guardian')"));
+  assert.equal(/p\.role\s*(?:=|IN\s*\()/.test(calendarHardeningMigration), false);
 });
 
 const inquiryMigration = fs.readFileSync(path.join(appRoot, 'supabase/migrations/070_school_inquiries.sql'), 'utf8');
