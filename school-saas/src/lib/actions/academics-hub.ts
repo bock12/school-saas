@@ -16,6 +16,7 @@ import {
   validateAssessmentComponents,
   validateCassMapping,
 } from '@/lib/academics/assessment-scoring';
+import { formatSectionDisplayName } from '@/lib/academics/class-structure';
 
 export type {
   AssessmentComponentInput,
@@ -43,6 +44,8 @@ function isMissingSchemaError(err: unknown): boolean {
 
 const MIGRATION_HINT =
   'Run migration 062_academics_config_and_timetable.sql in Supabase to enable full persistence for this module.';
+const SECTION_STREAM_MIGRATION_HINT =
+  'Run migration 075_section_streams.sql in Supabase to enable linking section arms directly to curriculum streams.';
 
 function toValidUuid(value?: string | null): string | null {
   if (!value) return null;
@@ -159,7 +162,11 @@ export interface ClassSectionItem {
   capacity: number;
   class_teacher_id: string | null;
   class_teacher_name: string | null;
+  stream_id: string | null;
+  stream_name: string | null;
+  stream_code: string | null;
   enrollment_count: number;
+  offering_count: number;
 }
 
 export interface ClassRecord {
@@ -178,6 +185,14 @@ export interface ClassRecord {
 export interface ClassTeacherOption {
   id: string;
   full_name: string;
+}
+
+export interface ClassStreamOption {
+  id: string;
+  code: string;
+  name: string;
+  level: string | null;
+  sort_order: number;
 }
 
 export interface AssessmentRuleRecord {
@@ -574,19 +589,23 @@ export async function getClassesRegistry(
   success: boolean;
   data: ClassRecord[];
   teachers: ClassTeacherOption[];
+  streams: ClassStreamOption[];
   migrationNotice?: string;
   error?: string;
 }> {
   const auth = await requireRead(tenantSlug);
-  if (!auth.ok) return { success: false, data: [], teachers: [], error: auth.error };
+  if (!auth.ok) return { success: false, data: [], teachers: [], streams: [], error: auth.error };
 
   const tenantId = auth.target.tenantId;
-  if (!tenantId) return { success: false, data: [], teachers: [], error: 'Tenant not found.' };
+  if (!tenantId) return { success: false, data: [], teachers: [], streams: [], error: 'Tenant not found.' };
 
   const pool = getPgPool();
-  if (!pool) return { success: false, data: [], teachers: [], error: 'Database pool unavailable.' };
+  if (!pool) return { success: false, data: [], teachers: [], streams: [], error: 'Database pool unavailable.' };
 
   let migrationNotice: string | undefined;
+  const appendNotice = (msg: string) => {
+    migrationNotice = migrationNotice ? `${migrationNotice} ${msg}` : msg;
+  };
 
   try {
     let classRows: Array<Record<string, unknown>> = [];
@@ -605,7 +624,7 @@ export async function getClassesRegistry(
       classRows = res.rows;
     } catch (err) {
       if (isMissingSchemaError(err)) {
-        migrationNotice = MIGRATION_HINT;
+        appendNotice(MIGRATION_HINT);
         const fallbackRes = await pool.query(
           `SELECT id, name, short_name, sort_order, capacity
              FROM public.classes
@@ -635,45 +654,118 @@ export async function getClassesRegistry(
       .catch(() => ({ rows: [] as Array<{ id: string }> }));
     const activeYearId: string | null = currentYearRes.rows[0]?.id || null;
 
-    let sectionsRes;
+    let streamRows: ClassStreamOption[] = [];
     try {
-      sectionsRes = await pool.query(
+      const sRes = await pool.query(
+        `SELECT id, code, name, level, COALESCE(sort_order, 0)::int AS sort_order
+           FROM public.curriculum_streams
+          WHERE tenant_id = $1 AND COALESCE(is_active, true) = true
+          ORDER BY COALESCE(sort_order, 0) ASC, name ASC`,
+        [tenantId]
+      );
+      streamRows = sRes.rows.map(r => ({
+        id: String(r.id),
+        code: String(r.code),
+        name: String(r.name),
+        level: r.level ? String(r.level) : null,
+        sort_order: Number(r.sort_order) || 0,
+      }));
+    } catch (err) {
+      if (!isMissingSchemaError(err)) throw err;
+    }
+
+    let sectionRows: Array<Record<string, unknown>> = [];
+    try {
+      const res = await pool.query(
         `SELECT s.id, s.class_id, s.name, s.capacity, s.class_teacher_id,
+                s.stream_id,
+                cs.name AS stream_name,
+                cs.code AS stream_code,
                 NULLIF(TRIM(CONCAT(t.first_name, ' ', t.last_name)), '') AS class_teacher_name,
-                COUNT(ce.id) FILTER (
+                COUNT(DISTINCT ce.id) FILTER (
                   WHERE ce.id IS NOT NULL
                     AND st.id IS NOT NULL
                     AND COALESCE(ce.is_current, true) = true
                     AND ($2::uuid IS NULL OR ce.academic_year_id = $2)
-                )::int AS enrollment_count
+                )::int AS enrollment_count,
+                (
+                  SELECT COUNT(*)::int
+                    FROM public.subject_offerings so
+                   WHERE so.section_id = s.id
+                     AND so.tenant_id = s.tenant_id
+                     AND ($2::uuid IS NULL OR so.academic_year_id = $2)
+                     AND so.status = 'active'
+                ) AS offering_count
            FROM public.sections s
+           LEFT JOIN public.curriculum_streams cs ON cs.id = s.stream_id AND cs.tenant_id = s.tenant_id
            LEFT JOIN public.teachers t ON t.id = s.class_teacher_id AND t.tenant_id = s.tenant_id
            LEFT JOIN public.class_enrollments ce ON ce.section_id = s.id AND ce.tenant_id = s.tenant_id
            LEFT JOIN public.students st ON st.id = ce.student_id AND st.tenant_id = ce.tenant_id AND st.is_active = true
           WHERE s.tenant_id = $1
-          GROUP BY s.id, t.first_name, t.last_name
+          GROUP BY s.id, cs.name, cs.code, t.first_name, t.last_name
           ORDER BY s.name ASC`,
         [tenantId, activeYearId]
       );
+      sectionRows = res.rows;
     } catch (err) {
       if (!isMissingSchemaError(err)) throw err;
-      sectionsRes = await pool.query(
-        `SELECT s.id, s.class_id, s.name, s.capacity, s.class_teacher_id,
-                NULLIF(TRIM(CONCAT(t.first_name, ' ', t.last_name)), '') AS class_teacher_name,
-                COUNT(ce.id) FILTER (
-                  WHERE ce.id IS NOT NULL
-                    AND st.id IS NOT NULL
-                    AND ($2::uuid IS NULL OR ce.academic_year_id = $2)
-                )::int AS enrollment_count
-           FROM public.sections s
-           LEFT JOIN public.teachers t ON t.id = s.class_teacher_id AND t.tenant_id = s.tenant_id
-           LEFT JOIN public.class_enrollments ce ON ce.section_id = s.id AND ce.tenant_id = s.tenant_id
-           LEFT JOIN public.students st ON st.id = ce.student_id AND st.tenant_id = ce.tenant_id AND st.is_active = true
-          WHERE s.tenant_id = $1
-          GROUP BY s.id, t.first_name, t.last_name
-          ORDER BY s.name ASC`,
-        [tenantId, activeYearId]
-      );
+      const errMsg = String((err as { message?: string })?.message || '');
+      if (errMsg.includes('stream_id')) {
+        appendNotice(SECTION_STREAM_MIGRATION_HINT);
+      }
+      try {
+        const res = await pool.query(
+          `SELECT s.id, s.class_id, s.name, s.capacity, s.class_teacher_id,
+                  NULLIF(TRIM(CONCAT(t.first_name, ' ', t.last_name)), '') AS class_teacher_name,
+                  COUNT(ce.id) FILTER (
+                    WHERE ce.id IS NOT NULL
+                      AND st.id IS NOT NULL
+                      AND COALESCE(ce.is_current, true) = true
+                      AND ($2::uuid IS NULL OR ce.academic_year_id = $2)
+                  )::int AS enrollment_count
+             FROM public.sections s
+             LEFT JOIN public.teachers t ON t.id = s.class_teacher_id AND t.tenant_id = s.tenant_id
+             LEFT JOIN public.class_enrollments ce ON ce.section_id = s.id AND ce.tenant_id = s.tenant_id
+             LEFT JOIN public.students st ON st.id = ce.student_id AND st.tenant_id = ce.tenant_id AND st.is_active = true
+            WHERE s.tenant_id = $1
+            GROUP BY s.id, t.first_name, t.last_name
+            ORDER BY s.name ASC`,
+          [tenantId, activeYearId]
+        );
+        sectionRows = res.rows.map(r => ({
+          ...r,
+          stream_id: null,
+          stream_name: null,
+          stream_code: null,
+          offering_count: 0,
+        }));
+      } catch (err2) {
+        if (!isMissingSchemaError(err2)) throw err2;
+        const res = await pool.query(
+          `SELECT s.id, s.class_id, s.name, s.capacity, s.class_teacher_id,
+                  NULLIF(TRIM(CONCAT(t.first_name, ' ', t.last_name)), '') AS class_teacher_name,
+                  COUNT(ce.id) FILTER (
+                    WHERE ce.id IS NOT NULL
+                      AND st.id IS NOT NULL
+                      AND ($2::uuid IS NULL OR ce.academic_year_id = $2)
+                  )::int AS enrollment_count
+             FROM public.sections s
+             LEFT JOIN public.teachers t ON t.id = s.class_teacher_id AND t.tenant_id = s.tenant_id
+             LEFT JOIN public.class_enrollments ce ON ce.section_id = s.id AND ce.tenant_id = s.tenant_id
+             LEFT JOIN public.students st ON st.id = ce.student_id AND st.tenant_id = ce.tenant_id AND st.is_active = true
+            WHERE s.tenant_id = $1
+            GROUP BY s.id, t.first_name, t.last_name
+            ORDER BY s.name ASC`,
+          [tenantId, activeYearId]
+        );
+        sectionRows = res.rows.map(r => ({
+          ...r,
+          stream_id: null,
+          stream_name: null,
+          stream_code: null,
+          offering_count: 0,
+        }));
+      }
     }
 
     const teachersRes = await pool.query(
@@ -685,17 +777,22 @@ export async function getClassesRegistry(
     );
 
     const sectionsByClass = new Map<string, ClassSectionItem[]>();
-    for (const row of sectionsRes.rows) {
-      const list = sectionsByClass.get(row.class_id) || [];
+    for (const row of sectionRows) {
+      const classId = String(row.class_id);
+      const list = sectionsByClass.get(classId) || [];
       list.push({
-        id: row.id,
-        name: row.name,
+        id: String(row.id),
+        name: String(row.name),
         capacity: Number(row.capacity) || 40,
-        class_teacher_id: row.class_teacher_id || null,
-        class_teacher_name: row.class_teacher_name || null,
+        class_teacher_id: row.class_teacher_id ? String(row.class_teacher_id) : null,
+        class_teacher_name: row.class_teacher_name ? String(row.class_teacher_name) : null,
+        stream_id: row.stream_id ? String(row.stream_id) : null,
+        stream_name: row.stream_name ? String(row.stream_name) : null,
+        stream_code: row.stream_code ? String(row.stream_code) : null,
         enrollment_count: Number(row.enrollment_count) || 0,
+        offering_count: Number(row.offering_count) || 0,
       });
-      sectionsByClass.set(row.class_id, list);
+      sectionsByClass.set(classId, list);
     }
 
     const data: ClassRecord[] = classRows.map(c => {
@@ -721,11 +818,12 @@ export async function getClassesRegistry(
       success: true,
       data,
       teachers: teachersRes.rows.map(r => ({ id: r.id, full_name: r.full_name || 'Unnamed Teacher' })),
+      streams: streamRows,
       migrationNotice,
     };
   } catch (err) {
     console.error('getClassesRegistry error:', err);
-    return { success: false, data: [], teachers: [], error: 'Failed to load classes registry.' };
+    return { success: false, data: [], teachers: [], streams: [], error: 'Failed to load classes registry.' };
   }
 }
 
@@ -879,8 +977,170 @@ export async function deleteClassLevel(
 function revalidateClassPaths(tenantSlug: string) {
   revalidatePath(`/${tenantSlug}/admin/academics/classes`);
   revalidatePath(`/${tenantSlug}/admin/academics`);
+  revalidatePath(`/${tenantSlug}/admin/academics/stream-assignments`);
+  revalidatePath(`/${tenantSlug}/admin/academics/offerings`);
+  revalidatePath(`/${tenantSlug}/admin/academics/teacher-allocation`);
   revalidatePath(`/${tenantSlug}/admin/students/allocation`);
   revalidatePath(`/${tenantSlug}/admin/classes`);
+}
+
+async function syncOfferingsForSectionInternal(
+  pool: NonNullable<ReturnType<typeof getPgPool>>,
+  params: {
+    tenantId: string;
+    actorId: string;
+    sectionId: string;
+    streamId: string;
+    academicYearId?: string | null;
+  }
+): Promise<{ createdCount: number; skippedCount: number; academicYearId: string | null }> {
+  let academicYearId = params.academicYearId || null;
+  if (!academicYearId) {
+    const curYearRes = await pool.query(
+      `SELECT id FROM public.academic_years
+        WHERE tenant_id = $1
+        ORDER BY COALESCE(is_current, false) DESC, start_date DESC NULLS LAST, created_at DESC
+        LIMIT 1`,
+      [params.tenantId]
+    );
+    academicYearId = curYearRes.rows[0]?.id ? String(curYearRes.rows[0].id) : null;
+  }
+  if (!academicYearId) {
+    return { createdCount: 0, skippedCount: 0, academicYearId: null };
+  }
+
+  let candidateSubjects: Array<{
+    subject_id: string;
+    requirement_type: 'core' | 'elective';
+    elective_group: string | null;
+    is_compulsory: boolean;
+  }> = [];
+
+  try {
+    const rulesRes = await pool.query(
+      `SELECT ssr.subject_id,
+              ssr.rule_type::text AS rule_type,
+              ssr.elective_group
+         FROM public.stream_subject_rules ssr
+         JOIN public.subjects s ON s.id = ssr.subject_id AND s.tenant_id = ssr.tenant_id
+        WHERE ssr.tenant_id = $1
+          AND ssr.stream_id = $2
+          AND COALESCE(ssr.is_active, true) = true
+          AND COALESCE(s.is_active, true) = true
+          AND (ssr.academic_year_id IS NULL OR ssr.academic_year_id = $3)
+        ORDER BY COALESCE(ssr.sort_order, 0) ASC, s.name ASC`,
+      [params.tenantId, params.streamId, academicYearId]
+    );
+    candidateSubjects = rulesRes.rows.map(r => {
+      const isCore = String(r.rule_type || 'core') === 'core';
+      return {
+        subject_id: String(r.subject_id),
+        requirement_type: isCore ? 'core' : 'elective',
+        elective_group: r.elective_group ? String(r.elective_group) : null,
+        is_compulsory: isCore,
+      };
+    });
+  } catch (err) {
+    if (!isMissingSchemaError(err)) throw err;
+  }
+
+  // Fallback to legacy subject_streams mapping if no stream_subject_rules are configured
+  if (candidateSubjects.length === 0) {
+    try {
+      const legacyRes = await pool.query(
+        `SELECT ss.subject_id, COALESCE(ss.is_core, true) AS is_core
+           FROM public.subject_streams ss
+           JOIN public.subjects s ON s.id = ss.subject_id AND s.tenant_id = $1
+          WHERE ss.stream_id = $2
+            AND COALESCE(s.is_active, true) = true
+          ORDER BY s.name ASC`,
+        [params.tenantId, params.streamId]
+      );
+      candidateSubjects = legacyRes.rows.map(r => {
+        const isCore = Boolean(r.is_core);
+        return {
+          subject_id: String(r.subject_id),
+          requirement_type: isCore ? 'core' : 'elective',
+          elective_group: null,
+          is_compulsory: isCore,
+        };
+      });
+    } catch (err) {
+      if (!isMissingSchemaError(err)) throw err;
+    }
+  }
+
+  let createdCount = 0;
+  let skippedCount = 0;
+
+  for (const subj of candidateSubjects) {
+    try {
+      const ins = await pool.query(
+        `INSERT INTO public.subject_offerings (
+            tenant_id, academic_year_id, subject_id, section_id, stream_id,
+            periods_per_week, duration_minutes, is_compulsory,
+            requirement_type, elective_group, status, created_by
+          )
+         SELECT $1, $2, $3, $4, $5, 4, 40, $6, $7, $8, 'active', $9
+          WHERE NOT EXISTS (
+            SELECT 1 FROM public.subject_offerings
+             WHERE tenant_id = $1
+               AND academic_year_id = $2
+               AND subject_id = $3
+               AND section_id = $4
+               AND term_id IS NULL
+          )
+         RETURNING id`,
+        [
+          params.tenantId,
+          academicYearId,
+          subj.subject_id,
+          params.sectionId,
+          params.streamId,
+          subj.is_compulsory,
+          subj.requirement_type,
+          subj.elective_group,
+          params.actorId,
+        ]
+      );
+      if (ins.rows.length > 0) createdCount++;
+      else skippedCount++;
+    } catch (err) {
+      if (isMissingSchemaError(err)) {
+        const ins = await pool.query(
+          `INSERT INTO public.subject_offerings (
+              tenant_id, academic_year_id, subject_id, section_id, stream_id,
+              periods_per_week, duration_minutes, is_compulsory, status, created_by
+            )
+           SELECT $1, $2, $3, $4, $5, 4, 40, $6, 'active', $7
+            WHERE NOT EXISTS (
+              SELECT 1 FROM public.subject_offerings
+               WHERE tenant_id = $1
+                 AND academic_year_id = $2
+                 AND subject_id = $3
+                 AND section_id = $4
+                 AND term_id IS NULL
+            )
+           RETURNING id`,
+          [
+            params.tenantId,
+            academicYearId,
+            subj.subject_id,
+            params.sectionId,
+            params.streamId,
+            subj.is_compulsory,
+            params.actorId,
+          ]
+        );
+        if (ins.rows.length > 0) createdCount++;
+        else skippedCount++;
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  return { createdCount, skippedCount, academicYearId };
 }
 
 export async function addClassSection(
@@ -890,28 +1150,39 @@ export async function addClassSection(
     name: string;
     capacity: number;
     class_teacher_id?: string | null;
+    stream_id?: string | null;
+    sync_offerings?: boolean;
   }
-): Promise<{ success: boolean; id?: string; error?: string }> {
+): Promise<{ success: boolean; id?: string; syncedOfferingsCount?: number; error?: string }> {
   const auth = await requireAcademicManage(tenantSlug);
   if (!auth.ok) return { success: false, error: auth.error };
 
   const tenantId = auth.target.tenantId;
   const classId = toValidUuid(payload.class_id);
   const name = payload.name.trim();
-  if (!tenantId || !classId || !name) return { success: false, error: 'Class and section arm name are required.' };
+  if (!tenantId || !classId || !name) return { success: false, error: 'Class and section arm label are required.' };
 
   const capacity = Math.max(1, Math.min(500, Math.round(Number(payload.capacity) || 40)));
   const teacherId = toValidUuid(payload.class_teacher_id);
+  const streamId = toValidUuid(payload.stream_id);
+
+  if (payload.stream_id && !streamId) {
+    return { success: false, error: 'Invalid stream identifier.' };
+  }
 
   const pool = getPgPool();
   if (!pool) return { success: false, error: 'Database pool unavailable.' };
 
+  let streamName: string | null = null;
+  let className = '';
+
   try {
     const clsCheck = await pool.query(
-      `SELECT id FROM public.classes WHERE id = $1 AND tenant_id = $2`,
+      `SELECT id, name FROM public.classes WHERE id = $1 AND tenant_id = $2`,
       [classId, tenantId]
     );
     if (clsCheck.rows.length === 0) return { success: false, error: 'Parent class not found.' };
+    className = String(clsCheck.rows[0].name);
 
     if (teacherId) {
       const tCheck = await pool.query(
@@ -921,18 +1192,74 @@ export async function addClassSection(
       if (tCheck.rows.length === 0) return { success: false, error: 'Selected teacher does not belong to this school.' };
     }
 
-    const res = await pool.query(
-      `INSERT INTO public.sections (tenant_id, class_id, name, capacity, class_teacher_id)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING id`,
-      [tenantId, classId, name, capacity, teacherId]
-    );
-    await logAcademicAudit(pool, tenantId, auth.authContext.actorId, 'section.created', 'section', res.rows[0].id, { class_id: classId, name, capacity });
+    if (streamId) {
+      const stCheck = await pool.query(
+        `SELECT id, name FROM public.curriculum_streams WHERE id = $1 AND tenant_id = $2 AND COALESCE(is_active, true) = true`,
+        [streamId, tenantId]
+      );
+      if (stCheck.rows.length === 0) {
+        return { success: false, error: 'Selected stream does not belong to this school or is inactive.' };
+      }
+      streamName = String(stCheck.rows[0].name);
+    }
+
+    let createdId: string;
+    try {
+      const res = await pool.query(
+        `INSERT INTO public.sections (tenant_id, class_id, name, capacity, class_teacher_id, stream_id)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING id`,
+        [tenantId, classId, name, capacity, teacherId, streamId]
+      );
+      createdId = res.rows[0].id;
+    } catch (err) {
+      if (isMissingSchemaError(err)) {
+        if (streamId) {
+          return { success: false, error: SECTION_STREAM_MIGRATION_HINT };
+        }
+        const res = await pool.query(
+          `INSERT INTO public.sections (tenant_id, class_id, name, capacity, class_teacher_id)
+           VALUES ($1, $2, $3, $4, $5)
+           RETURNING id`,
+          [tenantId, classId, name, capacity, teacherId]
+        );
+        createdId = res.rows[0].id;
+      } else {
+        throw err;
+      }
+    }
+
+    let syncedOfferingsCount = 0;
+    if (streamId && payload.sync_offerings) {
+      const syncRes = await syncOfferingsForSectionInternal(pool, {
+        tenantId,
+        actorId: auth.authContext.actorId,
+        sectionId: createdId,
+        streamId,
+      });
+      syncedOfferingsCount = syncRes.createdCount;
+    }
+
+    await logAcademicAudit(pool, tenantId, auth.authContext.actorId, 'section.created', 'section', createdId, {
+      class_id: classId,
+      stream_id: streamId,
+      name,
+      display_name: formatSectionDisplayName(className, name, streamName),
+      capacity,
+      synced_offerings_count: syncedOfferingsCount,
+    });
     revalidateClassPaths(tenantSlug);
-    return { success: true, id: res.rows[0].id };
+    return { success: true, id: createdId, syncedOfferingsCount };
   } catch (err) {
     const e = err as { code?: string };
-    if (e.code === '23505') return { success: false, error: `Section "${name}" already exists in this class.` };
+    if (e.code === '23505') {
+      return {
+        success: false,
+        error: streamName
+          ? `Section "${name}" already exists in ${className || 'this class'} (${streamName} stream).`
+          : `Section "${name}" already exists in ${className || 'this class'}.`,
+      };
+    }
     console.error('addClassSection error:', err);
     return { success: false, error: 'Failed to create section arm.' };
   }
@@ -945,6 +1272,7 @@ export async function updateClassSection(
     name: string;
     capacity: number;
     class_teacher_id?: string | null;
+    stream_id?: string | null;
   }
 ): Promise<{ success: boolean; error?: string }> {
   const auth = await requireAcademicManage(tenantSlug);
@@ -954,14 +1282,22 @@ export async function updateClassSection(
   const sectionId = toValidUuid(payload.id);
   const name = payload.name.trim();
   if (!tenantId || !sectionId || !name) {
-    return { success: false, error: 'Section identifier and arm name are required.' };
+    return { success: false, error: 'Section identifier and arm label are required.' };
   }
 
   const capacity = Math.max(1, Math.min(500, Math.round(Number(payload.capacity) || 40)));
   const teacherId = toValidUuid(payload.class_teacher_id);
+  const shouldUpdateStream = payload.stream_id !== undefined;
+  const streamId = shouldUpdateStream ? toValidUuid(payload.stream_id) : null;
+
+  if (payload.stream_id && !streamId) {
+    return { success: false, error: 'Invalid stream identifier.' };
+  }
 
   const pool = getPgPool();
   if (!pool) return { success: false, error: 'Database pool unavailable.' };
+
+  let streamName: string | null = null;
 
   try {
     if (teacherId) {
@@ -974,22 +1310,72 @@ export async function updateClassSection(
       }
     }
 
-    const res = await pool.query(
-      `UPDATE public.sections
-          SET name = $1,
-              capacity = $2,
-              class_teacher_id = $3,
-              updated_at = NOW()
-        WHERE id = $4 AND tenant_id = $5
-        RETURNING id, class_id`,
-      [name, capacity, teacherId, sectionId, tenantId]
-    );
-    if (res.rows.length === 0) {
-      return { success: false, error: 'Section arm not found.' };
+    if (shouldUpdateStream && streamId) {
+      const stCheck = await pool.query(
+        `SELECT id, name FROM public.curriculum_streams WHERE id = $1 AND tenant_id = $2`,
+        [streamId, tenantId]
+      );
+      if (stCheck.rows.length === 0) {
+        return { success: false, error: 'Selected stream does not belong to this school.' };
+      }
+      streamName = String(stCheck.rows[0].name);
+    }
+
+    let updatedClassId: string;
+    try {
+      const res = shouldUpdateStream
+        ? await pool.query(
+            `UPDATE public.sections
+                SET name = $1,
+                    capacity = $2,
+                    class_teacher_id = $3,
+                    stream_id = $4,
+                    updated_at = NOW()
+              WHERE id = $5 AND tenant_id = $6
+              RETURNING id, class_id`,
+            [name, capacity, teacherId, streamId, sectionId, tenantId]
+          )
+        : await pool.query(
+            `UPDATE public.sections
+                SET name = $1,
+                    capacity = $2,
+                    class_teacher_id = $3,
+                    updated_at = NOW()
+              WHERE id = $4 AND tenant_id = $5
+              RETURNING id, class_id`,
+            [name, capacity, teacherId, sectionId, tenantId]
+          );
+      if (res.rows.length === 0) {
+        return { success: false, error: 'Section arm not found.' };
+      }
+      updatedClassId = res.rows[0].class_id;
+    } catch (err) {
+      if (isMissingSchemaError(err)) {
+        if (shouldUpdateStream && streamId) {
+          return { success: false, error: SECTION_STREAM_MIGRATION_HINT };
+        }
+        const res = await pool.query(
+          `UPDATE public.sections
+              SET name = $1,
+                  capacity = $2,
+                  class_teacher_id = $3,
+                  updated_at = NOW()
+            WHERE id = $4 AND tenant_id = $5
+            RETURNING id, class_id`,
+          [name, capacity, teacherId, sectionId, tenantId]
+        );
+        if (res.rows.length === 0) {
+          return { success: false, error: 'Section arm not found.' };
+        }
+        updatedClassId = res.rows[0].class_id;
+      } else {
+        throw err;
+      }
     }
 
     await logAcademicAudit(pool, tenantId, auth.authContext.actorId, 'section.updated', 'section', sectionId, {
-      class_id: res.rows[0].class_id,
+      class_id: updatedClassId,
+      ...(shouldUpdateStream ? { stream_id: streamId } : {}),
       name,
       capacity,
       class_teacher_id: teacherId,
@@ -998,9 +1384,100 @@ export async function updateClassSection(
     return { success: true };
   } catch (err) {
     const e = err as { code?: string };
-    if (e.code === '23505') return { success: false, error: `Section "${name}" already exists in this class.` };
+    if (e.code === '23505') {
+      return {
+        success: false,
+        error: streamName
+          ? `Section "${name}" already exists in this class (${streamName} stream).`
+          : `Section "${name}" already exists in this class.`,
+      };
+    }
     console.error('updateClassSection error:', err);
     return { success: false, error: 'Failed to update section arm.' };
+  }
+}
+
+export async function syncSectionStreamOfferings(
+  tenantSlug: string,
+  sectionId: string,
+  academicYearId?: string | null
+): Promise<{ success: boolean; createdCount: number; skippedCount: number; error?: string }> {
+  const auth = await requireAcademicManage(tenantSlug);
+  if (!auth.ok) return { success: false, createdCount: 0, skippedCount: 0, error: auth.error };
+
+  const tenantId = auth.target.tenantId;
+  const secId = toValidUuid(sectionId);
+  const yearId = toValidUuid(academicYearId);
+  if (!tenantId || !secId) {
+    return { success: false, createdCount: 0, skippedCount: 0, error: 'Invalid section identifier.' };
+  }
+
+  const pool = getPgPool();
+  if (!pool) return { success: false, createdCount: 0, skippedCount: 0, error: 'Database pool unavailable.' };
+
+  try {
+    let secRes;
+    try {
+      secRes = await pool.query(
+        `SELECT s.id, s.name, s.stream_id, cs.name AS stream_name
+           FROM public.sections s
+           LEFT JOIN public.curriculum_streams cs ON cs.id = s.stream_id AND cs.tenant_id = s.tenant_id
+          WHERE s.id = $1 AND s.tenant_id = $2`,
+        [secId, tenantId]
+      );
+    } catch (err) {
+      if (isMissingSchemaError(err)) {
+        return { success: false, createdCount: 0, skippedCount: 0, error: SECTION_STREAM_MIGRATION_HINT };
+      }
+      throw err;
+    }
+
+    if (secRes.rows.length === 0) {
+      return { success: false, createdCount: 0, skippedCount: 0, error: 'Section arm not found.' };
+    }
+    const streamId = secRes.rows[0].stream_id ? String(secRes.rows[0].stream_id) : null;
+    if (!streamId) {
+      return {
+        success: false,
+        createdCount: 0,
+        skippedCount: 0,
+        error: 'Link this section to a curriculum stream before syncing stream subjects.',
+      };
+    }
+
+    const result = await syncOfferingsForSectionInternal(pool, {
+      tenantId,
+      actorId: auth.authContext.actorId,
+      sectionId: secId,
+      streamId,
+      academicYearId: yearId,
+    });
+
+    if (!result.academicYearId) {
+      return {
+        success: false,
+        createdCount: 0,
+        skippedCount: 0,
+        error: 'No academic year found. Create an academic year first before syncing offerings.',
+      };
+    }
+
+    await logAcademicAudit(pool, tenantId, auth.authContext.actorId, 'section.offerings_synced', 'section', secId, {
+      stream_id: streamId,
+      stream_name: secRes.rows[0].stream_name || null,
+      academic_year_id: result.academicYearId,
+      created_count: result.createdCount,
+      skipped_count: result.skippedCount,
+    });
+    revalidateClassPaths(tenantSlug);
+    return {
+      success: true,
+      createdCount: result.createdCount,
+      skippedCount: result.skippedCount,
+    };
+  } catch (err) {
+    console.error('syncSectionStreamOfferings error:', err);
+    return { success: false, createdCount: 0, skippedCount: 0, error: 'Failed to sync stream subject offerings.' };
   }
 }
 

@@ -4,6 +4,7 @@ import { requireServerActionAuthorization } from '@/lib/auth/server-action-guard
 import { executeAuthorizedServerAction } from '@/lib/auth/server-action-authorization-core';
 import { getPgPool } from '@/lib/db/pg-fallback';
 import { assertTenantOwnedRecords } from './tenant-owned-records';
+import { checkStreamSectionConsistency } from '@/lib/academics/class-structure';
 import { revalidatePath } from 'next/cache';
 
 function getErrorMessage(err: unknown): string {
@@ -299,6 +300,42 @@ export async function createSubjectOffering(
       }
     }
 
+    // Auto-inherit or validate stream consistency against the target section's linked stream
+    let effectiveStreamId = payload.stream_id || null;
+    try {
+      const secStreamRes = await pool.query(
+        `SELECT s.name AS section_name, s.stream_id, cs.name AS stream_name
+           FROM sections s
+           LEFT JOIN curriculum_streams cs ON cs.id = s.stream_id AND cs.tenant_id = s.tenant_id
+          WHERE s.id = $1 AND s.tenant_id = $2
+          LIMIT 1`,
+        [payload.section_id, tenantId]
+      );
+      const secRow = secStreamRes.rows[0];
+      if (secRow?.stream_id) {
+        if (!effectiveStreamId) {
+          effectiveStreamId = secRow.stream_id;
+        } else if (effectiveStreamId !== secRow.stream_id) {
+          const reqStreamRes = await pool.query(
+            `SELECT name FROM curriculum_streams WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+            [effectiveStreamId, tenantId]
+          );
+          const check = checkStreamSectionConsistency({
+            sectionName: secRow.section_name,
+            sectionStreamId: secRow.stream_id,
+            sectionStreamName: secRow.stream_name,
+            requestedStreamId: effectiveStreamId,
+            requestedStreamName: reqStreamRes.rows[0]?.name || null,
+          });
+          if (!check.ok) {
+            return { success: false, error: check.message };
+          }
+        }
+      }
+    } catch (err) {
+      if (getErrorCode(err) !== '42703') throw err;
+    }
+
     const userId = await resolveUserId();
 
     let isOverloaded = false;
@@ -344,7 +381,7 @@ export async function createSubjectOffering(
         payload.term_id || null,
         payload.subject_id,
         payload.section_id,
-        payload.stream_id || null,
+        effectiveStreamId,
         payload.teacher_id || null,
         payload.assistant_teacher_id || null,
         payload.curriculum_version_id || null,

@@ -7,6 +7,7 @@ export type {
   ClassSectionItem,
   ClassRecord,
   ClassTeacherOption,
+  ClassStreamOption,
   AssessmentComponentInput,
   AssessmentComponentRecord,
   CassComponentMappingInput,
@@ -33,6 +34,7 @@ import {
   addClassSection as addClassSectionAction,
   updateClassSection as updateClassSectionAction,
   deleteClassSection as deleteClassSectionAction,
+  syncSectionStreamOfferings as syncSectionStreamOfferingsAction,
   getAssessmentRules as getAssessmentRulesAction,
   saveAssessmentRule as saveAssessmentRuleAction,
   deleteAssessmentRule as deleteAssessmentRuleAction,
@@ -73,6 +75,9 @@ export async function updateClassSection(...args: Parameters<typeof updateClassS
 }
 export async function deleteClassSection(...args: Parameters<typeof deleteClassSectionAction>) {
   return deleteClassSectionAction(...args);
+}
+export async function syncSectionStreamOfferings(...args: Parameters<typeof syncSectionStreamOfferingsAction>) {
+  return syncSectionStreamOfferingsAction(...args);
 }
 export async function getAssessmentRules(...args: Parameters<typeof getAssessmentRulesAction>) {
   return getAssessmentRulesAction(...args);

@@ -12,6 +12,7 @@ import {
   validateSingleAllocationConstraints,
   type AutoAllocationAssignment,
 } from '@/lib/allocations/engine';
+import { checkStreamSectionConsistency } from '@/lib/academics/class-structure';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -40,6 +41,8 @@ export interface AllocationSectionItem {
   female_count: number;
   other_count: number;
   class_teacher_name: string | null;
+  stream_id: string | null;
+  stream_name: string | null;
 }
 
 export interface AllocationHouseItem {
@@ -210,16 +213,33 @@ export async function getAllocationWorkspace(
           ORDER BY sort_order ASC, name ASC`,
         [tenantId],
       ),
-      pool.query(
-        `SELECT s.id, s.class_id, c.name AS class_name, s.name, COALESCE(s.capacity, 40) AS capacity,
-                NULLIF(TRIM(CONCAT(COALESCE(t.first_name, ''), ' ', COALESCE(t.last_name, ''))), '') AS class_teacher_name
-           FROM public.sections s
-           JOIN public.classes c ON c.id = s.class_id AND c.tenant_id = s.tenant_id
-           LEFT JOIN public.teachers t ON t.id = s.class_teacher_id AND t.tenant_id = s.tenant_id
-          WHERE s.tenant_id = $1
-          ORDER BY c.sort_order ASC, c.name ASC, s.name ASC`,
-        [tenantId],
-      ),
+      pool
+        .query(
+          `SELECT s.id, s.class_id, c.name AS class_name, s.name, COALESCE(s.capacity, 40) AS capacity,
+                  s.stream_id, cs.name AS stream_name,
+                  NULLIF(TRIM(CONCAT(COALESCE(t.first_name, ''), ' ', COALESCE(t.last_name, ''))), '') AS class_teacher_name
+             FROM public.sections s
+             JOIN public.classes c ON c.id = s.class_id AND c.tenant_id = s.tenant_id
+             LEFT JOIN public.curriculum_streams cs ON cs.id = s.stream_id AND cs.tenant_id = s.tenant_id
+             LEFT JOIN public.teachers t ON t.id = s.class_teacher_id AND t.tenant_id = s.tenant_id
+            WHERE s.tenant_id = $1
+            ORDER BY c.sort_order ASC, c.name ASC, s.name ASC`,
+          [tenantId],
+        )
+        .catch(async (err) => {
+          if ((err as { code?: string })?.code !== '42703') throw err;
+          return pool.query(
+            `SELECT s.id, s.class_id, c.name AS class_name, s.name, COALESCE(s.capacity, 40) AS capacity,
+                    NULL::uuid AS stream_id, NULL::text AS stream_name,
+                    NULLIF(TRIM(CONCAT(COALESCE(t.first_name, ''), ' ', COALESCE(t.last_name, ''))), '') AS class_teacher_name
+               FROM public.sections s
+               JOIN public.classes c ON c.id = s.class_id AND c.tenant_id = s.tenant_id
+               LEFT JOIN public.teachers t ON t.id = s.class_teacher_id AND t.tenant_id = s.tenant_id
+              WHERE s.tenant_id = $1
+              ORDER BY c.sort_order ASC, c.name ASC, s.name ASC`,
+            [tenantId],
+          );
+        }),
       pool.query(
         `SELECT id, admission_number, first_name, last_name, gender::text AS gender,
                 guardian_phone, guardian_email
@@ -439,6 +459,8 @@ export async function getAllocationWorkspace(
         female_count: c.female,
         other_count: c.other,
         class_teacher_name: s.class_teacher_name ?? null,
+        stream_id: s.stream_id ?? null,
+        stream_name: s.stream_name ?? null,
       };
     });
 
@@ -646,11 +668,23 @@ export async function allocateSingleStudent(
           WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
         [payload.studentId, tenantId],
       ),
-      client.query(
-        `SELECT id, capacity FROM public.sections
-          WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
-        [payload.sectionId, tenantId],
-      ),
+      client
+        .query(
+          `SELECT s.id, s.name, s.capacity, s.stream_id, cs.name AS stream_name
+             FROM public.sections s
+             LEFT JOIN public.curriculum_streams cs ON cs.id = s.stream_id AND cs.tenant_id = s.tenant_id
+            WHERE s.id = $1 AND s.tenant_id = $2 LIMIT 1`,
+          [payload.sectionId, tenantId],
+        )
+        .catch(async (err) => {
+          if ((err as { code?: string })?.code !== '42703') throw err;
+          return client.query(
+            `SELECT id, name, capacity, NULL::uuid AS stream_id, NULL::text AS stream_name
+               FROM public.sections
+              WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+            [payload.sectionId, tenantId],
+          );
+        }),
       client.query(
         `SELECT id FROM public.academic_years
           WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
@@ -757,8 +791,31 @@ export async function allocateSingleStudent(
       reason: payload.capacityOverride ? 'Allocated with administrator capacity override' : undefined,
     });
 
-    // Optional stream assignment
-    if (payload.streamId) {
+    // Stream assignment: auto-default to section's linked stream or reject mismatch
+    const sectionStreamId: string | null = secRes.rows[0].stream_id ?? null;
+    const sectionStreamName: string | null = secRes.rows[0].stream_name ?? null;
+    let effectiveStreamId: string | null = payload.streamId || sectionStreamId;
+
+    if (sectionStreamId && payload.streamId && payload.streamId !== sectionStreamId) {
+      const reqStreamRes = await client.query(
+        `SELECT name FROM public.curriculum_streams WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+        [payload.streamId, tenantId],
+      );
+      const check = checkStreamSectionConsistency({
+        sectionName: secRes.rows[0].name,
+        sectionStreamId,
+        sectionStreamName,
+        requestedStreamId: payload.streamId,
+        requestedStreamName: reqStreamRes.rows[0]?.name ?? null,
+      });
+      if (!check.ok) {
+        await client.query('ROLLBACK');
+        return { success: false, error: check.message };
+      }
+      effectiveStreamId = sectionStreamId;
+    }
+
+    if (effectiveStreamId) {
       try {
         await client.query('SAVEPOINT sp_stream');
         await client.query(
@@ -770,7 +827,7 @@ export async function allocateSingleStudent(
              stream_id = EXCLUDED.stream_id,
              section_id = EXCLUDED.section_id,
              assigned_by = EXCLUDED.assigned_by`,
-          [tenantId, payload.studentId, payload.streamId, payload.academicYearId, payload.sectionId, actorId],
+          [tenantId, payload.studentId, effectiveStreamId, payload.academicYearId, payload.sectionId, actorId],
         );
         await client.query('RELEASE SAVEPOINT sp_stream');
       } catch {

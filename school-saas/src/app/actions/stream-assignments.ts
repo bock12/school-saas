@@ -15,6 +15,7 @@ import {
   StreamAssignmentFilters,
   StudentEnrolledSubjectDetail
 } from '@/lib/types/curriculum';
+import { checkStreamSectionConsistency } from '@/lib/academics/class-structure';
 
 async function resolveAuthenticatedStudentScope(
   slugOrId: string
@@ -200,7 +201,7 @@ export async function getStudentStreamAssignments(
       p++;
     }
 
-    const query = `
+    const buildQuery = (includeSectionStream: boolean) => `
       SELECT
         s.id AS student_id,
         (s.first_name || ' ' || s.last_name) AS student_name,
@@ -209,6 +210,7 @@ export async function getStudentStreamAssignments(
         s.tenant_id,
         ce.section_id,
         sec.name AS section_name,
+        ${includeSectionStream ? 'sec.stream_id AS section_stream_id, scs.name AS section_stream_name,' : 'NULL::uuid AS section_stream_id, NULL::text AS section_stream_name,'}
         cl.name AS class_name,
         ssa.id AS id,
         ssa.stream_id,
@@ -249,6 +251,7 @@ export async function getStudentStreamAssignments(
       FROM students s
       LEFT JOIN class_enrollments ce ON ce.student_id = s.id AND ce.academic_year_id = $2
       LEFT JOIN sections sec ON sec.id = ce.section_id
+      ${includeSectionStream ? 'LEFT JOIN curriculum_streams scs ON scs.id = sec.stream_id AND scs.tenant_id = s.tenant_id' : ''}
       LEFT JOIN classes cl ON cl.id = sec.class_id
       LEFT JOIN student_stream_assignments ssa ON ssa.student_id = s.id AND ssa.tenant_id = s.tenant_id AND ssa.academic_year_id = $2 AND ssa.status = 'active'
       LEFT JOIN curriculum_streams cs ON cs.id = ssa.stream_id AND cs.tenant_id = s.tenant_id
@@ -258,7 +261,17 @@ export async function getStudentStreamAssignments(
       ORDER BY cl.sort_order NULLS LAST, sec.name NULLS LAST, s.last_name, s.first_name
     `;
 
-    const res = await pool.query(query, params);
+    let res;
+    try {
+      res = await pool.query(buildQuery(true), params);
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code === '42703') {
+        res = await pool.query(buildQuery(false), params);
+      } else {
+        throw err;
+      }
+    }
     const rows: StudentStreamAssignmentRecord[] = res.rows;
 
     const totalCount = rows.length;
@@ -311,6 +324,41 @@ export async function assignStudentToStream(
         [tenantId, payload.student_id, payload.academic_year_id]
       );
       if (ce.rows.length > 0) sectionId = ce.rows[0].section_id;
+    }
+
+    // 1b. Guard against mismatch with section's linked curriculum stream (when migration 075 is applied)
+    if (sectionId && !payload.override_stream_mismatch) {
+      try {
+        const [secStreamRes, reqStreamRes] = await Promise.all([
+          pool.query(
+            `SELECT s.name AS section_name, s.stream_id, cs.name AS stream_name
+               FROM sections s
+               LEFT JOIN curriculum_streams cs ON cs.id = s.stream_id AND cs.tenant_id = s.tenant_id
+              WHERE s.id = $1 AND s.tenant_id = $2
+              LIMIT 1`,
+            [sectionId, tenantId]
+          ),
+          pool.query(
+            `SELECT name FROM curriculum_streams WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+            [payload.stream_id, tenantId]
+          ),
+        ]);
+        const secRow = secStreamRes.rows[0];
+        if (secRow?.stream_id) {
+          const check = checkStreamSectionConsistency({
+            sectionName: secRow.section_name,
+            sectionStreamId: secRow.stream_id,
+            sectionStreamName: secRow.stream_name,
+            requestedStreamId: payload.stream_id,
+            requestedStreamName: reqStreamRes.rows[0]?.name || null,
+          });
+          if (!check.ok) {
+            return { success: false, error: check.message };
+          }
+        }
+      } catch (err) {
+        if ((err as { code?: string })?.code !== '42703') throw err;
+      }
     }
 
     // 2. Perform UPSERT on student_stream_assignments
@@ -421,6 +469,7 @@ export async function batchAssignStudentsToStream(
     ]);
 
     let successCount = 0;
+    let firstError: string | undefined;
     for (const studentId of Array.from(new Set(payload.student_ids.filter(Boolean)))) {
       const res = await assignStudentToStream(tenantSlug, {
         student_id: studentId,
@@ -428,12 +477,21 @@ export async function batchAssignStudentsToStream(
         academic_year_id: payload.academic_year_id,
         section_id: payload.section_id,
         change_reason: payload.change_reason || 'Batch stream assignment',
+        override_stream_mismatch: payload.override_stream_mismatch,
       });
-      if (res.success) successCount++;
+      if (res.success) {
+        successCount++;
+      } else if (!firstError && res.error) {
+        firstError = res.error;
+      }
     }
 
     revalidatePath(`/${tenantSlug}/admin/academics/stream-assignments`);
-    return { success: successCount > 0, count: successCount };
+    return {
+      success: successCount > 0,
+      count: successCount,
+      error: successCount === 0 ? firstError || 'No students were assigned to the selected stream.' : undefined,
+    };
   } catch (err: any) {
     return { success: false, count: 0, error: err.message };
   }

@@ -281,6 +281,8 @@ export interface StudentStreamAssignmentRecord {
   academic_year_name?: string;
   section_id?: string;
   section_name?: string;
+  section_stream_id?: string | null;
+  section_stream_name?: string | null;
   class_name?: string;
   assigned_by?: string;
   assigned_by_name?: string;
@@ -305,6 +307,7 @@ export interface StudentStreamAssignmentPayload {
   academic_year_id: string;
   section_id?: string;
   change_reason?: string;
+  override_stream_mismatch?: boolean;
 }
 
 export interface AssignStudentStreamPayload {
@@ -313,6 +316,7 @@ export interface AssignStudentStreamPayload {
   academic_year_id: string;
   section_id?: string | null;
   change_reason?: string;
+  override_stream_mismatch?: boolean;
 }
 
 export interface BatchAssignStreamPayload {
@@ -321,6 +325,7 @@ export interface BatchAssignStreamPayload {
   academic_year_id: string;
   section_id?: string | null;
   change_reason?: string;
+  override_stream_mismatch?: boolean;
 }
 
 export interface StreamAssignmentFilters {

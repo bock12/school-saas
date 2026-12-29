@@ -53,6 +53,7 @@ export default function StudentStreamAssignmentsPage() {
   const [assigningStudent, setAssigningStudent] = useState<StudentStreamAssignmentRecord | null>(null);
   const [selectedStreamId, setSelectedStreamId] = useState('');
   const [changeReason, setChangeReason] = useState('');
+  const [overrideStreamMismatch, setOverrideStreamMismatch] = useState(false);
   const [savingAssignment, setSavingAssignment] = useState(false);
 
   const [isBatchOpen, setIsBatchOpen] = useState(false);
@@ -130,6 +131,7 @@ export default function StudentStreamAssignmentsPage() {
       academic_year_id: selectedYear,
       section_id: assigningStudent.section_id,
       change_reason: changeReason || 'Stream assignment via Academic Console',
+      override_stream_mismatch: overrideStreamMismatch,
     });
 
     setSavingAssignment(false);
@@ -141,6 +143,7 @@ export default function StudentStreamAssignmentsPage() {
       setAssigningStudent(null);
       setSelectedStreamId('');
       setChangeReason('');
+      setOverrideStreamMismatch(false);
       loadAssignments();
     } else {
       showNotification('error', res.error || 'Failed to assign stream.');
@@ -587,8 +590,9 @@ export default function StudentStreamAssignmentsPage() {
                         <button
                           onClick={() => {
                             setAssigningStudent(student);
-                            setSelectedStreamId(student.stream_id || '');
+                            setSelectedStreamId(student.stream_id || student.section_stream_id || '');
                             setChangeReason('');
+                            setOverrideStreamMismatch(false);
                           }}
                           className="px-3 py-1.5 rounded-xl bg-[hsl(var(--bg-tertiary))] hover:bg-[hsl(var(--accent)/0.15)] border border-[hsl(var(--border))] hover:border-[hsl(var(--accent)/0.3)] text-xs font-bold text-[hsl(var(--text-primary))] hover:text-[hsl(var(--accent))] transition-colors inline-flex items-center gap-1"
                         >
@@ -637,6 +641,29 @@ export default function StudentStreamAssignmentsPage() {
                   ))}
                 </select>
               </div>
+
+              {assigningStudent.section_stream_id &&
+                selectedStreamId &&
+                assigningStudent.section_stream_id !== selectedStreamId && (
+                  <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs space-y-2">
+                    <div className="flex items-center gap-1.5 font-bold text-amber-600 dark:text-amber-400">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" /> Section Stream Mismatch
+                    </div>
+                    <p className="text-[11px] text-[hsl(var(--text-secondary))] leading-relaxed">
+                      This student&apos;s section (<strong>{assigningStudent.section_name}</strong>) is linked to the{' '}
+                      <strong>{assigningStudent.section_stream_name || 'another'}</strong> stream. Assigning a different stream may cause a mismatch until their class section is updated.
+                    </p>
+                    <label className="flex items-center gap-2 text-[11px] font-semibold text-[hsl(var(--text-primary))] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={overrideStreamMismatch}
+                        onChange={e => setOverrideStreamMismatch(e.target.checked)}
+                        className="rounded border-[hsl(var(--border))]"
+                      />
+                      Allow override anyway
+                    </label>
+                  </div>
+                )}
 
               {selectedStreamId && (
                 <div className="p-3.5 rounded-2xl bg-[hsl(var(--accent)/0.08)] border border-[hsl(var(--accent)/0.2)] text-xs space-y-1">

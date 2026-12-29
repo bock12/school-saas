@@ -1,9 +1,9 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   GraduationCap, Plus, Search, ArrowLeft, X, Edit3, Trash2,
-  Loader2, AlertCircle, CheckCircle2, Layers
+  Loader2, AlertCircle, CheckCircle2, Layers, RefreshCw, BookMarked, GitBranch
 } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
@@ -14,10 +14,17 @@ import {
   addClassSection,
   updateClassSection,
   deleteClassSection,
+  syncSectionStreamOfferings,
   type ClassRecord,
   type ClassSectionItem,
   type ClassTeacherOption,
+  type ClassStreamOption,
 } from '@/app/actions/academics-hub';
+import {
+  formatSectionDisplayName,
+  groupSectionsByStream,
+  partitionStreamsForClassTier,
+} from '@/lib/academics/class-structure';
 
 const ACADEMIC_TIERS = [
   'Pre-Primary / Nursery',
@@ -33,10 +40,13 @@ export default function ClassesPage() {
 
   const [classes, setClasses] = useState<ClassRecord[]>([]);
   const [teachers, setTeachers] = useState<ClassTeacherOption[]>([]);
+  const [streams, setStreams] = useState<ClassStreamOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [streamFilter, setStreamFilter] = useState('');
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
   const [migrationNotice, setMigrationNotice] = useState<string | null>(null);
+  const [syncingSectionId, setSyncingSectionId] = useState<string | null>(null);
 
   // Class create/edit modal
   const [isClassModalOpen, setIsClassModalOpen] = useState(false);
@@ -59,6 +69,8 @@ export default function ClassesPage() {
     name: '',
     capacity: 40,
     class_teacher_id: '',
+    stream_id: '',
+    sync_offerings: true,
   });
 
   // Delete confirmation
@@ -72,6 +84,7 @@ export default function ClassesPage() {
     if (res.success) {
       setClasses(res.data);
       setTeachers(res.teachers);
+      setStreams(res.streams || []);
       setMigrationNotice(res.migrationNotice || null);
     } else {
       setFeedback({ type: 'error', message: res.error || 'Failed to load classes.' });
@@ -89,16 +102,60 @@ export default function ClassesPage() {
     };
   }, [loadData]);
 
-  const filtered = classes.filter(c => {
+  const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      c.name.toLowerCase().includes(q) ||
-      c.level.toLowerCase().includes(q) ||
-      (c.supervisor_name || '').toLowerCase().includes(q) ||
-      c.sections.some(s => s.name.toLowerCase().includes(q))
-    );
-  });
+    return classes
+      .map(c => {
+        const classMatchesText =
+          !q ||
+          c.name.toLowerCase().includes(q) ||
+          c.level.toLowerCase().includes(q) ||
+          (c.supervisor_name || '').toLowerCase().includes(q);
+
+        const matchingSections = c.sections.filter(s => {
+          const matchesStream =
+            !streamFilter ||
+            (streamFilter === '__general__' ? !s.stream_id : s.stream_id === streamFilter);
+          if (!matchesStream) return false;
+          if (!q || classMatchesText) return true;
+          const display = formatSectionDisplayName(c.name, s.name, s.stream_name).toLowerCase();
+          return (
+            s.name.toLowerCase().includes(q) ||
+            (s.stream_name || '').toLowerCase().includes(q) ||
+            (s.stream_code || '').toLowerCase().includes(q) ||
+            display.includes(q)
+          );
+        });
+
+        const hasVisibleSections = matchingSections.length > 0;
+        const keepClass = streamFilter
+          ? hasVisibleSections
+          : classMatchesText || hasVisibleSections;
+
+        if (!keepClass) return null;
+        return {
+          ...c,
+          visibleSections: streamFilter || (!classMatchesText && q) ? matchingSections : c.sections,
+        };
+      })
+      .filter((c): c is ClassRecord & { visibleSections: ClassSectionItem[] } => c !== null);
+  }, [classes, search, streamFilter]);
+
+  const selectedStreamOption = useMemo(
+    () => streams.find(s => s.id === sectionForm.stream_id) || null,
+    [streams, sectionForm.stream_id]
+  );
+
+  const partitionedStreams = useMemo(() => {
+    if (!sectionTarget) return { recommended: streams, other: [] as ClassStreamOption[] };
+    return partitionStreamsForClassTier(streams, sectionTarget.level);
+  }, [streams, sectionTarget]);
+
+  const sectionPreviewLabel = useMemo(() => {
+    if (!sectionTarget) return '';
+    const arm = sectionForm.name.trim() || 'Arm';
+    return formatSectionDisplayName(sectionTarget.name, arm, selectedStreamOption?.name);
+  }, [sectionTarget, sectionForm.name, selectedStreamOption]);
 
   const openCreateClass = () => {
     setClassForm({
@@ -152,10 +209,16 @@ export default function ClassesPage() {
     }
   };
 
-  const openAddSectionModal = (cls: ClassRecord) => {
+  const openAddSectionModal = (cls: ClassRecord, defaultStreamId = '') => {
     setEditingSection(null);
     setSectionTarget(cls);
-    setSectionForm({ name: '', capacity: 40, class_teacher_id: '' });
+    setSectionForm({
+      name: '',
+      capacity: 40,
+      class_teacher_id: '',
+      stream_id: defaultStreamId,
+      sync_offerings: true,
+    });
   };
 
   const openEditSectionModal = (cls: ClassRecord, sec: ClassSectionItem) => {
@@ -165,6 +228,8 @@ export default function ClassesPage() {
       name: sec.name,
       capacity: sec.capacity,
       class_teacher_id: sec.class_teacher_id || '',
+      stream_id: sec.stream_id || '',
+      sync_offerings: false,
     });
   };
 
@@ -179,26 +244,59 @@ export default function ClassesPage() {
           name: sectionForm.name,
           capacity: sectionForm.capacity,
           class_teacher_id: sectionForm.class_teacher_id || null,
+          stream_id: sectionForm.stream_id || null,
         })
       : await addClassSection(tenant, {
           class_id: sectionTarget.id,
           name: sectionForm.name,
           capacity: sectionForm.capacity,
           class_teacher_id: sectionForm.class_teacher_id || null,
+          stream_id: sectionForm.stream_id || null,
+          sync_offerings: Boolean(sectionForm.stream_id && sectionForm.sync_offerings),
         });
     setSavingSection(false);
     if (res.success) {
       const wasEdit = Boolean(editingSection);
+      const syncedCount = !wasEdit ? (res as { syncedOfferingsCount?: number }).syncedOfferingsCount || 0 : 0;
       setSectionTarget(null);
       setEditingSection(null);
-      setSectionForm({ name: '', capacity: 40, class_teacher_id: '' });
-      setFeedback({ type: 'success', message: wasEdit ? 'Section arm updated.' : 'Section arm added.' });
+      setSectionForm({ name: '', capacity: 40, class_teacher_id: '', stream_id: '', sync_offerings: true });
+      setFeedback({
+        type: 'success',
+        message: wasEdit
+          ? 'Section arm updated.'
+          : syncedCount > 0
+            ? `Section arm added and ${syncedCount} stream subject offering${syncedCount === 1 ? '' : 's'} synced.`
+            : 'Section arm added.',
+      });
       await loadData();
     } else {
       setFeedback({
         type: 'error',
         message: res.error || (editingSection ? 'Could not update section arm.' : 'Could not add section arm.'),
       });
+    }
+  };
+
+  const handleSyncOfferings = async (cls: ClassRecord, sec: ClassSectionItem) => {
+    setSyncingSectionId(sec.id);
+    setFeedback(null);
+    const res = await syncSectionStreamOfferings(tenant, sec.id);
+    setSyncingSectionId(null);
+    const label = formatSectionDisplayName(cls.name, sec.name, sec.stream_name);
+    if (res.success) {
+      setFeedback({
+        type: 'success',
+        message:
+          res.createdCount > 0
+            ? `Synced ${res.createdCount} subject offering${res.createdCount === 1 ? '' : 's'} for ${label}${res.skippedCount > 0 ? ` (${res.skippedCount} already existed)` : ''}.`
+            : res.skippedCount > 0
+              ? `All ${res.skippedCount} stream subject offerings already exist for ${label}.`
+              : `No active subjects are mapped to the ${sec.stream_name || 'selected'} stream yet.`,
+      });
+      await loadData();
+    } else {
+      setFeedback({ type: 'error', message: res.error || 'Could not sync stream subject offerings.' });
     }
   };
 
@@ -220,8 +318,121 @@ export default function ClassesPage() {
   };
 
   const totalSections = classes.reduce((sum, c) => sum + c.sections.length, 0);
+  const totalStreamedSections = classes.reduce(
+    (sum, c) => sum + c.sections.filter(s => Boolean(s.stream_id)).length,
+    0
+  );
   const totalEnrolled = classes.reduce((sum, c) => sum + c.enrollment_count, 0);
   const totalCapacity = classes.reduce((sum, c) => sum + c.capacity, 0);
+
+  const renderSectionGroups = (cls: ClassRecord, sections: ClassSectionItem[], compact = false) => {
+    const groups = groupSectionsByStream(sections);
+    if (groups.length === 0) {
+      return (
+        <button
+          type="button"
+          onClick={() => openAddSectionModal(cls)}
+          className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-lg border border-dashed border-[hsl(var(--accent)/0.5)] text-[hsl(var(--accent))] hover:bg-[hsl(var(--accent)/0.1)]"
+        >
+          <Plus className="w-3 h-3" /> Add Arm
+        </button>
+      );
+    }
+
+    return (
+      <div className="space-y-2">
+        {groups.map(group => {
+          const isStreamed = Boolean(group.streamId);
+          return (
+            <div key={group.streamId || '__general__'} className="space-y-1">
+              {(groups.length > 1 || isStreamed) && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[hsl(var(--text-tertiary))]">
+                    <GitBranch className="w-3 h-3" />
+                    {group.streamName}
+                  </span>
+                  {isStreamed && (
+                    <button
+                      type="button"
+                      onClick={() => openAddSectionModal(cls, group.streamId || '')}
+                      className="text-[10px] font-bold text-[hsl(var(--accent))] hover:underline"
+                    >
+                      + Add arm
+                    </button>
+                  )}
+                </div>
+              )}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {group.sections.map(sec => {
+                  const fullLabel = formatSectionDisplayName(cls.name, sec.name, sec.stream_name);
+                  const isSyncing = syncingSectionId === sec.id;
+                  return (
+                    <span
+                      key={sec.id}
+                      title={`${fullLabel} · ${sec.enrollment_count}/${sec.capacity} students · ${sec.offering_count} active offerings${sec.class_teacher_name ? ` · Form Master: ${sec.class_teacher_name}` : ''}`}
+                      className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2 ${
+                        compact ? 'py-1 rounded-lg' : 'py-0.5 rounded-md'
+                      } bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-primary))]`}
+                    >
+                      {compact && <Layers className="w-3 h-3 text-[hsl(var(--text-tertiary))]" />}
+                      <span>{sec.name}</span>
+                      <span className="text-[10px] text-[hsl(var(--text-tertiary))] tabular-nums">
+                        {sec.enrollment_count}/{sec.capacity}
+                      </span>
+                      {isStreamed && (
+                        <span
+                          className="inline-flex items-center gap-0.5 text-[10px] text-[hsl(var(--text-tertiary))] tabular-nums"
+                          title={`${sec.offering_count} active subject offerings`}
+                        >
+                          <BookMarked className="w-2.5 h-2.5" />
+                          {sec.offering_count}
+                        </span>
+                      )}
+                      {isStreamed && (
+                        <button
+                          type="button"
+                          disabled={isSyncing}
+                          onClick={() => handleSyncOfferings(cls, sec)}
+                          title={`Sync ${sec.stream_name || 'stream'} subjects to ${fullLabel}`}
+                          aria-label={`Sync subjects for ${fullLabel}`}
+                          className="text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--accent))] disabled:opacity-50"
+                        >
+                          {isSyncing ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => openEditSectionModal(cls, sec)}
+                        aria-label={`Edit section ${fullLabel}`}
+                        className="text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--accent))]"
+                      >
+                        <Edit3 className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget({ kind: 'section', id: sec.id, label: fullLabel })}
+                        aria-label={`Remove section ${fullLabel}`}
+                        className="text-[hsl(var(--text-tertiary))] hover:text-rose-500"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => openAddSectionModal(cls)}
+          className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md border border-dashed border-[hsl(var(--accent)/0.5)] text-[hsl(var(--accent))] hover:bg-[hsl(var(--accent)/0.1)]"
+        >
+          <Plus className="w-3 h-3" /> Arm
+        </button>
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-5 sm:space-y-6 max-w-[1600px] mx-auto animate-fade-in w-full pb-10 min-w-0">
@@ -238,7 +449,7 @@ export default function ClassesPage() {
             <span>Classes &amp; Grade Levels</span>
           </h1>
           <p className="text-xs sm:text-sm text-[hsl(var(--text-secondary))]">
-            Manage grade levels, section arms, capacities, and class supervisors stored in your school registry.
+            Organize grade levels, optional curriculum streams, free-text section arms, capacities, and class supervisors.
           </p>
         </div>
 
@@ -280,27 +491,45 @@ export default function ClassesPage() {
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-2.5 sm:gap-4">
         {[
           { label: 'Grade Levels', value: classes.length },
-          { label: 'Section Arms', value: totalSections },
-          { label: 'Enrolled Students', value: totalEnrolled },
-          { label: 'Total Capacity', value: totalCapacity },
+          { label: 'Section Arms', value: `${totalSections}${totalStreamedSections > 0 ? ` (${totalStreamedSections} streamed)` : ''}` },
+          { label: 'Enrolled Students', value: totalEnrolled.toLocaleString() },
+          { label: 'Total Capacity', value: totalCapacity.toLocaleString() },
         ].map(stat => (
           <div key={stat.label} className="rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] p-3 sm:p-4">
             <p className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-[hsl(var(--text-tertiary))]">{stat.label}</p>
-            <p className="text-lg sm:text-2xl font-black text-[hsl(var(--text-primary))] tabular-nums mt-1">{stat.value.toLocaleString()}</p>
+            <p className="text-lg sm:text-2xl font-black text-[hsl(var(--text-primary))] tabular-nums mt-1">{stat.value}</p>
           </div>
         ))}
       </div>
 
-      {/* Search */}
-      <div className="relative">
-        <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[hsl(var(--text-tertiary))] pointer-events-none" />
-        <input
-          type="search"
-          placeholder="Search classes, tiers, section arms, or supervisors..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="w-full min-h-[44px] sm:min-h-[40px] pl-10 pr-4 rounded-xl bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] text-base sm:text-xs font-medium text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
-        />
+      {/* Search & Stream Filter */}
+      <div className="flex flex-col sm:flex-row gap-2.5">
+        <div className="relative flex-1">
+          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[hsl(var(--text-tertiary))] pointer-events-none" />
+          <input
+            type="search"
+            placeholder="Search classes, tiers, streams, section arms, or supervisors..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="w-full min-h-[44px] sm:min-h-[40px] pl-10 pr-4 rounded-xl bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] text-base sm:text-xs font-medium text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))]"
+          />
+        </div>
+        {streams.length > 0 && (
+          <select
+            value={streamFilter}
+            onChange={(e) => setStreamFilter(e.target.value)}
+            aria-label="Filter by stream"
+            className="min-h-[44px] sm:min-h-[40px] px-3.5 rounded-xl bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] text-base sm:text-xs font-semibold text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))] sm:w-56"
+          >
+            <option value="">All Streams</option>
+            {streams.map(s => (
+              <option key={s.id} value={s.id}>
+                {s.name} ({s.code})
+              </option>
+            ))}
+            <option value="__general__">General / Unstreamed</option>
+          </select>
+        )}
       </div>
 
       {loading ? (
@@ -310,12 +539,12 @@ export default function ClassesPage() {
       ) : filtered.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] py-14 px-4 text-center space-y-2.5">
           <p className="text-sm font-bold text-[hsl(var(--text-primary))]">
-            {classes.length === 0 ? 'No grade levels created yet' : 'No matching grade levels'}
+            {classes.length === 0 ? 'No grade levels created yet' : 'No matching grade levels or sections'}
           </p>
           <p className="text-xs text-[hsl(var(--text-secondary))]">
             {classes.length === 0
-              ? 'Create your first grade level (e.g. JSS 1, SS 1) and then add section arms.'
-              : 'Try adjusting your search filter.'}
+              ? 'Create your first grade level (e.g. JSS 1, SS 1) and then add section arms with optional streams.'
+              : 'Try adjusting your search or stream filter.'}
           </p>
           {classes.length === 0 && (
             <button
@@ -335,7 +564,7 @@ export default function ClassesPage() {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-[hsl(var(--border))] bg-[hsl(var(--bg-tertiary)/0.45)]">
-                    {['Class Level', 'Tier / Division', 'Supervisor', 'Section Arms', 'Enrollment', 'Actions'].map(h => (
+                    {['Class Level', 'Tier / Division', 'Supervisor', 'Section Arms (by Stream)', 'Enrollment', 'Actions'].map(h => (
                       <th key={h} className="text-[11px] font-bold text-[hsl(var(--text-tertiary))] uppercase tracking-wider px-5 py-3.5 whitespace-nowrap">
                         {h}
                       </th>
@@ -346,7 +575,7 @@ export default function ClassesPage() {
                   {filtered.map(c => {
                     const percent = c.capacity > 0 ? Math.min(100, Math.round((c.enrollment_count / c.capacity) * 100)) : 0;
                     return (
-                      <tr key={c.id} className="hover:bg-[hsl(var(--bg-tertiary)/0.3)] transition-colors">
+                      <tr key={c.id} className="hover:bg-[hsl(var(--bg-tertiary)/0.3)] transition-colors align-top">
                         <td className="px-5 py-4">
                           <div className="flex items-center gap-2 font-bold text-sm text-[hsl(var(--text-primary))]">
                             <GraduationCap className="w-4 h-4 text-[hsl(var(--accent))] shrink-0" />
@@ -358,48 +587,12 @@ export default function ClassesPage() {
                             )}
                           </div>
                         </td>
-                        <td className="px-5 py-4 text-[hsl(var(--text-secondary))] font-medium">{c.level}</td>
-                        <td className="px-5 py-4 text-[hsl(var(--text-primary))] font-semibold">
+                        <td className="px-5 py-4 text-[hsl(var(--text-secondary))] font-medium whitespace-nowrap">{c.level}</td>
+                        <td className="px-5 py-4 text-[hsl(var(--text-primary))] font-semibold whitespace-nowrap">
                           {c.supervisor_name || <span className="text-[hsl(var(--text-tertiary))] font-normal">Unassigned</span>}
                         </td>
-                        <td className="px-5 py-4">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {c.sections.map(sec => (
-                              <span
-                                key={sec.id}
-                                title={`${sec.name} · ${sec.enrollment_count}/${sec.capacity}${sec.class_teacher_name ? ` · Form Master: ${sec.class_teacher_name}` : ''}`}
-                                className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))]"
-                              >
-                                <span>{sec.name}</span>
-                                <span className="text-[10px] text-[hsl(var(--text-tertiary))] tabular-nums">
-                                  {sec.enrollment_count}/{sec.capacity}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => openEditSectionModal(c, sec)}
-                                  aria-label={`Edit section ${sec.name}`}
-                                  className="text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--accent))]"
-                                >
-                                  <Edit3 className="w-3 h-3" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setDeleteTarget({ kind: 'section', id: sec.id, label: `${c.name} ${sec.name}` })}
-                                  aria-label={`Remove section ${sec.name}`}
-                                  className="text-[hsl(var(--text-tertiary))] hover:text-rose-500"
-                                >
-                                  <X className="w-3 h-3" />
-                                </button>
-                              </span>
-                            ))}
-                            <button
-                              type="button"
-                              onClick={() => openAddSectionModal(c)}
-                              className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md border border-dashed border-[hsl(var(--accent)/0.5)] text-[hsl(var(--accent))] hover:bg-[hsl(var(--accent)/0.1)]"
-                            >
-                              <Plus className="w-3 h-3" /> Arm
-                            </button>
-                          </div>
+                        <td className="px-5 py-4 min-w-[260px]">
+                          {renderSectionGroups(c, c.visibleSections, false)}
                         </td>
                         <td className="px-5 py-4">
                           <div className="flex items-center gap-2.5 tabular-nums">
@@ -475,40 +668,7 @@ export default function ClassesPage() {
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap gap-1.5">
-                    {c.sections.map(sec => (
-                      <span
-                        key={sec.id}
-                        className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2 py-1 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-[hsl(var(--text-secondary))]"
-                      >
-                        <Layers className="w-3 h-3" /> {sec.name}
-                        <span className="text-[10px] text-[hsl(var(--text-tertiary))] tabular-nums">
-                          {sec.enrollment_count}/{sec.capacity}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => openEditSectionModal(c, sec)}
-                          aria-label={`Edit section ${sec.name}`}
-                        >
-                          <Edit3 className="w-3 h-3 text-[hsl(var(--text-tertiary))]" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTarget({ kind: 'section', id: sec.id, label: `${c.name} ${sec.name}` })}
-                          aria-label={`Remove section ${sec.name}`}
-                        >
-                          <X className="w-3 h-3 text-[hsl(var(--text-tertiary))]" />
-                        </button>
-                      </span>
-                    ))}
-                    <button
-                      type="button"
-                      onClick={() => openAddSectionModal(c)}
-                      className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-lg border border-dashed border-[hsl(var(--accent)/0.5)] text-[hsl(var(--accent))]"
-                    >
-                      <Plus className="w-3 h-3" /> Add Arm
-                    </button>
-                  </div>
+                  {renderSectionGroups(c, c.visibleSections, true)}
 
                   <div className="pt-2.5 border-t border-[hsl(var(--border)/0.6)] flex items-center justify-between text-xs font-bold tabular-nums">
                     <span className="text-[hsl(var(--text-secondary))]">Enrollment</span>
@@ -639,7 +799,7 @@ export default function ClassesPage() {
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/60 backdrop-blur-sm">
           <form
             onSubmit={handleSaveSection}
-            className="w-full sm:max-w-md flex flex-col overflow-hidden bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-t-2xl sm:rounded-2xl shadow-2xl"
+            className="w-full sm:max-w-md max-h-[92dvh] flex flex-col overflow-hidden bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-t-2xl sm:rounded-2xl shadow-2xl"
           >
             <div className="flex items-center justify-between px-5 py-4 border-b border-[hsl(var(--border))]">
               <h3 className="text-base font-black text-[hsl(var(--text-primary))]">
@@ -657,18 +817,64 @@ export default function ClassesPage() {
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-5 space-y-3.5">
+            <div className="p-5 space-y-3.5 overflow-y-auto">
               <div>
-                <label className="block text-[11px] font-bold text-[hsl(var(--text-tertiary))] uppercase tracking-wider mb-1">Arm Name *</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-[11px] font-bold text-[hsl(var(--text-tertiary))] uppercase tracking-wider">
+                    Curriculum Stream (Optional)
+                  </label>
+                  <Link
+                    href={`/${tenant}/admin/academics/streams`}
+                    className="text-[10px] font-bold text-[hsl(var(--accent))] hover:underline"
+                  >
+                    Manage Streams
+                  </Link>
+                </div>
+                <select
+                  value={sectionForm.stream_id}
+                  onChange={e => setSectionForm(p => ({ ...p, stream_id: e.target.value }))}
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-base sm:text-xs font-bold text-[hsl(var(--text-primary))]"
+                >
+                  <option value="">None / General (e.g. JSS, Primary)</option>
+                  {partitionedStreams.recommended.length > 0 && (
+                    <optgroup label={`Recommended for ${sectionTarget.level}`}>
+                      {partitionedStreams.recommended.map(s => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} ({s.code})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {partitionedStreams.other.length > 0 && (
+                    <optgroup label="Other Active Streams">
+                      {partitionedStreams.other.map(s => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} ({s.code}){s.level ? ` · ${s.level}` : ''}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-[hsl(var(--text-tertiary))] uppercase tracking-wider mb-1">
+                  Section / Arm Label *
+                </label>
                 <input
                   required
                   type="text"
-                  placeholder="e.g. Science, Arts, Arm A"
+                  placeholder={selectedStreamOption ? 'e.g. 1, 2, Arm A, Gold' : 'e.g. A, B, Science 1, Gold'}
                   value={sectionForm.name}
                   onChange={e => setSectionForm(p => ({ ...p, name: e.target.value }))}
                   className="w-full min-h-[44px] px-3 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-base sm:text-xs font-bold text-[hsl(var(--text-primary))]"
                 />
+                <p className="text-[11px] text-[hsl(var(--text-secondary))] mt-1.5">
+                  Display label preview:{' '}
+                  <strong className="text-[hsl(var(--text-primary))]">{sectionPreviewLabel}</strong>
+                </p>
               </div>
+
               <div>
                 <label className="block text-[11px] font-bold text-[hsl(var(--text-tertiary))] uppercase tracking-wider mb-1">Capacity</label>
                 <input
@@ -691,6 +897,21 @@ export default function ClassesPage() {
                   {teachers.map(t => <option key={t.id} value={t.id}>{t.full_name}</option>)}
                 </select>
               </div>
+
+              {!editingSection && sectionForm.stream_id && (
+                <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[hsl(var(--accent)/0.08)] border border-[hsl(var(--accent)/0.25)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={sectionForm.sync_offerings}
+                    onChange={e => setSectionForm(p => ({ ...p, sync_offerings: e.target.checked }))}
+                    className="mt-0.5 rounded border-[hsl(var(--border))]"
+                  />
+                  <span className="text-[11px] leading-snug text-[hsl(var(--text-secondary))]">
+                    <strong className="text-[hsl(var(--text-primary))] block">Auto-sync stream subjects</strong>
+                    Create active subject offerings for this section from the {selectedStreamOption?.name || 'selected'} stream&apos;s curriculum rules for the current academic year.
+                  </span>
+                </label>
+              )}
             </div>
             <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 px-5 py-4 border-t border-[hsl(var(--border))]">
               <button
