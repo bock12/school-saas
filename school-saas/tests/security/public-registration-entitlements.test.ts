@@ -64,4 +64,5 @@ test('public registration UI prevents launching paid plans as self-service tenan
   assert.match(source, /selectedPlan !== 'starter'/, 'paid selections must be blocked in the UI');
   assert.match(source, /Paid plans require verified payment or administrative approval/i);
   assert.match(source, /disabled=\{submitting \|\| selectedPlan !== 'starter'\}/);
+  assert.doesNotMatch(source, /30-Day Free Trial/i, 'UI must not claim a trial duration that conflicts with the database default');
 });
