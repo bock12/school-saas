@@ -5,7 +5,7 @@ import path from 'node:path';
 import pg from 'pg';
 
 const { Client } = pg;
-const databaseUrl = process.env.TASK_0007_TEST_DATABASE_URL;
+const databaseUrl = process.env.CALENDAR_TEST_DATABASE_URL;
 const calendarMigration = fs.readFileSync(
   path.join(process.cwd(), 'supabase/migrations/040_academic_calendar_events.sql'),
   'utf8',
@@ -19,9 +19,9 @@ const integrityMigration = fs.readFileSync(
   'PostgreSQL 17 enforces calendar RLS tenant isolation for reads and writes',
   async () => {
     const testDatabaseUrl = databaseUrl ?? '';
-    assert.ok(testDatabaseUrl, 'TASK_0007_TEST_DATABASE_URL is required for database integration tests');
+    assert.ok(testDatabaseUrl, 'CALENDAR_TEST_DATABASE_URL is required for isolated calendar integration tests');
     const testHost = new URL(testDatabaseUrl).hostname;
-    assert.ok(['localhost', '127.0.0.1', '::1'].includes(testHost), 'TASK_0007_TEST_DATABASE_URL must use a local disposable PostgreSQL instance');
+    assert.ok(['localhost', '127.0.0.1', '::1'].includes(testHost), 'CALENDAR_TEST_DATABASE_URL must use a local disposable PostgreSQL instance');
 
     const client = new Client({
       connectionString: testDatabaseUrl,
@@ -35,7 +35,7 @@ const integrityMigration = fs.readFileSync(
       const versionNum = Number(version.rows[0].server_version_num);
       assert.ok(
         versionNum >= 170000 && versionNum < 180000,
-        'TASK_0007_TEST_DATABASE_URL must point to PostgreSQL 17',
+        'CALENDAR_TEST_DATABASE_URL must point to PostgreSQL 17',
       );
 
       await client.query('BEGIN');
