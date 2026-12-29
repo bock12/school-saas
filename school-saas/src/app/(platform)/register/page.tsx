@@ -46,7 +46,7 @@ const PLANS = [
   {
     id: 'starter',
     name: 'Starter Campus',
-    badge: '30-Day Free Trial',
+    badge: 'Free Trial',
     price: 'Free Trial',
     period: 'No credit card required',
     desc: 'Perfect for standalone primary or secondary schools getting started with digitized academic records.',
@@ -1173,7 +1173,7 @@ export default function RegisterPage() {
                       Select Your Subscription Tier
                     </h2>
                     <p className="text-xs sm:text-sm text-[hsl(var(--text-secondary))] leading-relaxed">
-                      Start with a 30-day Starter trial. Paid tiers require verified payment or administrator approval and cannot be activated through this self-service form.
+                      Start with the Starter trial. Paid tiers require verified payment or administrator approval and cannot be activated through this self-service form.
                     </p>
                   </div>
 
@@ -1452,7 +1452,7 @@ export default function RegisterPage() {
                       role="alert"
                       className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-xs leading-relaxed text-amber-600"
                     >
-                      Paid plans require verified payment or administrative approval. This public form can provision only the 30-day Starter trial. Choose Starter to continue.
+                      Paid plans require verified payment or administrative approval. This public form can provision only the Starter trial. Choose Starter to continue.
                     </div>
                   )}
 
