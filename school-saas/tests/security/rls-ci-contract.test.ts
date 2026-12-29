@@ -5,7 +5,9 @@ import path from 'node:path';
 
 const appRoot = process.cwd();
 const workflow = fs.readFileSync(path.join(appRoot, '..', '.github/workflows/node.js.yml'), 'utf8');
-const rlsTest = fs.readFileSync(path.join(appRoot, 'tests/security/rls-database-boundary.test.ts'), 'utf8');\nconst calendarRlsTest = fs.readFileSync(path.join(appRoot, 'tests/security/calendar-rls-tenant-isolation.test.ts'), 'utf8');\nconst calendarIntegrityTest = fs.readFileSync(path.join(appRoot, 'tests/security/calendar-tenant-integrity.test.ts'), 'utf8');
+const rlsTest = fs.readFileSync(path.join(appRoot, 'tests/security/rls-database-boundary.test.ts'), 'utf8');
+const calendarRlsTest = fs.readFileSync(path.join(appRoot, 'tests/security/calendar-rls-tenant-isolation.test.ts'), 'utf8');
+const calendarIntegrityTest = fs.readFileSync(path.join(appRoot, 'tests/security/calendar-tenant-integrity.test.ts'), 'utf8');
 const bootstrap = fs.readFileSync(path.join(appRoot, 'tests/security/postgres-ci-bootstrap.sql'), 'utf8');
 const hierarchyMigration = fs.readFileSync(path.join(appRoot, 'supabase/migrations/011_hierarchy_columns.sql'), 'utf8');
 const migrationRunner = fs.readFileSync(path.join(appRoot, 'scripts/run-migrations.cjs'), 'utf8');
@@ -15,10 +17,19 @@ test('TASK-0009: CI provisions PostgreSQL 17 and applies repository migrations b
   assert.match(workflow, /TASK_0007_TEST_DATABASE_URL:\s*postgresql:\/\/postgres:postgres@localhost:5432\/school_saas_security_test/);
   assert.match(workflow, /psql "\$TASK_0007_TEST_DATABASE_URL".*-f tests\/security\/postgres-ci-bootstrap\.sql/);
   assert.match(workflow, /DATABASE_URL="\$TASK_0007_TEST_DATABASE_URL" node scripts\/run-migrations\.cjs/);
-  assert.match(workflow, /CALENDAR_TEST_DATABASE_URL:\s*postgresql:\/\/postgres:postgres@localhost:5432\/school_saas_calendar_test/);\n  assert.match(workflow, /CREATE DATABASE school_saas_calendar_test/);\n  assert.match(workflow, /CI:\s*"true"/);
+  assert.match(workflow, /CALENDAR_TEST_DATABASE_URL:\s*postgresql:\/\/postgres:postgres@localhost:5432\/school_saas_calendar_test/);
+  assert.match(workflow, /CREATE DATABASE school_saas_calendar_test/);
+  assert.match(workflow, /CI:\s*"true"/);
 });
 
-test('TASK-0009: calendar database tests use an isolated disposable database', () => {\n  assert.match(calendarRlsTest, /process\\.env\\.CALENDAR_TEST_DATABASE_URL/);\n  assert.match(calendarIntegrityTest, /process\\.env\\.CALENDAR_TEST_DATABASE_URL/);\n  assert.doesNotMatch(calendarRlsTest, /process\\.env\\.TASK_0007_TEST_DATABASE_URL/);\n  assert.doesNotMatch(calendarIntegrityTest, /process\\.env\\.TASK_0007_TEST_DATABASE_URL/);\n});\n\ntest('TASK-0009: broad RLS test uses canonical CI URL and rejects remote databases', () => {
+test('TASK-0009: calendar database tests use an isolated disposable database', () => {
+  assert.match(calendarRlsTest, /process\\.env\\.CALENDAR_TEST_DATABASE_URL/);
+  assert.match(calendarIntegrityTest, /process\\.env\\.CALENDAR_TEST_DATABASE_URL/);
+  assert.doesNotMatch(calendarRlsTest, /process\\.env\\.TASK_0007_TEST_DATABASE_URL/);
+  assert.doesNotMatch(calendarIntegrityTest, /process\\.env\\.TASK_0007_TEST_DATABASE_URL/);
+});
+
+test('TASK-0009: broad RLS test uses canonical CI URL and rejects remote databases', () => {
   assert.match(rlsTest, /process\.env\.TASK_0007_TEST_DATABASE_URL/);
   assert.match(rlsTest, /isCi && !dbUrl/);
   assert.match(rlsTest, /only permits a loopback disposable PostgreSQL database/);
