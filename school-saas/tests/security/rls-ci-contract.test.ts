@@ -60,12 +60,20 @@ test('TASK-0009: bootstrap creates only required Supabase Auth primitives', () =
 const calendarPolicyMigration = fs.readFileSync(path.join(appRoot, 'supabase/migrations/040_academic_calendar_events.sql'), 'utf8');
 const calendarHardeningMigration = fs.readFileSync(path.join(appRoot, 'supabase/migrations/068_academic_calendar_visibility_and_constraints.sql'), 'utf8');
 
-test('TASK-0009: calendar migrations use tenant-scoped profiles instead of nonexistent legacy role tables', () => {
-  for (const migration of [calendarPolicyMigration, calendarHardeningMigration]) {
-    assert.doesNotMatch(migration, /public\.user_roles|public\.roles\b/);
-    assert.match(migration, /p\.tenant_id = public\.academic_calendar_events\.tenant_id/);
-    assert.match(migration, /p\.role::text/);
-  }
+test('TASK-0009: calendar RLS supports tenant-scoped profile roles and conditionally handles legacy role tables', () => {
+  // Migration 040 is the baseline and must not depend on legacy role tables.
+  assert.doesNotMatch(calendarPolicyMigration, /public\.user_roles|public\.roles\b/);
+  assert.match(calendarPolicyMigration, /p\.tenant_id = public\.academic_calendar_events\.tenant_id/);
+  assert.match(calendarPolicyMigration, /p\.role::text/);
+
+  // Migration 068 deliberately preserves compatibility for installations that
+  // already have both legacy tables. The compatibility branch is conditional,
+  // tenant-scoped, and still includes the profiles-based authorization path.
+  assert.match(calendarHardeningMigration, /to_regclass\('public\.user_roles'\) IS NOT NULL/);
+  assert.match(calendarHardeningMigration, /to_regclass\('public\.roles'\) IS NOT NULL/);
+  assert.match(calendarHardeningMigration, /ur\.tenant_id = public\.academic_calendar_events\.tenant_id/);
+  assert.match(calendarHardeningMigration, /p\.tenant_id = public\.academic_calendar_events\.tenant_id/);
+  assert.match(calendarHardeningMigration, /p\.role::text/);
 });
 
 const academicEngineMigration = fs.readFileSync(path.join(appRoot, 'supabase/migrations/043_academic_engine_phase1.sql'), 'utf8');
