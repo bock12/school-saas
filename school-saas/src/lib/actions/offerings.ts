@@ -46,7 +46,7 @@ export interface SubjectOfferingRecord {
   enrollment_capacity?: number;
   current_enrollment?: number;
   is_compulsory: boolean;
-  requirement_type?: 'core' | 'elective';
+  requirement_type?: 'core' | 'elective' | 'optional' | 'applied' | 'everyday';
   elective_group?: string;
   overload_flag?: boolean;
   status: string;
@@ -252,7 +252,7 @@ export async function createSubjectOffering(
     duration_minutes?: number;
     enrollment_capacity?: number;
     is_compulsory?: boolean;
-    requirement_type?: 'core' | 'elective';
+    requirement_type?: 'core' | 'elective' | 'optional' | 'applied' | 'everyday';
     elective_group?: string;
     override_overload?: boolean;
   }
@@ -388,7 +388,7 @@ export async function createSubjectOffering(
         payload.periods_per_week || 4,
         payload.duration_minutes || 40,
         payload.enrollment_capacity || null,
-        payload.is_compulsory ?? true,
+        payload.is_compulsory ?? (payload.requirement_type ? payload.requirement_type === 'core' : true),
         payload.requirement_type || 'core',
         payload.elective_group || null,
         isOverloaded,

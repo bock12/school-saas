@@ -26,6 +26,10 @@ import {
   type TimetableEntryRecord,
   type TimetableSlotDef,
 } from '@/app/actions/academics-hub';
+import {
+  evaluateTimetableMbsseBaseline,
+  MBSSE_TIMETABLE_BASELINE,
+} from '@/lib/academics/sl-sssc-framework';
 
 type Tab = 'timetables' | 'templates' | 'rules';
 
@@ -573,6 +577,28 @@ export function TimetableDashboard() {
           <Settings className="w-4 h-4" /> Engine Settings
         </button>
       </div>
+
+      {(() => {
+        const refTpl = templates[0];
+        const evaluation = refTpl ? evaluateTimetableMbsseBaseline(refTpl) : null;
+        return (
+          <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary)/0.7)] px-4 py-3 flex items-start gap-2.5 text-xs">
+            <Clock className="w-4 h-4 text-[hsl(var(--accent))] shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <p className="font-bold text-[hsl(var(--text-primary))]">
+                MBSSE SSSC Baseline: {MBSSE_TIMETABLE_BASELINE.periodMinutes} min × {MBSSE_TIMETABLE_BASELINE.periodsPerDay} periods/day × {MBSSE_TIMETABLE_BASELINE.daysPerWeek} days ({MBSSE_TIMETABLE_BASELINE.periodsPerWeek} periods/week)
+              </p>
+              <p className="text-[11px] text-[hsl(var(--text-secondary))]">
+                {evaluation
+                  ? evaluation.matchesBaseline
+                    ? `Template "${refTpl.name}" matches the MBSSE SSSC teaching-time baseline.`
+                    : `Template "${refTpl.name}" differs from baseline: ${evaluation.differences.join(', ')} (non-blocking).`
+                  : 'Reference guidance for Senior Secondary schools delivering up to 5 specialist streams.'}
+              </p>
+            </div>
+          </div>
+        );
+      })()}
 
       {migrationNotice && (
         <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 flex items-start gap-2.5 text-xs text-amber-800 dark:text-amber-300">

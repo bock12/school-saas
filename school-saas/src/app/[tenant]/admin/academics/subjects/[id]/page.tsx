@@ -17,6 +17,7 @@ import {
 } from '@/app/actions/subjects';
 import { getCurriculumVersions, CurriculumVersionRecord } from '@/app/actions/curriculum';
 import { getSubjectOfferings, SubjectOfferingRecord } from '@/app/actions/offerings';
+import { getDepartmentTeachers } from '@/app/actions/departments';
 
 export default function SubjectDetailsPage() {
   const params = useParams();
@@ -28,6 +29,7 @@ export default function SubjectDetailsPage() {
   const [curriculumVersions, setCurriculumVersions] = useState<CurriculumVersionRecord[]>([]);
   const [offerings, setOfferings] = useState<SubjectOfferingRecord[]>([]);
   const [departments, setDepartments] = useState<{ id: string; name: string }[]>([]);
+  const [teachers, setTeachers] = useState<{ id: string; name: string }[]>([]);
   const [streams, setStreams] = useState<CurriculumStreamRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -51,11 +53,12 @@ export default function SubjectDetailsPage() {
     setError('');
 
     try {
-      const [subjRes, cvRes, offRes, deptRes, strRes] = await Promise.all([
+      const [subjRes, cvRes, offRes, deptRes, teacherRes, strRes] = await Promise.all([
         getSubjectById(tenant, subjectId),
         getCurriculumVersions(tenant, { subject_id: subjectId }),
         getSubjectOfferings(tenant, { subject_id: subjectId }),
         getDepartments(tenant),
+        getDepartmentTeachers(tenant),
         getCurriculumStreams(tenant),
       ]);
 
@@ -71,6 +74,7 @@ export default function SubjectDetailsPage() {
           category: subjRes.data.category,
           subject_type: subjRes.data.subject_type,
           department_id: subjRes.data.department_id,
+          head_teacher_id: subjRes.data.head_teacher_id ?? null,
           is_elective: subjRes.data.is_elective,
           is_examinable: subjRes.data.is_examinable,
           default_periods_per_week: subjRes.data.default_periods_per_week,
@@ -85,6 +89,7 @@ export default function SubjectDetailsPage() {
       if (cvRes.success) setCurriculumVersions(cvRes.data);
       if (offRes.success) setOfferings(offRes.data);
       if (deptRes.success) setDepartments(deptRes.data);
+      if (teacherRes.success) setTeachers(teacherRes.data);
       if (strRes.success) setStreams(strRes.data);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to load subject dossier.');
@@ -298,12 +303,14 @@ export default function SubjectDetailsPage() {
 
         <div className="glass-card rounded-3xl p-4 border border-[hsl(var(--border))] space-y-1">
           <div className="flex items-center gap-2 text-[hsl(var(--text-tertiary))] text-xs font-bold">
-            <Building2 className="w-3.5 h-3.5 text-[hsl(var(--accent))]" /> Department
+            <Building2 className="w-3.5 h-3.5 text-[hsl(var(--accent))]" /> Department &amp; Head
           </div>
           <p className="text-sm font-black text-[hsl(var(--text-primary))] truncate">
             {subject.department_name || 'No Department'}
           </p>
-          <p className="text-[11px] text-[hsl(var(--text-secondary))] capitalize">{subject.category.replace('_', ' ')}</p>
+          <p className="text-[11px] text-[hsl(var(--text-secondary))] truncate">
+            {subject.head_teacher_name ? `Subject Head: ${subject.head_teacher_name}` : 'Subject Head unassigned'}
+          </p>
         </div>
 
         <div className="glass-card rounded-3xl p-4 border border-[hsl(var(--border))] space-y-1">
@@ -530,7 +537,7 @@ export default function SubjectDetailsPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="space-y-1">
                   <label className="text-xs font-bold text-[hsl(var(--text-secondary))]">School Code</label>
                   <input
@@ -550,6 +557,19 @@ export default function SubjectDetailsPage() {
                     <option value="">No Department</option>
                     {departments.map(d => (
                       <option key={d.id} value={d.id}>{d.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-[hsl(var(--text-secondary))]">Subject Head</label>
+                  <select
+                    value={editForm.head_teacher_id || ''}
+                    onChange={e => setEditForm(p => p ? { ...p, head_teacher_id: e.target.value || null } : null)}
+                    className="w-full h-11 px-4 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm font-semibold text-[hsl(var(--text-primary))]"
+                  >
+                    <option value="">Unassigned</option>
+                    {teachers.map(t => (
+                      <option key={t.id} value={t.id}>{t.name}</option>
                     ))}
                   </select>
                 </div>

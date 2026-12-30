@@ -4,9 +4,12 @@
 export type {
   DepartmentRecord,
   DepartmentPayload,
+  DepartmentSubjectCreatePayload,
   DepartmentFilters,
   DepartmentMemberTeacher,
+  DepartmentSubjectTeacher,
   DepartmentSubjectItem,
+  SubjectClassAssignment,
   DepartmentDetailData,
 } from '@/lib/actions/departments';
 
@@ -17,8 +20,13 @@ import {
   createDepartment as createDepartmentAction,
   updateDepartment as updateDepartmentAction,
   toggleDepartmentStatus as toggleDepartmentStatusAction,
+  promoteLegacySubdepartment as promoteLegacySubdepartmentAction,
   assignTeacherToDepartment as assignTeacherToDepartmentAction,
   assignSubjectToDepartment as assignSubjectToDepartmentAction,
+  createDepartmentSubject as createDepartmentSubjectAction,
+  setSubjectHead as setSubjectHeadAction,
+  assignTeacherToSubject as assignTeacherToSubjectAction,
+  removeTeacherFromSubject as removeTeacherFromSubjectAction,
   deleteDepartment as deleteDepartmentAction,
   getDepartmentTeachers as getDepartmentTeachersAction,
   getParentDepartments as getParentDepartmentsAction,
@@ -49,12 +57,32 @@ export async function toggleDepartmentStatus(...args: Parameters<typeof toggleDe
   return toggleDepartmentStatusAction(...args);
 }
 
+export async function promoteLegacySubdepartment(...args: Parameters<typeof promoteLegacySubdepartmentAction>) {
+  return promoteLegacySubdepartmentAction(...args);
+}
+
 export async function assignTeacherToDepartment(...args: Parameters<typeof assignTeacherToDepartmentAction>) {
   return assignTeacherToDepartmentAction(...args);
 }
 
 export async function assignSubjectToDepartment(...args: Parameters<typeof assignSubjectToDepartmentAction>) {
   return assignSubjectToDepartmentAction(...args);
+}
+
+export async function createDepartmentSubject(...args: Parameters<typeof createDepartmentSubjectAction>) {
+  return createDepartmentSubjectAction(...args);
+}
+
+export async function setSubjectHead(...args: Parameters<typeof setSubjectHeadAction>) {
+  return setSubjectHeadAction(...args);
+}
+
+export async function assignTeacherToSubject(...args: Parameters<typeof assignTeacherToSubjectAction>) {
+  return assignTeacherToSubjectAction(...args);
+}
+
+export async function removeTeacherFromSubject(...args: Parameters<typeof removeTeacherFromSubjectAction>) {
+  return removeTeacherFromSubjectAction(...args);
 }
 
 export async function deleteDepartment(...args: Parameters<typeof deleteDepartmentAction>) {

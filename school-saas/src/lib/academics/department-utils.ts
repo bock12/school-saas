@@ -1,3 +1,33 @@
+export interface SubjectClassAssignment {
+  offering_id: string;
+  class_label: string;
+  periods_per_week: number;
+}
+
+export interface DepartmentSubjectTeacherNode {
+  teacher_id: string;
+  name: string;
+  email: string | null;
+  specialization?: string | null;
+  is_subject_head: boolean;
+  is_primary: boolean;
+  qualification_level?: string | null;
+  class_assignments: SubjectClassAssignment[];
+}
+
+export interface DepartmentSubjectNode {
+  id: string;
+  name: string;
+  code: string | null;
+  category: string | null;
+  is_active: boolean;
+  department_id: string | null;
+  head_teacher_id: string | null;
+  head_teacher_name: string | null;
+  assigned_teachers: DepartmentSubjectTeacherNode[];
+  class_count: number;
+}
+
 export interface DepartmentHierarchyItem {
   id: string;
   name: string;
@@ -11,6 +41,8 @@ export interface DepartmentHierarchyItem {
   teacher_count?: number;
   subject_count?: number;
   child_count?: number;
+  subject_names?: string[];
+  subjects?: DepartmentSubjectNode[];
   created_at?: string;
 }
 
@@ -50,6 +82,38 @@ export function normalizeDepartmentCode(
     .map((w) => w[0])
     .join('')
     .toUpperCase();
+}
+
+export function normalizeSubjectCode(
+  rawCode: string | null | undefined,
+  fallbackName: string
+): string {
+  const cleaned = (rawCode ?? '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '');
+
+  if (cleaned.length > 0) {
+    return cleaned.slice(0, 16);
+  }
+
+  const words = fallbackName
+    .trim()
+    .replace(/[^A-Za-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+
+  if (words.length === 0) return 'SUB';
+  if (words.length === 1) {
+    return words[0].replace(/[^A-Z0-9]/gi, '').slice(0, 4).toUpperCase() || 'SUB';
+  }
+  return (
+    words
+      .slice(0, 3)
+      .map((w) => w[0])
+      .join('')
+      .toUpperCase() || 'SUB'
+  );
 }
 
 export function wouldCreateDepartmentCycle(
@@ -125,6 +189,19 @@ export function buildDepartmentTree<T extends DepartmentHierarchyItem>(
   return roots;
 }
 
+export function formatDepartmentStructureSummary(
+  subjects: DepartmentSubjectNode[] | undefined
+): string {
+  if (!subjects || subjects.length === 0) return 'No subjects';
+  return subjects
+    .map((s) => {
+      const head = s.head_teacher_name ? `Head: ${s.head_teacher_name}` : 'No Subject Head';
+      const teacherCount = s.assigned_teachers.length;
+      return `${s.name} (${head}, ${teacherCount} teacher${teacherCount === 1 ? '' : 's'})`;
+    })
+    .join('; ');
+}
+
 function csvCell(value: unknown): string {
   const raw = value === null || value === undefined ? '' : String(value);
   const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
@@ -134,25 +211,27 @@ function csvCell(value: unknown): string {
 export function departmentsToCsv(departments: DepartmentHierarchyItem[]): string {
   const headers = [
     'Code',
-    'Name',
-    'Parent Faculty',
+    'Department Name',
     'Head of Department',
-    'Active Teachers',
-    'Subjects',
-    'Sub-departments',
+    'Subjects (Sub-departments)',
+    'Teachers',
     'Status',
+    'Subjects & Subject Heads',
     'Description',
   ];
 
   const rows = departments.map((d) => [
     csvCell(d.code),
     csvCell(d.name),
-    csvCell(d.parent_name || 'Top-level Faculty'),
     csvCell(d.head_teacher_name || 'Unassigned'),
+    csvCell(d.subject_count ?? d.subjects?.length ?? 0),
     csvCell(d.teacher_count ?? 0),
-    csvCell(d.subject_count ?? 0),
-    csvCell(d.child_count ?? 0),
     csvCell(d.is_active ? 'Active' : 'Inactive'),
+    csvCell(
+      d.subjects && d.subjects.length > 0
+        ? formatDepartmentStructureSummary(d.subjects)
+        : (d.subject_names || []).join('; ')
+    ),
     csvCell(d.description || ''),
   ]);
 

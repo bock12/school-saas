@@ -13,8 +13,16 @@ import {
   ElectiveSubmissionAdminRow,
   ReviewStudentElectivesPayload,
   StreamElectiveGroupOption,
-  StudentEnrolledSubjectDetail
+  StudentEnrolledSubjectDetail,
+  MbsseChoiceOfferingOption,
+  MbsseChoiceTemplateData,
 } from '@/lib/types/curriculum';
+import {
+  inferSubjectTier,
+  validateMbsseChoiceTemplate,
+  type SssCurriculumMode,
+  type SubjectTier,
+} from '@/lib/academics/sl-sssc-framework';
 
 async function resolveTenantAndActor(slugOrId: string): Promise<{ tenantId: string | null; userId: string | null; isStaff: boolean }> {
   if (!slugOrId || slugOrId === 'undefined' || slugOrId === 'null') {
@@ -1068,5 +1076,508 @@ export async function ensureElectiveRulesAndOfferingsSeeded(
     return { success: true, message: 'Elective groups and offerings initialized successfully.' };
   } catch (err: any) {
     return { success: false, message: '', error: err.message };
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// MBSSE SSSC CHOICE TEMPLATE (4-BUCKET CROSS-STREAM ENGINE)
+// ─────────────────────────────────────────────────────────────
+
+export async function getMbsseChoiceTemplateOptions(
+  tenantSlug: string,
+  studentId?: string,
+  academicYearId?: string
+): Promise<{ success: boolean; data?: MbsseChoiceTemplateData; error?: string }> {
+  try {
+    const { tenantId, userId, isStaff } = await resolveTenantAndActor(tenantSlug);
+    if (!userId) return { success: false, error: 'Authentication required.' };
+    if (!tenantId) return { success: false, error: 'Unauthorized or tenant not found.' };
+
+    const pool = getPgPool();
+    if (!pool) return { success: false, error: 'Database unavailable.' };
+
+    let curriculumMode: SssCurriculumMode = 'flexible';
+    try {
+      const modeRes = await pool.query(
+        `SELECT sss_curriculum_mode FROM tenants WHERE id = $1 LIMIT 1`,
+        [tenantId]
+      );
+      if (modeRes.rows[0]?.sss_curriculum_mode === 'sl_mbsse_sssc') {
+        curriculumMode = 'sl_mbsse_sssc';
+      }
+    } catch (modeErr: any) {
+      if (modeErr?.code !== '42703') throw modeErr;
+    }
+
+    let yearId = academicYearId;
+    if (!yearId) {
+      const yrRes = await pool.query(
+        `SELECT id FROM academic_years WHERE tenant_id = $1 AND is_current = true LIMIT 1`,
+        [tenantId]
+      );
+      yearId = yrRes.rows[0]?.id;
+    }
+    if (!yearId) return { success: false, error: 'No active academic year found.' };
+
+    let targetStudentId = studentId;
+    if (!isStaff) {
+      const ownRes = await pool.query(
+        `SELECT id FROM students WHERE tenant_id = $1 AND profile_id = $2 LIMIT 1`,
+        [tenantId, userId]
+      );
+      const ownId = ownRes.rows[0]?.id;
+      if (!ownId || (targetStudentId && targetStudentId !== ownId)) {
+        return { success: false, error: 'You are not authorized to view this student record.' };
+      }
+      targetStudentId = ownId;
+    } else if (!targetStudentId) {
+      const firstStudent = await pool.query(
+        `SELECT student_id FROM student_stream_assignments
+         WHERE tenant_id = $1 AND academic_year_id = $2 AND status = 'active'
+         ORDER BY assigned_at DESC LIMIT 1`,
+        [tenantId, yearId]
+      );
+      targetStudentId = firstStudent.rows[0]?.student_id;
+    }
+
+    if (!targetStudentId) {
+      return { success: false, error: 'No stream-assigned student found.' };
+    }
+
+    const stuRes = await pool.query(
+      `SELECT
+         s.id AS student_id,
+         (s.first_name || ' ' || s.last_name) AS student_name,
+         s.admission_number,
+         cl.name AS class_name,
+         sec.name AS section_name,
+         sec.id AS section_id,
+         ssa.stream_id,
+         cs.name AS stream_name,
+         cs.code AS stream_code,
+         ay.name AS academic_year_name,
+         COALESCE(ssa.electives_submitted, false) AS electives_submitted,
+         COALESCE(ssa.electives_approved, false) AS electives_approved,
+         COALESCE(ssa.electives_locked, false) AS electives_locked
+       FROM students s
+       JOIN student_stream_assignments ssa
+         ON ssa.student_id = s.id AND ssa.tenant_id = s.tenant_id AND ssa.academic_year_id = $2 AND ssa.status = 'active'
+       JOIN curriculum_streams cs ON cs.id = ssa.stream_id AND cs.tenant_id = s.tenant_id
+       LEFT JOIN sections sec ON sec.id = ssa.section_id AND sec.tenant_id = s.tenant_id
+       LEFT JOIN classes cl ON cl.id = sec.class_id AND cl.tenant_id = s.tenant_id
+       LEFT JOIN academic_years ay ON ay.id = $2 AND ay.tenant_id = s.tenant_id
+       WHERE s.tenant_id = $1 AND s.id = $3
+       LIMIT 1`,
+      [tenantId, yearId, targetStudentId]
+    );
+    if (stuRes.rows.length === 0) {
+      return { success: false, error: 'Student stream assignment not found for this academic year.' };
+    }
+    const stu = stuRes.rows[0];
+
+    const existingRes = await pool.query(
+      `SELECT sse.offering_id
+       FROM student_subject_enrollments sse
+       JOIN subject_offerings so ON so.id = sse.offering_id AND so.tenant_id = sse.tenant_id
+       WHERE sse.tenant_id = $1
+         AND sse.student_id = $2
+         AND so.academic_year_id = $3
+         AND sse.status = 'active'`,
+      [tenantId, targetStudentId, yearId]
+    );
+    const selectedOfferingIds = existingRes.rows.map(r => String(r.offering_id));
+
+    let rows: any[] = [];
+    try {
+      const q = await pool.query(
+        `SELECT
+           so.id AS offering_id,
+           so.subject_id,
+           s.name AS subject_name,
+           s.code AS subject_code,
+           ssr.stream_id,
+           cs.name AS stream_name,
+           cs.code AS stream_code,
+           ssr.rule_type::text AS rule_type,
+           ssr.subject_tier,
+           ssr.elective_group,
+           COALESCE(so.periods_per_week, 4)::int AS periods_per_week,
+           COALESCE(so.duration_minutes, 40)::int AS duration_minutes,
+           (t.first_name || ' ' || t.last_name) AS teacher_name,
+           COALESCE(sec.capacity, 35)::int AS capacity,
+           COALESCE((
+             SELECT COUNT(*) FROM student_subject_enrollments sse_c
+             WHERE sse_c.offering_id = so.id AND sse_c.tenant_id = $1
+               AND sse_c.status = 'active' AND sse_c.waitlist_position IS NULL
+           ), 0)::int AS enrolled_count
+         FROM stream_subject_rules ssr
+         JOIN curriculum_streams cs ON cs.id = ssr.stream_id AND cs.tenant_id = $1 AND cs.is_active = true
+         JOIN subjects s ON s.id = ssr.subject_id AND s.tenant_id = $1 AND s.is_active = true
+         JOIN subject_offerings so ON so.subject_id = s.id AND so.tenant_id = $1
+           AND so.academic_year_id = $2 AND so.status = 'active'
+           AND (so.stream_id IS NULL OR so.stream_id = ssr.stream_id)
+         LEFT JOIN sections sec ON sec.id = so.section_id AND sec.tenant_id = $1
+         LEFT JOIN teachers t ON t.id = so.teacher_id AND t.tenant_id = $1
+         WHERE ssr.tenant_id = $1
+           AND ssr.is_active = true
+           AND (ssr.academic_year_id IS NULL OR ssr.academic_year_id = $2)
+         ORDER BY cs.name ASC, s.name ASC`,
+        [tenantId, yearId]
+      );
+      rows = q.rows;
+    } catch (tierErr: any) {
+      if (tierErr?.code !== '42703') throw tierErr;
+      const q = await pool.query(
+        `SELECT
+           so.id AS offering_id,
+           so.subject_id,
+           s.name AS subject_name,
+           s.code AS subject_code,
+           ssr.stream_id,
+           cs.name AS stream_name,
+           cs.code AS stream_code,
+           ssr.rule_type::text AS rule_type,
+           NULL::text AS subject_tier,
+           ssr.elective_group,
+           COALESCE(so.periods_per_week, 4)::int AS periods_per_week,
+           COALESCE(so.duration_minutes, 40)::int AS duration_minutes,
+           (t.first_name || ' ' || t.last_name) AS teacher_name,
+           COALESCE(sec.capacity, 35)::int AS capacity,
+           COALESCE((
+             SELECT COUNT(*) FROM student_subject_enrollments sse_c
+             WHERE sse_c.offering_id = so.id AND sse_c.tenant_id = $1
+               AND sse_c.status = 'active' AND sse_c.waitlist_position IS NULL
+           ), 0)::int AS enrolled_count
+         FROM stream_subject_rules ssr
+         JOIN curriculum_streams cs ON cs.id = ssr.stream_id AND cs.tenant_id = $1 AND cs.is_active = true
+         JOIN subjects s ON s.id = ssr.subject_id AND s.tenant_id = $1 AND s.is_active = true
+         JOIN subject_offerings so ON so.subject_id = s.id AND so.tenant_id = $1
+           AND so.academic_year_id = $2 AND so.status = 'active'
+           AND (so.stream_id IS NULL OR so.stream_id = ssr.stream_id)
+         LEFT JOIN sections sec ON sec.id = so.section_id AND sec.tenant_id = $1
+         LEFT JOIN teachers t ON t.id = so.teacher_id AND t.tenant_id = $1
+         WHERE ssr.tenant_id = $1
+           AND ssr.is_active = true
+           AND (ssr.academic_year_id IS NULL OR ssr.academic_year_id = $2)
+         ORDER BY cs.name ASC, s.name ASC`,
+        [tenantId, yearId]
+      );
+      rows = q.rows;
+    }
+
+    const buckets: MbsseChoiceTemplateData['buckets'] = {
+      ownCore: [],
+      ownApplied: [],
+      otherApplied: [],
+      otherEveryday: [],
+    };
+    const seenByBucket = new Set<string>();
+
+    for (const r of rows) {
+      const tier: SubjectTier = inferSubjectTier({
+        subject_tier: r.subject_tier,
+        rule_type: r.rule_type,
+        elective_group: r.elective_group,
+      });
+      const isOwn = String(r.stream_id) === String(stu.stream_id);
+      let bucket: MbsseChoiceOfferingOption['bucket'] | null = null;
+      if (isOwn && tier === 'core') bucket = 'ownCore';
+      else if (isOwn && tier === 'applied') bucket = 'ownApplied';
+      else if (!isOwn && tier === 'applied') bucket = 'otherApplied';
+      else if (!isOwn && tier === 'everyday') bucket = 'otherEveryday';
+
+      if (!bucket) continue;
+      const dedupeKey = `${bucket}:${r.offering_id}`;
+      if (seenByBucket.has(dedupeKey)) continue;
+      seenByBucket.add(dedupeKey);
+
+      buckets[bucket].push({
+        offering_id: String(r.offering_id),
+        subject_id: String(r.subject_id),
+        subject_name: String(r.subject_name),
+        subject_code: String(r.subject_code || ''),
+        stream_id: String(r.stream_id),
+        stream_name: String(r.stream_name),
+        stream_code: String(r.stream_code),
+        subject_tier: tier,
+        bucket,
+        periods_per_week: Number(r.periods_per_week || 4),
+        duration_minutes: Number(r.duration_minutes || 40),
+        teacher_name: r.teacher_name || undefined,
+        capacity: Number(r.capacity || 35),
+        enrolled_count: Number(r.enrolled_count || 0),
+        is_full: Number(r.enrolled_count || 0) >= Number(r.capacity || 35),
+      });
+    }
+
+    return {
+      success: true,
+      data: {
+        curriculum_mode: curriculumMode,
+        student_id: String(stu.student_id),
+        student_name: String(stu.student_name),
+        admission_number: String(stu.admission_number || ''),
+        class_name: String(stu.class_name || ''),
+        section_name: String(stu.section_name || ''),
+        stream_id: String(stu.stream_id),
+        stream_name: String(stu.stream_name),
+        stream_code: String(stu.stream_code),
+        academic_year_id: String(yearId),
+        academic_year_name: String(stu.academic_year_name || ''),
+        electives_submitted: Boolean(stu.electives_submitted),
+        electives_approved: Boolean(stu.electives_approved),
+        electives_locked: Boolean(stu.electives_locked),
+        buckets,
+        selected_offering_ids: selectedOfferingIds,
+      },
+    };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
+}
+
+export async function submitMbsseChoiceTemplate(
+  tenantSlug: string,
+  payload: {
+    student_id: string;
+    academic_year_id: string;
+    offering_ids: string[];
+  }
+): Promise<{ success: boolean; message?: string; waitlistCount?: number; errors?: string[]; error?: string }> {
+  const { tenantId, userId, isStaff } = await resolveTenantAndActor(tenantSlug);
+  if (!userId) return { success: false, error: 'Authentication required.' };
+  if (!tenantId) return { success: false, error: 'Unauthorized or tenant not found.' };
+
+  const uniqueOfferingIds = Array.from(new Set((payload.offering_ids || []).filter(Boolean)));
+  if (uniqueOfferingIds.length === 0) {
+    return { success: false, error: 'Select subjects matching the MBSSE Choice Template before submitting.' };
+  }
+
+  const pool = getPgPool();
+  if (!pool) return { success: false, error: 'Database unavailable.' };
+  const client = await pool.connect();
+
+  try {
+    await client.query('BEGIN');
+
+    if (!isStaff) {
+      const ownRes = await client.query(
+        `SELECT id FROM students WHERE id = $1 AND tenant_id = $2 AND profile_id = $3 LIMIT 1`,
+        [payload.student_id, tenantId, userId]
+      );
+      if (ownRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return { success: false, error: 'You are not authorized to submit subjects for this student.' };
+      }
+    }
+
+    const ssaRes = await client.query(
+      `SELECT id, stream_id, electives_locked
+       FROM student_stream_assignments
+       WHERE tenant_id = $1 AND student_id = $2 AND academic_year_id = $3 AND status = 'active'
+       LIMIT 1`,
+      [tenantId, payload.student_id, payload.academic_year_id]
+    );
+    if (ssaRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return { success: false, error: 'Student stream assignment not found.' };
+    }
+    const assignment = ssaRes.rows[0];
+    if (assignment.electives_locked) {
+      await client.query('ROLLBACK');
+      return { success: false, error: 'Selections are locked by the school administration.' };
+    }
+
+    // Resolve authoritative stream & tier for each selected offering from stream_subject_rules
+    const resolved: Array<{
+      offering_id: string;
+      subject_id: string;
+      stream_id: string;
+      tier: SubjectTier;
+    }> = [];
+
+    for (const offId of uniqueOfferingIds) {
+      let offRow: any = null;
+      await client.query('SAVEPOINT sp_mbsse_pick');
+      try {
+        const res = await client.query(
+          `SELECT so.id AS offering_id, so.subject_id, ssr.stream_id,
+                  ssr.rule_type::text AS rule_type, ssr.subject_tier, ssr.elective_group
+           FROM subject_offerings so
+           JOIN stream_subject_rules ssr
+             ON ssr.subject_id = so.subject_id AND ssr.tenant_id = so.tenant_id AND ssr.is_active = true
+            AND (ssr.academic_year_id IS NULL OR ssr.academic_year_id = $3)
+            AND (so.stream_id IS NULL OR so.stream_id = ssr.stream_id)
+           WHERE so.id = $1 AND so.tenant_id = $2 AND so.academic_year_id = $3 AND so.status = 'active'
+           ORDER BY (ssr.stream_id = $4) DESC
+           LIMIT 1`,
+          [offId, tenantId, payload.academic_year_id, assignment.stream_id]
+        );
+        await client.query('RELEASE SAVEPOINT sp_mbsse_pick');
+        offRow = res.rows[0] || null;
+      } catch (err: any) {
+        await client.query('ROLLBACK TO SAVEPOINT sp_mbsse_pick');
+        if (err?.code !== '42703') throw err;
+        const res = await client.query(
+          `SELECT so.id AS offering_id, so.subject_id, ssr.stream_id,
+                  ssr.rule_type::text AS rule_type, NULL::text AS subject_tier, ssr.elective_group
+           FROM subject_offerings so
+           JOIN stream_subject_rules ssr
+             ON ssr.subject_id = so.subject_id AND ssr.tenant_id = so.tenant_id AND ssr.is_active = true
+            AND (ssr.academic_year_id IS NULL OR ssr.academic_year_id = $3)
+            AND (so.stream_id IS NULL OR so.stream_id = ssr.stream_id)
+           WHERE so.id = $1 AND so.tenant_id = $2 AND so.academic_year_id = $3 AND so.status = 'active'
+           ORDER BY (ssr.stream_id = $4) DESC
+           LIMIT 1`,
+          [offId, tenantId, payload.academic_year_id, assignment.stream_id]
+        );
+        offRow = res.rows[0] || null;
+      }
+
+      if (!offRow) {
+        await client.query('ROLLBACK');
+        return { success: false, error: 'One or more selected offerings are invalid or inactive for this academic year.' };
+      }
+
+      resolved.push({
+        offering_id: String(offRow.offering_id),
+        subject_id: String(offRow.subject_id),
+        stream_id: String(offRow.stream_id),
+        tier: inferSubjectTier({
+          subject_tier: offRow.subject_tier,
+          rule_type: offRow.rule_type,
+          elective_group: offRow.elective_group,
+        }),
+      });
+    }
+
+    const validation = validateMbsseChoiceTemplate({
+      specialistStreamId: String(assignment.stream_id),
+      selections: resolved.map(r => ({
+        offeringId: r.offering_id,
+        subjectId: r.subject_id,
+        streamId: r.stream_id,
+        tier: r.tier,
+      })),
+    });
+
+    if (!validation.valid) {
+      await client.query('ROLLBACK');
+      return {
+        success: false,
+        errors: validation.errors,
+        error: validation.errors[0],
+      };
+    }
+
+    // Drop previous stream_core & stream_elective enrollments scoped to this academic year
+    await client.query(
+      `UPDATE student_subject_enrollments sse
+       SET status = 'dropped', dropped_at = NOW()
+       FROM subject_offerings so
+       WHERE sse.offering_id = so.id
+         AND sse.tenant_id = $1 AND so.tenant_id = $1
+         AND sse.student_id = $2
+         AND so.academic_year_id = $3
+         AND sse.enrollment_type IN ('stream_core', 'stream_elective')
+         AND sse.status = 'active'`,
+      [tenantId, payload.student_id, payload.academic_year_id]
+    );
+
+    let waitlistCount = 0;
+    for (const item of resolved) {
+      const isOwn = item.stream_id === String(assignment.stream_id);
+      const enrollmentType = isOwn && item.tier === 'core' ? 'stream_core' : 'stream_elective';
+      const electiveGroup =
+        isOwn && item.tier === 'core'
+          ? null
+          : isOwn && item.tier === 'applied'
+          ? 'Own Applied'
+          : !isOwn && item.tier === 'applied'
+          ? 'Other Applied'
+          : 'Other Everyday';
+
+      const capRes = await client.query(
+        `SELECT COALESCE(sec.capacity, 35)::int AS capacity,
+                COUNT(sse.id)::int AS current_active
+         FROM subject_offerings so
+         LEFT JOIN sections sec ON sec.id = so.section_id AND sec.tenant_id = so.tenant_id
+         LEFT JOIN student_subject_enrollments sse
+           ON sse.offering_id = so.id AND sse.tenant_id = so.tenant_id
+          AND sse.status = 'active' AND sse.waitlist_position IS NULL
+         WHERE so.id = $1 AND so.tenant_id = $2
+         GROUP BY sec.capacity`,
+        [item.offering_id, tenantId]
+      );
+
+      let waitlistPos: number | null = null;
+      if (capRes.rows.length > 0 && capRes.rows[0].current_active >= capRes.rows[0].capacity) {
+        const wlRes = await client.query(
+          `SELECT COALESCE(MAX(waitlist_position), 0) + 1 AS next_pos
+           FROM student_subject_enrollments
+           WHERE offering_id = $1 AND tenant_id = $2 AND status = 'active'`,
+          [item.offering_id, tenantId]
+        );
+        waitlistPos = wlRes.rows[0]?.next_pos || 1;
+        waitlistCount += 1;
+      }
+
+      await client.query(
+        `INSERT INTO student_subject_enrollments (
+           tenant_id, student_id, offering_id,
+           status, enrollment_type, elective_group,
+           approval_status, waitlist_position, stream_assignment_id,
+           enrolled_at
+         ) VALUES (
+           $1, $2, $3,
+           'active', $4, $5,
+           'pending', $6, $7,
+           NOW()
+         )
+         ON CONFLICT (student_id, offering_id) DO UPDATE SET
+           status = 'active',
+           enrollment_type = EXCLUDED.enrollment_type,
+           elective_group = EXCLUDED.elective_group,
+           approval_status = 'pending',
+           waitlist_position = EXCLUDED.waitlist_position,
+           stream_assignment_id = EXCLUDED.stream_assignment_id,
+           dropped_at = NULL,
+           enrolled_at = NOW()`,
+        [tenantId, payload.student_id, item.offering_id, enrollmentType, electiveGroup, waitlistPos, assignment.id]
+      );
+    }
+
+    await client.query(
+      `UPDATE student_stream_assignments
+       SET electives_submitted = true, electives_approved = false
+       WHERE id = $1 AND tenant_id = $2`,
+      [assignment.id, tenantId]
+    );
+
+    await client.query(
+      `INSERT INTO academic_audit_logs (tenant_id, actor_id, action, entity, entity_id, new_values)
+       VALUES ($1, $2, 'student.mbsse_choice_submitted', 'student_stream_assignment', $3, $4)`,
+      [
+        tenantId,
+        userId,
+        assignment.id,
+        JSON.stringify({ counts: validation.counts, waitlist_count: waitlistCount }),
+      ]
+    );
+
+    await client.query('COMMIT');
+    revalidatePath(`/${tenantSlug}/student/electives`);
+    revalidatePath(`/${tenantSlug}/admin/academics/electives`);
+    revalidatePath(`/${tenantSlug}/admin/academics/stream-assignments`);
+
+    const message = waitlistCount > 0
+      ? `MBSSE Choice Template saved (${validation.counts.total} subjects). ${waitlistCount} placed on waitlist.`
+      : `MBSSE Choice Template saved (${validation.counts.total} subjects). Awaiting administration review.`;
+    return { success: true, message, waitlistCount };
+  } catch (err: any) {
+    await client.query('ROLLBACK');
+    return { success: false, error: err.message };
+  } finally {
+    client.release();
   }
 }

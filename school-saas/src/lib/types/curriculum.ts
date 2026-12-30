@@ -85,9 +85,13 @@ export type EnrollmentApprovalStatus = 'pending' | 'approved' | 'rejected';
 
 export type StreamRuleType = 'core' | 'elective';
 
+export type SubjectTier = 'core' | 'applied' | 'everyday';
+
+export type SssCurriculumMode = 'flexible' | 'sl_mbsse_sssc';
+
 export type StreamAssignmentStatus = 'active' | 'changed' | 'withdrawn';
 
-export type RequirementType = 'core' | 'elective' | 'optional';
+export type RequirementType = 'core' | 'elective' | 'optional' | 'applied' | 'everyday';
 
 export type ResourceType =
   | 'textbook'
@@ -212,6 +216,7 @@ export interface StreamSubjectRuleRecord {
   subject_code?: string;
   academic_year_id?: string;
   rule_type: StreamRuleType;
+  subject_tier?: SubjectTier | null;
   elective_group?: string;    // 'Group A', 'Group B', etc.
   min_selections: number;
   max_selections: number;
@@ -226,6 +231,7 @@ export interface StreamSubjectRulePayload {
   subject_id: string;
   academic_year_id?: string;
   rule_type: StreamRuleType;
+  subject_tier?: SubjectTier | null;
   elective_group?: string;
   min_selections?: number;
   max_selections?: number;
@@ -428,6 +434,50 @@ export interface ReviewStudentElectivesPayload {
   student_id: string;
   action: 'approve' | 'reject';
   review_comment?: string;
+}
+
+export type MbsseChoiceBucketKey = 'ownCore' | 'ownApplied' | 'otherApplied' | 'otherEveryday';
+
+export interface MbsseChoiceOfferingOption {
+  offering_id: string;
+  subject_id: string;
+  subject_name: string;
+  subject_code: string;
+  stream_id: string;
+  stream_name: string;
+  stream_code: string;
+  subject_tier: SubjectTier;
+  bucket: MbsseChoiceBucketKey;
+  periods_per_week: number;
+  duration_minutes: number;
+  teacher_name?: string;
+  capacity: number;
+  enrolled_count: number;
+  is_full: boolean;
+}
+
+export interface MbsseChoiceTemplateData {
+  curriculum_mode: SssCurriculumMode;
+  student_id: string;
+  student_name: string;
+  admission_number: string;
+  class_name: string;
+  section_name: string;
+  stream_id: string;
+  stream_name: string;
+  stream_code: string;
+  academic_year_id: string;
+  academic_year_name: string;
+  electives_submitted: boolean;
+  electives_approved: boolean;
+  electives_locked: boolean;
+  buckets: {
+    ownCore: MbsseChoiceOfferingOption[];
+    ownApplied: MbsseChoiceOfferingOption[];
+    otherApplied: MbsseChoiceOfferingOption[];
+    otherEveryday: MbsseChoiceOfferingOption[];
+  };
+  selected_offering_ids: string[];
 }
 
 // ─────────────────────────────────────────────────────────────

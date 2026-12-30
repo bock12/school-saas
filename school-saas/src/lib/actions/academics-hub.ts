@@ -1011,31 +1011,61 @@ async function syncOfferingsForSectionInternal(
 
   let candidateSubjects: Array<{
     subject_id: string;
-    requirement_type: 'core' | 'elective';
+    requirement_type: 'core' | 'elective' | 'applied' | 'everyday';
+    legacy_requirement_type: 'core' | 'elective';
     elective_group: string | null;
     is_compulsory: boolean;
   }> = [];
 
   try {
-    const rulesRes = await pool.query(
-      `SELECT ssr.subject_id,
-              ssr.rule_type::text AS rule_type,
-              ssr.elective_group
-         FROM public.stream_subject_rules ssr
-         JOIN public.subjects s ON s.id = ssr.subject_id AND s.tenant_id = ssr.tenant_id
-        WHERE ssr.tenant_id = $1
-          AND ssr.stream_id = $2
-          AND COALESCE(ssr.is_active, true) = true
-          AND COALESCE(s.is_active, true) = true
-          AND (ssr.academic_year_id IS NULL OR ssr.academic_year_id = $3)
-        ORDER BY COALESCE(ssr.sort_order, 0) ASC, s.name ASC`,
-      [params.tenantId, params.streamId, academicYearId]
-    );
+    let rulesRes;
+    try {
+      rulesRes = await pool.query(
+        `SELECT ssr.subject_id,
+                ssr.rule_type::text AS rule_type,
+                ssr.subject_tier,
+                ssr.elective_group
+           FROM public.stream_subject_rules ssr
+           JOIN public.subjects s ON s.id = ssr.subject_id AND s.tenant_id = ssr.tenant_id
+          WHERE ssr.tenant_id = $1
+            AND ssr.stream_id = $2
+            AND COALESCE(ssr.is_active, true) = true
+            AND COALESCE(s.is_active, true) = true
+            AND (ssr.academic_year_id IS NULL OR ssr.academic_year_id = $3)
+          ORDER BY COALESCE(ssr.sort_order, 0) ASC, s.name ASC`,
+        [params.tenantId, params.streamId, academicYearId]
+      );
+    } catch (tierErr) {
+      if (!isMissingSchemaError(tierErr)) throw tierErr;
+      rulesRes = await pool.query(
+        `SELECT ssr.subject_id,
+                ssr.rule_type::text AS rule_type,
+                NULL::text AS subject_tier,
+                ssr.elective_group
+           FROM public.stream_subject_rules ssr
+           JOIN public.subjects s ON s.id = ssr.subject_id AND s.tenant_id = ssr.tenant_id
+          WHERE ssr.tenant_id = $1
+            AND ssr.stream_id = $2
+            AND COALESCE(ssr.is_active, true) = true
+            AND COALESCE(s.is_active, true) = true
+            AND (ssr.academic_year_id IS NULL OR ssr.academic_year_id = $3)
+          ORDER BY COALESCE(ssr.sort_order, 0) ASC, s.name ASC`,
+        [params.tenantId, params.streamId, academicYearId]
+      );
+    }
     candidateSubjects = rulesRes.rows.map(r => {
-      const isCore = String(r.rule_type || 'core') === 'core';
+      const rawTier = String(r.subject_tier || '').toLowerCase().trim();
+      const isCore = rawTier ? rawTier === 'core' : String(r.rule_type || 'core') === 'core';
+      const requirementType: 'core' | 'elective' | 'applied' | 'everyday' =
+        rawTier === 'core' || rawTier === 'applied' || rawTier === 'everyday'
+          ? rawTier
+          : isCore
+          ? 'core'
+          : 'elective';
       return {
         subject_id: String(r.subject_id),
-        requirement_type: isCore ? 'core' : 'elective',
+        requirement_type: requirementType,
+        legacy_requirement_type: isCore ? 'core' : 'elective',
         elective_group: r.elective_group ? String(r.elective_group) : null,
         is_compulsory: isCore,
       };
@@ -1061,6 +1091,7 @@ async function syncOfferingsForSectionInternal(
         return {
           subject_id: String(r.subject_id),
           requirement_type: isCore ? 'core' : 'elective',
+          legacy_requirement_type: isCore ? 'core' : 'elective',
           elective_group: null,
           is_compulsory: isCore,
         };
@@ -1106,7 +1137,39 @@ async function syncOfferingsForSectionInternal(
       if (ins.rows.length > 0) createdCount++;
       else skippedCount++;
     } catch (err) {
-      if (isMissingSchemaError(err)) {
+      const errCode = (err as { code?: string })?.code;
+      if (errCode === '23514' && subj.requirement_type !== subj.legacy_requirement_type) {
+        const ins = await pool.query(
+          `INSERT INTO public.subject_offerings (
+              tenant_id, academic_year_id, subject_id, section_id, stream_id,
+              periods_per_week, duration_minutes, is_compulsory,
+              requirement_type, elective_group, status, created_by
+            )
+           SELECT $1, $2, $3, $4, $5, 4, 40, $6, $7, $8, 'active', $9
+            WHERE NOT EXISTS (
+              SELECT 1 FROM public.subject_offerings
+               WHERE tenant_id = $1
+                 AND academic_year_id = $2
+                 AND subject_id = $3
+                 AND section_id = $4
+                 AND term_id IS NULL
+            )
+           RETURNING id`,
+          [
+            params.tenantId,
+            academicYearId,
+            subj.subject_id,
+            params.sectionId,
+            params.streamId,
+            subj.is_compulsory,
+            subj.legacy_requirement_type,
+            subj.elective_group,
+            params.actorId,
+          ]
+        );
+        if (ins.rows.length > 0) createdCount++;
+        else skippedCount++;
+      } else if (isMissingSchemaError(err)) {
         const ins = await pool.query(
           `INSERT INTO public.subject_offerings (
               tenant_id, academic_year_id, subject_id, section_id, stream_id,

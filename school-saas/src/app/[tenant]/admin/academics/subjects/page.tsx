@@ -16,6 +16,7 @@ import {
   bulkCreateSubjects, getCurriculumStreams, getDepartments,
   SubjectRecord, SubjectPayload, SubjectCategory, SubjectTypeVal, CurriculumStreamRecord
 } from '@/app/actions/subjects';
+import { getDepartmentTeachers } from '@/app/actions/departments';
 
 // ─────────────────────────────────────────────────────────────
 // Constants
@@ -59,6 +60,7 @@ const EMPTY_FORM: SubjectPayload = {
   category: 'general',
   subject_type: 'academic',
   department_id: '',
+  head_teacher_id: null,
   is_elective: false,
   is_examinable: false,
   default_periods_per_week: 4,
@@ -77,6 +79,7 @@ function SubjectFormModal({
   onSubmit,
   initialData,
   departments,
+  teachers,
   streams,
   saving,
   mode = 'create',
@@ -86,6 +89,7 @@ function SubjectFormModal({
   onSubmit: (payload: SubjectPayload) => Promise<void>;
   initialData?: Partial<SubjectPayload>;
   departments: { id: string; name: string }[];
+  teachers: { id: string; name: string }[];
   streams: CurriculumStreamRecord[];
   saving: boolean;
   mode?: 'create' | 'edit';
@@ -163,15 +167,15 @@ function SubjectFormModal({
             </div>
           </div>
 
-          {/* School Code + Department */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {/* School Code + Department + Subject Head */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-[hsl(var(--text-secondary))] uppercase tracking-wider">School Code</label>
               <input
                 type="text"
                 value={form.code || ''}
                 onChange={e => setForm(p => ({ ...p, code: e.target.value.toUpperCase() }))}
-                placeholder="e.g. MTH101 (auto-generated if blank)"
+                placeholder="e.g. MTH101"
                 className="w-full h-11 px-4 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm font-mono font-bold text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))] transition-colors"
               />
             </div>
@@ -185,6 +189,19 @@ function SubjectFormModal({
                 <option value="">No Department</option>
                 {departments.map(d => (
                   <option key={d.id} value={d.id}>{d.name}</option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-[hsl(var(--text-secondary))] uppercase tracking-wider">Subject Head</label>
+              <select
+                value={form.head_teacher_id || ''}
+                onChange={e => setForm(p => ({ ...p, head_teacher_id: e.target.value || null }))}
+                className="w-full h-11 px-4 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm font-semibold text-[hsl(var(--text-primary))] focus:outline-none focus:border-[hsl(var(--accent))] transition-colors"
+              >
+                <option value="">Unassigned</option>
+                {teachers.map(t => (
+                  <option key={t.id} value={t.id}>{t.name}</option>
                 ))}
               </select>
             </div>
@@ -390,6 +407,7 @@ export default function SubjectsPage() {
   const [subjects, setSubjects] = useState<SubjectRecord[]>([]);
   const [total, setTotal] = useState(0);
   const [departments, setDepartments] = useState<{ id: string; name: string }[]>([]);
+  const [teachers, setTeachers] = useState<{ id: string; name: string }[]>([]);
   const [streams, setStreams] = useState<CurriculumStreamRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [isPending, startTransition] = useTransition();
@@ -433,7 +451,7 @@ export default function SubjectsPage() {
 
   const loadData = useCallback(async () => {
     setLoading(true);
-    const [subjectsRes, deptsRes, streamsRes] = await Promise.all([
+    const [subjectsRes, deptsRes, teachersRes, streamsRes] = await Promise.all([
       getSubjects(tenant, {
         search: search || undefined,
         department_id: deptFilter || undefined,
@@ -445,11 +463,13 @@ export default function SubjectsPage() {
         offset: page * PAGE_SIZE,
       }),
       getDepartments(tenant),
+      getDepartmentTeachers(tenant),
       getCurriculumStreams(tenant),
     ]);
 
     if (subjectsRes.success) { setSubjects(subjectsRes.data); setTotal(subjectsRes.total); }
     if (deptsRes.success)    setDepartments(deptsRes.data);
+    if (teachersRes.success) setTeachers(teachersRes.data);
     if (streamsRes.success)  setStreams(streamsRes.data);
     setLoading(false);
   }, [tenant, search, deptFilter, categoryFilter, examinableFilter, streamFilter, showArchived, page]);
@@ -795,6 +815,7 @@ export default function SubjectsPage() {
         onClose={() => setIsAddOpen(false)}
         onSubmit={handleCreate}
         departments={departments}
+        teachers={teachers}
         streams={streams}
         saving={saving}
         mode="create"
@@ -816,6 +837,7 @@ export default function SubjectsPage() {
             category: editingSubject.category,
             subject_type: editingSubject.subject_type,
             department_id: editingSubject.department_id,
+            head_teacher_id: editingSubject.head_teacher_id ?? null,
             is_elective: editingSubject.is_elective,
             is_examinable: editingSubject.is_examinable,
             default_periods_per_week: editingSubject.default_periods_per_week,
@@ -824,6 +846,7 @@ export default function SubjectsPage() {
             stream_ids: editingSubject.streams?.map(s => s.stream_id) || [],
           }}
           departments={departments}
+          teachers={teachers}
           streams={streams}
           saving={saving}
           mode="edit"
@@ -1089,7 +1112,7 @@ function SubjectCard({
         </div>
       </div>
 
-      {/* Category + Department */}
+      {/* Category + Department + Subject Head */}
       <div className="flex flex-wrap gap-1.5">
         <span className={`text-[10px] font-bold px-2.5 py-1 rounded-xl border ${catColor}`}>
           {CATEGORY_LABELS[subject.category]}
@@ -1100,6 +1123,13 @@ function SubjectCard({
           </span>
         )}
       </div>
+
+      {subject.head_teacher_name && (
+        <p className="text-xs text-[hsl(var(--text-secondary))] truncate">
+          Subject Head:{' '}
+          <strong className="text-[hsl(var(--text-primary))]">{subject.head_teacher_name}</strong>
+        </p>
+      )}
 
       {/* Standards & Timetable Info */}
       <div className="flex items-center gap-2 flex-wrap text-[10px] font-bold text-[hsl(var(--text-secondary))]">

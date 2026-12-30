@@ -5,7 +5,9 @@ import path from 'node:path';
 import {
   buildDepartmentTree,
   departmentsToCsv,
+  formatDepartmentStructureSummary,
   normalizeDepartmentCode,
+  normalizeSubjectCode,
   wouldCreateDepartmentCycle,
   type DepartmentHierarchyItem,
 } from '@/lib/academics/department-utils';
@@ -19,6 +21,53 @@ describe('Department Module: Utilities, Hierarchy Safety & Security Contracts', 
     assert.equal(normalizeDepartmentCode('', 'Science and Mathematics'), 'SAM');
     assert.equal(normalizeDepartmentCode(null, 'Physics'), 'PHYS');
     assert.equal(normalizeDepartmentCode(undefined, '   '), 'DEPT');
+  });
+
+  test('normalizeSubjectCode and formatDepartmentStructureSummary format subject heads and teacher counts cleanly', () => {
+    assert.equal(normalizeSubjectCode(' bio 101 ', 'Biology'), 'BIO101');
+    assert.equal(normalizeSubjectCode('', 'Agricultural Science'), 'AS');
+    assert.equal(normalizeSubjectCode(null, 'Chemistry'), 'CHEM');
+    assert.equal(normalizeSubjectCode(undefined, '   '), 'SUB');
+
+    assert.equal(formatDepartmentStructureSummary([]), 'No subjects');
+    assert.equal(
+      formatDepartmentStructureSummary([
+        {
+          id: 's1',
+          name: 'Biology',
+          code: 'BIO',
+          category: 'core',
+          is_active: true,
+          department_id: 'd1',
+          head_teacher_id: 't1',
+          head_teacher_name: 'Dr. Conteh',
+          class_count: 2,
+          assigned_teachers: [
+            {
+              teacher_id: 't1',
+              name: 'Dr. Conteh',
+              email: null,
+              is_subject_head: true,
+              is_primary: true,
+              class_assignments: [],
+            },
+          ],
+        },
+        {
+          id: 's2',
+          name: 'Chemistry',
+          code: 'CHEM',
+          category: 'core',
+          is_active: true,
+          department_id: 'd1',
+          head_teacher_id: null,
+          head_teacher_name: null,
+          class_count: 0,
+          assigned_teachers: [],
+        },
+      ]),
+      'Biology (Head: Dr. Conteh, 1 teacher); Chemistry (No Subject Head, 0 teachers)'
+    );
   });
 
   test('wouldCreateDepartmentCycle detects self-parenting and multi-hop loops while allowing valid parents', () => {
@@ -129,14 +178,27 @@ describe('Department Module: Utilities, Hierarchy Safety & Security Contracts', 
     assert.doesNotMatch(shimSrc, /getPgPool\(|createAdminClient\(/);
   });
 
-  test('department UI routes eliminate mock data and properly clear optional relationships with null', () => {
+  test('department and subject UI routes reflect Department -> Subjects (Subject Head) -> Teachers hierarchy', () => {
     const staffDeptPage = read('src/app/[tenant]/admin/staff/departments/page.tsx');
     assert.doesNotMatch(staffDeptPage, /mockDepts/, 'Staff departments page must use live database data');
+    assert.doesNotMatch(staffDeptPage, /Parent Faculty/, 'Staff departments modal must not ask for Parent Faculty');
     assert.match(staffDeptPage, /getDepartments\(/);
 
     const academicsDeptPage = read('src/app/[tenant]/admin/academics/departments/page.tsx');
+    assert.doesNotMatch(academicsDeptPage, /Parent Faculty/, 'Academics departments modal must not ask for Parent Faculty');
     assert.match(academicsDeptPage, /head_teacher_id:\s*e\.target\.value\s*\|\|\s*null/);
-    assert.match(academicsDeptPage, /parent_id:\s*e\.target\.value\s*\|\|\s*null/);
+    assert.match(academicsDeptPage, /setSubjectHead\(/);
+    assert.match(academicsDeptPage, /assignTeacherToSubject\(/);
     assert.match(academicsDeptPage, /DepartmentDetailDrawer/);
+
+    const subjectsPage = read('src/app/[tenant]/admin/academics/subjects/page.tsx');
+    assert.match(subjectsPage, /head_teacher_id:\s*e\.target\.value\s*\|\|\s*null/);
+
+    const subjectDetailPage = read('src/app/[tenant]/admin/academics/subjects/\[id\]/page.tsx'.replace('\\[', '[').replace('\\]', ']'));
+    assert.match(subjectDetailPage, /Subject Head/);
+
+    const migration077 = read('supabase/migrations/077_subject_heads_and_department_simplification.sql');
+    assert.match(migration077, /ADD COLUMN IF NOT EXISTS head_teacher_id UUID REFERENCES public\.teachers\(id\)/);
+    assert.match(migration077, /enforce_subject_tenant_integrity/);
   });
 });

@@ -12,11 +12,27 @@ import {
 import {
   getAdminElectiveSubmissions,
   reviewStudentElectives,
-  batchReviewCohortElectives
+  batchReviewCohortElectives,
+  getMbsseChoiceTemplateOptions,
+  submitMbsseChoiceTemplate,
 } from '@/app/actions/elective-selections';
-import { getCurriculumStreams, CurriculumStreamRecord } from '@/app/actions/subjects';
+import {
+  getCurriculumStreams,
+  getTenantCurriculumMode,
+  CurriculumStreamRecord,
+} from '@/app/actions/subjects';
 import { getSimpleAcademicYears } from '@/app/actions/academic-sessions';
-import { ElectiveSubmissionAdminRow } from '@/lib/types/curriculum';
+import {
+  ElectiveSubmissionAdminRow,
+  MbsseChoiceBucketKey,
+  MbsseChoiceTemplateData,
+} from '@/lib/types/curriculum';
+import {
+  MBSSE_CHOICE_BOUNDS,
+  MBSSE_CHOICE_BUCKET_LABELS,
+  validateMbsseChoiceTemplate,
+  type SssCurriculumMode,
+} from '@/lib/academics/sl-sssc-framework';
 
 export default function AdminElectivesApprovalsPage() {
   const params = useParams();
@@ -51,6 +67,15 @@ export default function AdminElectivesApprovalsPage() {
   const [reviewComment, setReviewComment] = useState('');
   const [reviewSaving, setReviewSaving] = useState(false);
 
+  // MBSSE SSSC Choice Template State
+  const [curriculumMode, setCurriculumMode] = useState<SssCurriculumMode>('flexible');
+  const [choiceStudent, setChoiceStudent] = useState<ElectiveSubmissionAdminRow | null>(null);
+  const [choiceData, setChoiceData] = useState<MbsseChoiceTemplateData | null>(null);
+  const [choiceLoading, setChoiceLoading] = useState(false);
+  const [choiceSaving, setChoiceSaving] = useState(false);
+  const [choiceError, setChoiceError] = useState<string | null>(null);
+  const [choiceSelectedIds, setChoiceSelectedIds] = useState<string[]>([]);
+
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
   const showNotification = (type: 'success' | 'error', msg: string) => {
@@ -63,14 +88,16 @@ export default function AdminElectivesApprovalsPage() {
     if (!tenant) return;
     Promise.all([
       getSimpleAcademicYears(tenant),
-      getCurriculumStreams(tenant)
-    ]).then(([yearsRes, streamsRes]) => {
+      getCurriculumStreams(tenant),
+      getTenantCurriculumMode(tenant),
+    ]).then(([yearsRes, streamsRes, modeRes]) => {
       if (yearsRes && yearsRes.length > 0) {
         setAcademicYears(yearsRes);
         const current = yearsRes.find(y => y.is_current) || yearsRes[0];
         setSelectedYear(current.id);
       }
       if (streamsRes.success) setStreams(streamsRes.data);
+      if (modeRes.success) setCurriculumMode(modeRes.mode);
     });
   }, [tenant]);
 
@@ -162,6 +189,76 @@ export default function AdminElectivesApprovalsPage() {
     );
   };
 
+  // Open MBSSE Choice Template modal for a student
+  const handleOpenChoiceTemplate = async (student: ElectiveSubmissionAdminRow) => {
+    setChoiceStudent(student);
+    setChoiceData(null);
+    setChoiceError(null);
+    setChoiceSelectedIds([]);
+    setChoiceLoading(true);
+    const res = await getMbsseChoiceTemplateOptions(tenant, student.student_id, selectedYear || undefined);
+    setChoiceLoading(false);
+    if (res.success && res.data) {
+      setChoiceData(res.data);
+      setChoiceSelectedIds(res.data.selected_offering_ids);
+    } else {
+      setChoiceError(res.error || 'Could not load Choice Template options for this student.');
+    }
+  };
+
+  const handleToggleChoiceOffering = (offeringId: string) => {
+    if (choiceData?.electives_locked) return;
+    setChoiceSelectedIds(prev =>
+      prev.includes(offeringId) ? prev.filter(id => id !== offeringId) : [...prev, offeringId]
+    );
+  };
+
+  const choiceValidation = React.useMemo(() => {
+    if (!choiceData) return null;
+    const allOpts = [
+      ...choiceData.buckets.ownCore,
+      ...choiceData.buckets.ownApplied,
+      ...choiceData.buckets.otherApplied,
+      ...choiceData.buckets.otherEveryday,
+    ];
+    const selectedSet = new Set(choiceSelectedIds);
+    const picked = allOpts
+      .filter(opt => selectedSet.has(opt.offering_id))
+      .map(opt => ({
+        offeringId: opt.offering_id,
+        subjectId: opt.subject_id,
+        streamId: opt.stream_id,
+        tier: opt.subject_tier,
+      }));
+    return validateMbsseChoiceTemplate({
+      specialistStreamId: choiceData.stream_id,
+      selections: picked,
+    });
+  }, [choiceData, choiceSelectedIds]);
+
+  const handleSaveChoiceTemplate = async () => {
+    if (!choiceData) return;
+    if (!choiceValidation?.valid) {
+      showNotification('error', choiceValidation?.errors[0] || 'Selection does not satisfy the MBSSE Choice Template.');
+      return;
+    }
+    setChoiceSaving(true);
+    const res = await submitMbsseChoiceTemplate(tenant, {
+      student_id: choiceData.student_id,
+      academic_year_id: choiceData.academic_year_id,
+      offering_ids: choiceSelectedIds,
+    });
+    setChoiceSaving(false);
+    if (res.success) {
+      showNotification('success', res.message || 'MBSSE Choice Template saved.');
+      setChoiceStudent(null);
+      setChoiceData(null);
+      loadSubmissions();
+    } else {
+      showNotification('error', res.error || 'Failed to save Choice Template.');
+    }
+  };
+
   // Unique classes for filtering
   const uniqueClasses = Array.from(new Set(submissions.map(s => s.class_name).filter(Boolean)));
   const filteredSubmissions = classFilter
@@ -227,6 +324,26 @@ export default function AdminElectivesApprovalsPage() {
           </Link>
         </div>
       </div>
+
+      {curriculumMode === 'sl_mbsse_sssc' && (
+        <div className="rounded-3xl p-4 border border-[hsl(var(--accent)/0.3)] bg-[hsl(var(--accent)/0.07)] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+          <div className="space-y-0.5">
+            <p className="font-black uppercase tracking-wider text-[hsl(var(--text-primary))]">
+              Sierra Leone MBSSE SSSC Choice Template Active
+            </p>
+            <p className="text-[hsl(var(--text-secondary))]">
+              Each SSS learner selects <strong className="text-[hsl(var(--text-primary))]">3–4 Own Core</strong>,{' '}
+              <strong className="text-[hsl(var(--text-primary))]">1–2 Own Applied</strong>,{' '}
+              <strong className="text-[hsl(var(--text-primary))]">1–2 Other Applied</strong>, and{' '}
+              <strong className="text-[hsl(var(--text-primary))]">1–2 Other Everyday</strong> (total{' '}
+              <strong className="text-[hsl(var(--text-primary))]">6–10 subjects</strong>).
+            </p>
+          </div>
+          <span className="text-[11px] font-bold text-[hsl(var(--accent))] shrink-0">
+            Click &ldquo;Choice Template&rdquo; on any student row
+          </span>
+        </div>
+      )}
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
@@ -495,6 +612,15 @@ export default function AdminElectivesApprovalsPage() {
                       {/* Actions */}
                       <td className="py-3.5 px-4 text-right">
                         <div className="inline-flex items-center gap-1.5">
+                          {curriculumMode === 'sl_mbsse_sssc' && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenChoiceTemplate(student)}
+                              className="px-2.5 py-1.5 rounded-xl bg-[hsl(var(--accent)/0.12)] hover:bg-[hsl(var(--accent)/0.2)] text-[hsl(var(--accent))] border border-[hsl(var(--accent)/0.3)] text-xs font-bold transition-colors"
+                            >
+                              Choice Template
+                            </button>
+                          )}
                           {isPending && (
                             <button
                               onClick={() => {
@@ -621,6 +747,155 @@ export default function AdminElectivesApprovalsPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* MBSSE SSSC 4-Bucket Choice Template Modal */}
+      {choiceStudent && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="w-full max-w-4xl bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-3xl shadow-2xl max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-[hsl(var(--border))]">
+              <div>
+                <h3 className="text-sm sm:text-base font-black text-[hsl(var(--text-primary))]">
+                  MBSSE SSSC Choice Template — {choiceStudent.student_name}
+                </h3>
+                <p className="text-xs text-[hsl(var(--text-tertiary))]">
+                  Specialist Stream: <strong className="text-[hsl(var(--text-primary))]">{choiceStudent.stream_name}</strong>
+                  {choiceData?.electives_locked ? ' · Locked' : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => { setChoiceStudent(null); setChoiceData(null); }}
+                className="p-2 rounded-xl hover:bg-[hsl(var(--bg-tertiary))]"
+              >
+                <X className="w-4 h-4 text-[hsl(var(--text-tertiary))]" />
+              </button>
+            </div>
+
+            {choiceValidation && (
+              <div className="px-6 py-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--bg-tertiary)/0.5)] flex flex-wrap gap-2 text-[11px] font-bold">
+                {(
+                  [
+                    { key: 'ownCore', label: 'Core', count: choiceValidation.counts.ownCore, bounds: MBSSE_CHOICE_BOUNDS.ownCore },
+                    { key: 'ownApplied', label: 'Own Applied', count: choiceValidation.counts.ownApplied, bounds: MBSSE_CHOICE_BOUNDS.ownApplied },
+                    { key: 'otherApplied', label: 'Other Applied', count: choiceValidation.counts.otherApplied, bounds: MBSSE_CHOICE_BOUNDS.otherApplied },
+                    { key: 'otherEveryday', label: 'Other Everyday', count: choiceValidation.counts.otherEveryday, bounds: MBSSE_CHOICE_BOUNDS.otherEveryday },
+                    { key: 'total', label: 'Total', count: choiceValidation.counts.total, bounds: MBSSE_CHOICE_BOUNDS.total },
+                  ]
+                ).map(item => {
+                  const ok = item.count >= item.bounds.min && item.count <= item.bounds.max;
+                  return (
+                    <span
+                      key={item.key}
+                      className={`px-2.5 py-1 rounded-xl border ${
+                        ok
+                          ? 'bg-emerald-500/10 text-emerald-500 border-emerald-500/30'
+                          : 'bg-amber-500/10 text-amber-500 border-amber-500/30'
+                      }`}
+                    >
+                      {item.label}: {item.count}/{item.bounds.min}–{item.bounds.max}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="p-6 overflow-y-auto flex-1 space-y-5">
+              {choiceLoading ? (
+                <p className="text-center text-xs text-[hsl(var(--text-tertiary))] py-10">
+                  Loading cross-stream subject offerings…
+                </p>
+              ) : choiceError ? (
+                <div className="p-4 rounded-2xl bg-red-500/10 border border-red-500/30 text-xs text-red-400">
+                  {choiceError}
+                </div>
+              ) : choiceData ? (
+                (
+                  [
+                    { key: 'ownCore' as MbsseChoiceBucketKey, bounds: MBSSE_CHOICE_BOUNDS.ownCore, items: choiceData.buckets.ownCore, note: 'From specialist stream' },
+                    { key: 'ownApplied' as MbsseChoiceBucketKey, bounds: MBSSE_CHOICE_BOUNDS.ownApplied, items: choiceData.buckets.ownApplied, note: 'From specialist stream' },
+                    { key: 'otherApplied' as MbsseChoiceBucketKey, bounds: MBSSE_CHOICE_BOUNDS.otherApplied, items: choiceData.buckets.otherApplied, note: 'From other streams' },
+                    { key: 'otherEveryday' as MbsseChoiceBucketKey, bounds: MBSSE_CHOICE_BOUNDS.otherEveryday, items: choiceData.buckets.otherEveryday, note: 'From other streams' },
+                  ]
+                ).map(bucket => (
+                  <div key={bucket.key} className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-xs font-black uppercase tracking-wider text-[hsl(var(--text-primary))]">
+                        {MBSSE_CHOICE_BUCKET_LABELS[bucket.key]} ({bucket.bounds.min}–{bucket.bounds.max})
+                      </h4>
+                      <span className="text-[11px] text-[hsl(var(--text-tertiary))]">{bucket.note}</span>
+                    </div>
+                    {bucket.items.length === 0 ? (
+                      <p className="text-[11px] text-[hsl(var(--text-tertiary))] italic p-3 rounded-2xl bg-[hsl(var(--bg-tertiary)/0.4)] border border-[hsl(var(--border))]">
+                        No active subject offerings available for this bucket yet. Sync offerings for each stream first.
+                      </p>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                        {bucket.items.map(opt => {
+                          const selected = choiceSelectedIds.includes(opt.offering_id);
+                          return (
+                            <button
+                              key={`${bucket.key}-${opt.offering_id}`}
+                              type="button"
+                              disabled={choiceData.electives_locked}
+                              onClick={() => handleToggleChoiceOffering(opt.offering_id)}
+                              className={`text-left p-3 rounded-2xl border transition-colors ${
+                                selected
+                                  ? 'bg-[hsl(var(--accent)/0.12)] border-[hsl(var(--accent))]'
+                                  : 'bg-[hsl(var(--bg-tertiary)/0.5)] border-[hsl(var(--border))] hover:border-[hsl(var(--accent)/0.4)]'
+                              } disabled:opacity-60`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="font-mono text-[10px] font-bold text-[hsl(var(--accent))]">
+                                  {opt.subject_code || 'SUBJ'}
+                                </span>
+                                <span className="text-[10px] font-semibold text-[hsl(var(--text-tertiary))]">
+                                  {opt.stream_code}
+                                </span>
+                              </div>
+                              <p className="text-xs font-bold text-[hsl(var(--text-primary))] mt-0.5">
+                                {opt.subject_name}
+                              </p>
+                              <p className="text-[10px] text-[hsl(var(--text-tertiary))] mt-1">
+                                {opt.enrolled_count}/{opt.capacity} seats{opt.is_full ? ' · Waitlist' : ''}
+                              </p>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                ))
+              ) : null}
+
+              {choiceValidation && !choiceValidation.valid && !choiceLoading && choiceData && (
+                <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-1 text-[11px] text-amber-500">
+                  {choiceValidation.errors.map((err, idx) => (
+                    <p key={idx}>• {err}</p>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="px-6 py-4 border-t border-[hsl(var(--border))] flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => { setChoiceStudent(null); setChoiceData(null); }}
+                className="h-10 px-5 rounded-2xl border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={choiceSaving || choiceLoading || !choiceValidation?.valid || Boolean(choiceData?.electives_locked)}
+                onClick={handleSaveChoiceTemplate}
+                className="h-10 px-6 rounded-2xl bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-xs font-black disabled:opacity-50"
+              >
+                {choiceSaving ? 'Saving…' : 'Save Choice Template'}
+              </button>
+            </div>
           </div>
         </div>
       )}

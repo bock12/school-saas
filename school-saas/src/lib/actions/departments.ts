@@ -5,8 +5,13 @@ import { getPgPool } from '@/lib/db/pg-fallback';
 import { createAdminClient } from '@/lib/supabase/admin';
 import {
   normalizeDepartmentCode,
+  normalizeSubjectCode,
   wouldCreateDepartmentCycle,
+  type DepartmentSubjectNode,
+  type DepartmentSubjectTeacherNode,
+  type SubjectClassAssignment,
 } from '@/lib/academics/department-utils';
+import { formatSectionDisplayName } from '@/lib/academics/class-structure';
 import { revalidatePath } from 'next/cache';
 
 function getErrorMessage(err: unknown, fallback = 'Unexpected error occurred.'): string {
@@ -14,7 +19,10 @@ function getErrorMessage(err: unknown, fallback = 'Unexpected error occurred.'):
 }
 
 function getErrorCode(err: unknown): string | undefined {
-  return typeof err === 'object' && err !== null && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+  return typeof err === 'object' &&
+    err !== null &&
+    'code' in err &&
+    typeof (err as { code?: unknown }).code === 'string'
     ? (err as { code: string }).code
     : undefined;
 }
@@ -26,6 +34,10 @@ function sanitizePostgrestSearch(value: string): string {
 // ─────────────────────────────────────────────────────────────
 // Types
 // ─────────────────────────────────────────────────────────────
+
+export type DepartmentSubjectTeacher = DepartmentSubjectTeacherNode;
+export type DepartmentSubjectItem = DepartmentSubjectNode;
+export type { SubjectClassAssignment };
 
 export interface DepartmentRecord {
   id: string;
@@ -42,8 +54,10 @@ export interface DepartmentRecord {
   parent_name?: string | null;
   teacher_count?: number;
   subject_count?: number;
+  subject_head_count?: number;
   child_count?: number;
   subject_names?: string[];
+  subjects?: DepartmentSubjectItem[];
 }
 
 export interface DepartmentPayload {
@@ -53,6 +67,15 @@ export interface DepartmentPayload {
   parent_id?: string | null;
   description?: string | null;
   is_active?: boolean;
+}
+
+export interface DepartmentSubjectCreatePayload {
+  name: string;
+  code?: string;
+  category?: string;
+  head_teacher_id?: string | null;
+  is_elective?: boolean;
+  is_examinable?: boolean;
 }
 
 export interface DepartmentFilters {
@@ -72,18 +95,10 @@ export interface DepartmentMemberTeacher {
   department_id?: string | null;
 }
 
-export interface DepartmentSubjectItem {
-  id: string;
-  name: string;
-  code: string | null;
-  category: string | null;
-  is_active: boolean;
-  department_id: string | null;
-}
-
 export interface DepartmentDetailData {
   department: DepartmentRecord;
   teachers: DepartmentMemberTeacher[];
+  allTeachers: DepartmentMemberTeacher[];
   subjects: DepartmentSubjectItem[];
   children: DepartmentRecord[];
   availableTeachers: DepartmentMemberTeacher[];
@@ -94,36 +109,67 @@ interface DepartmentSchemaFlags {
   hasCode: boolean;
   hasParentId: boolean;
   hasIsActive: boolean;
+  hasSubjectHeadTeacher: boolean;
+  hasSectionStream: boolean;
+  hasTeacherQualifications: boolean;
+  hasSubjectOfferings: boolean;
 }
 
 function isMissingColumnError(err: unknown): boolean {
   const e = err as { code?: string; message?: string } | null;
   if (!e) return false;
-  if (e.code === '42703') return true;
+  if (e.code === '42703' || e.code === '42P01') return true;
   const msg = String(e.message || '');
-  return msg.includes('column') && msg.includes('does not exist');
+  return (msg.includes('column') || msg.includes('relation')) && msg.includes('does not exist');
 }
 
 async function getDepartmentSchemaFlags(
   pool: NonNullable<ReturnType<typeof getPgPool>>
 ): Promise<DepartmentSchemaFlags> {
   try {
-    const res = await pool.query(
-      `SELECT column_name
-         FROM information_schema.columns
-        WHERE table_schema = 'public'
-          AND table_name = 'departments'
-          AND column_name = ANY($1::text[])`,
-      [['code', 'parent_id', 'is_active']]
+    const [colRes, regRes] = await Promise.all([
+      pool.query(
+        `SELECT table_name, column_name
+           FROM information_schema.columns
+          WHERE table_schema = 'public'
+            AND (
+              (table_name = 'departments' AND column_name = ANY($1::text[]))
+              OR (table_name = 'subjects' AND column_name = 'head_teacher_id')
+              OR (table_name = 'sections' AND column_name = 'stream_id')
+            )`,
+        [['code', 'parent_id', 'is_active']]
+      ),
+      pool.query(
+        `SELECT
+            to_regclass('public.teacher_subject_qualifications') IS NOT NULL AS has_tsq,
+            to_regclass('public.subject_offerings') IS NOT NULL AS has_so`
+      ),
+    ]);
+
+    const colKeys = new Set(
+      colRes.rows.map((r: { table_name: string; column_name: string }) => `${r.table_name}.${r.column_name}`)
     );
-    const cols = new Set(res.rows.map((r: { column_name: string }) => String(r.column_name)));
+    const regRow = (regRes.rows[0] ?? {}) as { has_tsq?: boolean; has_so?: boolean };
+
     return {
-      hasCode: cols.has('code'),
-      hasParentId: cols.has('parent_id'),
-      hasIsActive: cols.has('is_active'),
+      hasCode: colKeys.has('departments.code'),
+      hasParentId: colKeys.has('departments.parent_id'),
+      hasIsActive: colKeys.has('departments.is_active'),
+      hasSubjectHeadTeacher: colKeys.has('subjects.head_teacher_id'),
+      hasSectionStream: colKeys.has('sections.stream_id'),
+      hasTeacherQualifications: Boolean(regRow.has_tsq),
+      hasSubjectOfferings: Boolean(regRow.has_so),
     };
   } catch {
-    return { hasCode: false, hasParentId: false, hasIsActive: false };
+    return {
+      hasCode: false,
+      hasParentId: false,
+      hasIsActive: false,
+      hasSubjectHeadTeacher: false,
+      hasSectionStream: false,
+      hasTeacherQualifications: false,
+      hasSubjectOfferings: false,
+    };
   }
 }
 
@@ -132,15 +178,19 @@ function extractJoinObject(val: unknown): Record<string, unknown> | null {
   return item && typeof item === 'object' ? (item as Record<string, unknown>) : null;
 }
 
+function formatTeacherName(first: unknown, last: unknown): string {
+  return `${String(first ?? '')} ${String(last ?? '')}`.trim();
+}
+
 function normalizeDepartmentRow(d: Record<string, unknown>): DepartmentRecord {
   const teacherJoin = extractJoinObject(d.teachers);
   const parentJoin = extractJoinObject(d.departments);
 
   const headName =
-    (typeof d.head_teacher_name === 'string' ? d.head_teacher_name : null) ??
-    (teacherJoin
-      ? `${String(teacherJoin.first_name ?? '')} ${String(teacherJoin.last_name ?? '')}`.trim() || null
-      : null);
+    (typeof d.head_teacher_name === 'string' && d.head_teacher_name.trim()
+      ? d.head_teacher_name.trim()
+      : null) ??
+    (teacherJoin ? formatTeacherName(teacherJoin.first_name, teacherJoin.last_name) || null : null);
 
   return {
     id: String(d.id),
@@ -157,6 +207,7 @@ function normalizeDepartmentRow(d: Record<string, unknown>): DepartmentRecord {
       (typeof parentJoin?.name === 'string' ? parentJoin.name : null),
     teacher_count: d.teacher_count !== undefined ? Number(d.teacher_count) : 0,
     subject_count: d.subject_count !== undefined ? Number(d.subject_count) : 0,
+    subject_head_count: d.subject_head_count !== undefined ? Number(d.subject_head_count) : 0,
     child_count: d.child_count !== undefined ? Number(d.child_count) : 0,
     subject_names: Array.isArray(d.subject_names) ? d.subject_names.filter(Boolean).map(String) : undefined,
     created_at:
@@ -198,6 +249,25 @@ async function ensureUniqueCode(
   }
 }
 
+async function ensureUniqueSubjectCode(
+  pool: NonNullable<ReturnType<typeof getPgPool>>,
+  tenantId: string,
+  base: string
+): Promise<string> {
+  let candidate = base;
+  let suffix = 1;
+  while (suffix < 500) {
+    const res = await pool.query(
+      'SELECT id FROM subjects WHERE tenant_id = $1 AND UPPER(code) = UPPER($2) LIMIT 1',
+      [tenantId, candidate]
+    );
+    if (res.rows.length === 0) return candidate;
+    candidate = `${base.slice(0, 12)}${String(suffix).padStart(3, '0')}`;
+    suffix++;
+  }
+  return `${base.slice(0, 10)}-${Date.now().toString().slice(-4)}`;
+}
+
 async function recordDepartmentAudit(
   pool: NonNullable<ReturnType<typeof getPgPool>> | null,
   tenantId: string,
@@ -218,13 +288,489 @@ async function recordDepartmentAudit(
   }
 }
 
-function revalidateDepartmentPaths(tenantSlug: string): void {
+function revalidateDepartmentPaths(tenantSlug: string, subjectId?: string): void {
   revalidatePath(`/${tenantSlug}/admin/academics/departments`);
   revalidatePath(`/${tenantSlug}/admin/academics`);
   revalidatePath(`/${tenantSlug}/admin/staff/departments`);
   revalidatePath(`/${tenantSlug}/admin/staff`);
+  revalidatePath(`/${tenantSlug}/admin/academics/subjects`);
+  if (subjectId) {
+    revalidatePath(`/${tenantSlug}/admin/academics/subjects/${subjectId}`);
+  }
   revalidatePath(`/${tenantSlug}/admin/subjects`);
   revalidatePath(`/${tenantSlug}/admin/teachers`);
+}
+
+interface RawSubjectBuildInput {
+  id: string;
+  name: string;
+  code: string | null;
+  category: string | null;
+  is_active: boolean;
+  department_id: string | null;
+  head_teacher_id: string | null;
+  head_teacher_name: string | null;
+  head_teacher_email: string | null;
+  head_teacher_specialization: string | null;
+}
+
+interface RawQualificationBuildInput {
+  subject_id: string;
+  teacher_id: string;
+  name: string;
+  email: string | null;
+  specialization: string | null;
+  is_primary: boolean;
+  qualification_level: string | null;
+}
+
+interface RawOfferingBuildInput {
+  offering_id: string;
+  subject_id: string;
+  teacher_id: string | null;
+  teacher_name: string | null;
+  teacher_email: string | null;
+  teacher_specialization: string | null;
+  class_name: string;
+  section_name: string;
+  stream_name: string | null;
+  periods_per_week: number;
+}
+
+function assembleSubjectHierarchies(
+  rawSubjects: RawSubjectBuildInput[],
+  qualifications: RawQualificationBuildInput[],
+  offerings: RawOfferingBuildInput[]
+): {
+  allSubjects: DepartmentSubjectItem[];
+  subjectsByDept: Map<string, DepartmentSubjectItem[]>;
+} {
+  const qualBySubject = new Map<string, RawQualificationBuildInput[]>();
+  for (const q of qualifications) {
+    const arr = qualBySubject.get(q.subject_id) ?? [];
+    arr.push(q);
+    qualBySubject.set(q.subject_id, arr);
+  }
+
+  const offeringsBySubject = new Map<string, RawOfferingBuildInput[]>();
+  for (const off of offerings) {
+    const arr = offeringsBySubject.get(off.subject_id) ?? [];
+    arr.push(off);
+    offeringsBySubject.set(off.subject_id, arr);
+  }
+
+  const allSubjects: DepartmentSubjectItem[] = [];
+  const subjectsByDept = new Map<string, DepartmentSubjectItem[]>();
+
+  for (const subj of rawSubjects) {
+    const teacherMap = new Map<string, DepartmentSubjectTeacher>();
+
+    // 1. Ensure Subject Head appears in the subject's teacher team if assigned
+    if (subj.head_teacher_id && subj.head_teacher_name) {
+      teacherMap.set(subj.head_teacher_id, {
+        teacher_id: subj.head_teacher_id,
+        name: subj.head_teacher_name,
+        email: subj.head_teacher_email,
+        specialization: subj.head_teacher_specialization,
+        is_subject_head: true,
+        is_primary: true,
+        qualification_level: null,
+        class_assignments: [],
+      });
+    }
+
+    // 2. Merge qualified/assigned teachers for this subject
+    for (const q of qualBySubject.get(subj.id) ?? []) {
+      const existing = teacherMap.get(q.teacher_id);
+      if (existing) {
+        existing.is_primary = existing.is_primary || q.is_primary;
+        existing.qualification_level = q.qualification_level ?? existing.qualification_level;
+      } else {
+        teacherMap.set(q.teacher_id, {
+          teacher_id: q.teacher_id,
+          name: q.name,
+          email: q.email,
+          specialization: q.specialization,
+          is_subject_head: subj.head_teacher_id === q.teacher_id,
+          is_primary: q.is_primary,
+          qualification_level: q.qualification_level,
+          class_assignments: [],
+        });
+      }
+    }
+
+    // 3. Merge active class allocations (one teacher teaches one class per subject)
+    const subjectOfferings = offeringsBySubject.get(subj.id) ?? [];
+    const seenOfferingIds = new Set<string>();
+    for (const off of subjectOfferings) {
+      seenOfferingIds.add(off.offering_id);
+      if (!off.teacher_id || !off.teacher_name) continue;
+
+      const classLabel =
+        formatSectionDisplayName(off.class_name, off.section_name, off.stream_name) || 'Assigned Class';
+
+      let teacherEntry = teacherMap.get(off.teacher_id);
+      if (!teacherEntry) {
+        teacherEntry = {
+          teacher_id: off.teacher_id,
+          name: off.teacher_name,
+          email: off.teacher_email,
+          specialization: off.teacher_specialization,
+          is_subject_head: subj.head_teacher_id === off.teacher_id,
+          is_primary: false,
+          qualification_level: null,
+          class_assignments: [],
+        };
+        teacherMap.set(off.teacher_id, teacherEntry);
+      }
+
+      if (!teacherEntry.class_assignments.some((ca) => ca.offering_id === off.offering_id)) {
+        teacherEntry.class_assignments.push({
+          offering_id: off.offering_id,
+          class_label: classLabel,
+          periods_per_week: off.periods_per_week,
+        });
+      }
+    }
+
+    const assignedTeachers = Array.from(teacherMap.values())
+      .map((t) => ({
+        ...t,
+        class_assignments: [...t.class_assignments].sort((a, b) =>
+          a.class_label.localeCompare(b.class_label, undefined, { numeric: true, sensitivity: 'base' })
+        ),
+      }))
+      .sort((a, b) => {
+        if (a.is_subject_head !== b.is_subject_head) return a.is_subject_head ? -1 : 1;
+        if (a.is_primary !== b.is_primary) return a.is_primary ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      });
+
+    const item: DepartmentSubjectItem = {
+      id: subj.id,
+      name: subj.name,
+      code: subj.code,
+      category: subj.category,
+      is_active: subj.is_active,
+      department_id: subj.department_id,
+      head_teacher_id: subj.head_teacher_id,
+      head_teacher_name: subj.head_teacher_name,
+      assigned_teachers: assignedTeachers,
+      class_count: seenOfferingIds.size,
+    };
+
+    allSubjects.push(item);
+    if (subj.department_id) {
+      const list = subjectsByDept.get(subj.department_id) ?? [];
+      list.push(item);
+      subjectsByDept.set(subj.department_id, list);
+    }
+  }
+
+  return { allSubjects, subjectsByDept };
+}
+
+async function loadTenantSubjectHierarchiesPg(
+  pool: NonNullable<ReturnType<typeof getPgPool>>,
+  tenantId: string,
+  schema: DepartmentSchemaFlags
+) {
+  const headSelect = schema.hasSubjectHeadTeacher
+    ? `s.head_teacher_id,
+       TRIM(COALESCE(sh.first_name, '') || ' ' || COALESCE(sh.last_name, '')) AS head_teacher_name,
+       sh.email AS head_teacher_email,
+       sh.specialization AS head_teacher_specialization`
+    : `NULL::uuid AS head_teacher_id,
+       NULL::text AS head_teacher_name,
+       NULL::text AS head_teacher_email,
+       NULL::text AS head_teacher_specialization`;
+
+  const headJoin = schema.hasSubjectHeadTeacher
+    ? `LEFT JOIN teachers sh ON sh.id = s.head_teacher_id AND sh.tenant_id = s.tenant_id AND sh.is_active = true`
+    : '';
+
+  const streamExpr = schema.hasSectionStream
+    ? 'COALESCE(sec.stream_id, so.stream_id)'
+    : 'so.stream_id';
+
+  const currentYearRes = await pool.query(
+    `SELECT id FROM academic_years WHERE tenant_id = $1 AND is_current = true LIMIT 1`,
+    [tenantId]
+  );
+  const currentAcademicYearId = (currentYearRes.rows[0]?.id as string | undefined) ?? null;
+
+  const [subjectsRes, qualRes, offeringsRes, directTeachersRes] = await Promise.all([
+    pool.query(
+      `SELECT s.id, s.name, s.code, s.category, s.is_active, s.department_id, ${headSelect}
+         FROM subjects s
+         ${headJoin}
+        WHERE s.tenant_id = $1 AND s.is_active = true
+        ORDER BY s.name ASC`,
+      [tenantId]
+    ),
+    schema.hasTeacherQualifications
+      ? pool.query(
+          `SELECT tsq.subject_id, tsq.teacher_id, tsq.is_primary, tsq.qualification_level,
+                  t.first_name, t.last_name, t.email, t.specialization
+             FROM teacher_subject_qualifications tsq
+             JOIN teachers t ON t.id = tsq.teacher_id AND t.tenant_id = tsq.tenant_id
+            WHERE tsq.tenant_id = $1 AND t.is_active = true
+            ORDER BY tsq.is_primary DESC, t.first_name ASC, t.last_name ASC`,
+          [tenantId]
+        )
+      : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
+    schema.hasSubjectOfferings
+      ? pool.query(
+          `SELECT so.id AS offering_id, so.subject_id, so.teacher_id, so.periods_per_week,
+                  cl.name AS class_name, sec.name AS section_name, cs.name AS stream_name,
+                  te.first_name, te.last_name, te.email AS teacher_email, te.specialization AS teacher_specialization
+             FROM subject_offerings so
+             JOIN sections sec ON sec.id = so.section_id AND sec.tenant_id = so.tenant_id
+             JOIN classes cl ON cl.id = sec.class_id AND cl.tenant_id = sec.tenant_id
+             LEFT JOIN curriculum_streams cs ON cs.id = ${streamExpr} AND cs.tenant_id = so.tenant_id
+             LEFT JOIN teachers te ON te.id = so.teacher_id AND te.tenant_id = so.tenant_id AND te.is_active = true
+            WHERE so.tenant_id = $1
+              AND so.status = 'active'
+              ${currentAcademicYearId ? 'AND so.academic_year_id = $2' : ''}
+            ORDER BY cl.sort_order ASC, sec.name ASC`,
+          currentAcademicYearId ? [tenantId, currentAcademicYearId] : [tenantId]
+        )
+      : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
+    pool.query(
+      `SELECT id, department_id FROM teachers WHERE tenant_id = $1 AND is_active = true AND department_id IS NOT NULL`,
+      [tenantId]
+    ),
+  ]);
+
+  const rawSubjects: RawSubjectBuildInput[] = subjectsRes.rows.map((r: Record<string, unknown>) => ({
+    id: String(r.id),
+    name: String(r.name ?? ''),
+    code: typeof r.code === 'string' ? r.code : null,
+    category: typeof r.category === 'string' ? r.category : null,
+    is_active: Boolean(r.is_active ?? true),
+    department_id: typeof r.department_id === 'string' ? r.department_id : null,
+    head_teacher_id: typeof r.head_teacher_id === 'string' ? r.head_teacher_id : null,
+    head_teacher_name:
+      typeof r.head_teacher_name === 'string' && r.head_teacher_name.trim()
+        ? r.head_teacher_name.trim()
+        : null,
+    head_teacher_email: typeof r.head_teacher_email === 'string' ? r.head_teacher_email : null,
+    head_teacher_specialization:
+      typeof r.head_teacher_specialization === 'string' ? r.head_teacher_specialization : null,
+  }));
+
+  const rawQuals: RawQualificationBuildInput[] = qualRes.rows.map((q: Record<string, unknown>) => ({
+    subject_id: String(q.subject_id),
+    teacher_id: String(q.teacher_id),
+    name: formatTeacherName(q.first_name, q.last_name),
+    email: typeof q.email === 'string' ? q.email : null,
+    specialization: typeof q.specialization === 'string' ? q.specialization : null,
+    is_primary: Boolean(q.is_primary),
+    qualification_level: typeof q.qualification_level === 'string' ? q.qualification_level : null,
+  }));
+
+  const rawOfferings: RawOfferingBuildInput[] = offeringsRes.rows.map((o: Record<string, unknown>) => ({
+    offering_id: String(o.offering_id),
+    subject_id: String(o.subject_id),
+    teacher_id: typeof o.teacher_id === 'string' ? o.teacher_id : null,
+    teacher_name: o.teacher_id ? formatTeacherName(o.first_name, o.last_name) || null : null,
+    teacher_email: typeof o.teacher_email === 'string' ? o.teacher_email : null,
+    teacher_specialization:
+      typeof o.teacher_specialization === 'string' ? o.teacher_specialization : null,
+    class_name: String(o.class_name ?? ''),
+    section_name: String(o.section_name ?? ''),
+    stream_name: typeof o.stream_name === 'string' ? o.stream_name : null,
+    periods_per_week: Number(o.periods_per_week ?? 4),
+  }));
+
+  const directTeacherIdsByDept = new Map<string, Set<string>>();
+  for (const row of directTeachersRes.rows as Array<{ id: string; department_id: string }>) {
+    const set = directTeacherIdsByDept.get(row.department_id) ?? new Set<string>();
+    set.add(row.id);
+    directTeacherIdsByDept.set(row.department_id, set);
+  }
+
+  const { allSubjects, subjectsByDept } = assembleSubjectHierarchies(rawSubjects, rawQuals, rawOfferings);
+  return { allSubjects, subjectsByDept, directTeacherIdsByDept };
+}
+
+async function loadTenantSubjectHierarchiesSupabase(
+  admin: ReturnType<typeof createAdminClient>,
+  tenantId: string
+) {
+  const { data: currentYear } = await admin
+    .from('academic_years')
+    .select('id')
+    .eq('tenant_id', tenantId)
+    .eq('is_current', true)
+    .maybeSingle();
+
+  let subjectsQuery = await admin
+    .from('subjects')
+    .select('id, name, code, category, is_active, department_id, head_teacher_id')
+    .eq('tenant_id', tenantId)
+    .eq('is_active', true)
+    .order('name');
+
+  if (subjectsQuery.error && isMissingColumnError(subjectsQuery.error)) {
+    subjectsQuery = (await admin
+      .from('subjects')
+      .select('id, name, code, category, is_active, department_id')
+      .eq('tenant_id', tenantId)
+      .eq('is_active', true)
+      .order('name')) as typeof subjectsQuery;
+  }
+
+  const [teachersRes, qualRes, offeringsRes] = await Promise.all([
+    admin
+      .from('teachers')
+      .select('id, first_name, last_name, email, specialization, department_id')
+      .eq('tenant_id', tenantId)
+      .eq('is_active', true),
+    admin
+      .from('teacher_subject_qualifications')
+      .select('subject_id, teacher_id, is_primary, qualification_level')
+      .eq('tenant_id', tenantId),
+    (() => {
+      let q = admin
+        .from('subject_offerings')
+        .select(
+          'id, subject_id, teacher_id, periods_per_week, sections(name, classes(name), curriculum_streams(name)), curriculum_streams(name)'
+        )
+        .eq('tenant_id', tenantId)
+        .eq('status', 'active');
+      if (currentYear?.id) q = q.eq('academic_year_id', currentYear.id);
+      return q;
+    })(),
+  ]);
+
+  const teacherLookup = new Map<
+    string,
+    { id: string; name: string; email: string | null; specialization: string | null; department_id: string | null }
+  >();
+  const directTeacherIdsByDept = new Map<string, Set<string>>();
+
+  for (const t of (teachersRes.data || []) as Record<string, unknown>[]) {
+    const id = String(t.id);
+    const deptId = typeof t.department_id === 'string' ? t.department_id : null;
+    teacherLookup.set(id, {
+      id,
+      name: formatTeacherName(t.first_name, t.last_name),
+      email: typeof t.email === 'string' ? t.email : null,
+      specialization: typeof t.specialization === 'string' ? t.specialization : null,
+      department_id: deptId,
+    });
+    if (deptId) {
+      const set = directTeacherIdsByDept.get(deptId) ?? new Set<string>();
+      set.add(id);
+      directTeacherIdsByDept.set(deptId, set);
+    }
+  }
+
+  const rawSubjects: RawSubjectBuildInput[] = ((subjectsQuery.data || []) as Record<string, unknown>[]).map((s) => {
+    const headId = typeof s.head_teacher_id === 'string' ? s.head_teacher_id : null;
+    const headTeacher = headId ? teacherLookup.get(headId) : undefined;
+    return {
+      id: String(s.id),
+      name: String(s.name ?? ''),
+      code: typeof s.code === 'string' ? s.code : null,
+      category: typeof s.category === 'string' ? s.category : null,
+      is_active: Boolean(s.is_active ?? true),
+      department_id: typeof s.department_id === 'string' ? s.department_id : null,
+      head_teacher_id: headTeacher ? headTeacher.id : headId,
+      head_teacher_name: headTeacher ? headTeacher.name : null,
+      head_teacher_email: headTeacher ? headTeacher.email : null,
+      head_teacher_specialization: headTeacher ? headTeacher.specialization : null,
+    };
+  });
+
+  const rawQuals: RawQualificationBuildInput[] = [];
+  if (!qualRes.error) {
+    for (const q of (qualRes.data || []) as Record<string, unknown>[]) {
+      const tId = String(q.teacher_id);
+      const tInfo = teacherLookup.get(tId);
+      if (!tInfo) continue;
+      rawQuals.push({
+        subject_id: String(q.subject_id),
+        teacher_id: tId,
+        name: tInfo.name,
+        email: tInfo.email,
+        specialization: tInfo.specialization,
+        is_primary: Boolean(q.is_primary),
+        qualification_level: typeof q.qualification_level === 'string' ? q.qualification_level : null,
+      });
+    }
+  }
+
+  // Retry offerings without sections.curriculum_streams if 075 wasn't applied yet
+  let offeringRows = offeringsRes.data as Record<string, unknown>[] | null;
+  if (offeringsRes.error && isMissingColumnError(offeringsRes.error)) {
+    let qFallback = admin
+      .from('subject_offerings')
+      .select('id, subject_id, teacher_id, periods_per_week, sections(name, classes(name)), curriculum_streams(name)')
+      .eq('tenant_id', tenantId)
+      .eq('status', 'active');
+    if (currentYear?.id) qFallback = qFallback.eq('academic_year_id', currentYear.id);
+    const retry = await qFallback;
+    offeringRows = (retry.data || []) as Record<string, unknown>[];
+  }
+
+  const rawOfferings: RawOfferingBuildInput[] = (offeringRows || []).map((o) => {
+    const secJoin = extractJoinObject(o.sections);
+    const clsJoin = secJoin ? extractJoinObject(secJoin.classes) : null;
+    const secStreamJoin = secJoin ? extractJoinObject(secJoin.curriculum_streams) : null;
+    const soStreamJoin = extractJoinObject(o.curriculum_streams);
+    const tId = typeof o.teacher_id === 'string' ? o.teacher_id : null;
+    const tInfo = tId ? teacherLookup.get(tId) : undefined;
+    return {
+      offering_id: String(o.id),
+      subject_id: String(o.subject_id),
+      teacher_id: tId,
+      teacher_name: tInfo ? tInfo.name : null,
+      teacher_email: tInfo ? tInfo.email : null,
+      teacher_specialization: tInfo ? tInfo.specialization : null,
+      class_name: typeof clsJoin?.name === 'string' ? clsJoin.name : '',
+      section_name: typeof secJoin?.name === 'string' ? secJoin.name : '',
+      stream_name:
+        (typeof secStreamJoin?.name === 'string' ? secStreamJoin.name : null) ??
+        (typeof soStreamJoin?.name === 'string' ? soStreamJoin.name : null),
+      periods_per_week: Number(o.periods_per_week ?? 4),
+    };
+  });
+
+  const { allSubjects, subjectsByDept } = assembleSubjectHierarchies(rawSubjects, rawQuals, rawOfferings);
+  return { allSubjects, subjectsByDept, directTeacherIdsByDept };
+}
+
+function enrichDepartmentWithHierarchy(
+  dept: DepartmentRecord,
+  subjectsByDept: Map<string, DepartmentSubjectItem[]>,
+  directTeacherIdsByDept: Map<string, Set<string>>
+): DepartmentRecord {
+  const deptSubjects = subjectsByDept.get(dept.id) ?? [];
+  const teacherIds = new Set<string>(directTeacherIdsByDept.get(dept.id) ?? []);
+  if (dept.head_teacher_id) {
+    teacherIds.add(dept.head_teacher_id);
+  }
+  let subjectHeadCount = 0;
+  for (const s of deptSubjects) {
+    if (s.head_teacher_id) {
+      subjectHeadCount++;
+      teacherIds.add(s.head_teacher_id);
+    }
+    for (const t of s.assigned_teachers) {
+      teacherIds.add(t.teacher_id);
+    }
+  }
+
+  return {
+    ...dept,
+    subjects: deptSubjects,
+    subject_count: deptSubjects.length,
+    subject_head_count: subjectHeadCount,
+    teacher_count: teacherIds.size,
+    subject_names: deptSubjects.slice(0, 8).map((s) => s.name),
+  };
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -279,12 +825,6 @@ export async function getDepartments(
       const limit = Math.min(Math.max(filters.limit ?? 100, 1), 500);
       const offset = Math.max(filters.offset ?? 0, 0);
 
-      const countRes = await pool.query(
-        `SELECT COUNT(*) FROM departments d WHERE ${where}`,
-        params
-      );
-      const total = parseInt(countRes.rows[0].count, 10) || 0;
-
       const parentSelect = schema.hasParentId
         ? 'p.name AS parent_name,'
         : 'NULL::text AS parent_name,';
@@ -295,25 +835,35 @@ export async function getDepartments(
         ? 'LEFT JOIN departments p ON p.id = d.parent_id AND p.tenant_id = d.tenant_id'
         : '';
 
-      const dataRes = await pool.query(
-        `SELECT
-            d.*,
-            TRIM(COALESCE(ht.first_name, '') || ' ' || COALESCE(ht.last_name, '')) AS head_teacher_name,
-            ${parentSelect}
-            ${childCountSelect}
-            (SELECT COUNT(*) FROM teachers t WHERE t.department_id = d.id AND t.tenant_id = d.tenant_id AND t.is_active = true) AS teacher_count,
-            (SELECT COUNT(*) FROM subjects s WHERE s.department_id = d.id AND s.tenant_id = d.tenant_id AND s.is_active = true) AS subject_count,
-            ARRAY(SELECT s.name FROM subjects s WHERE s.department_id = d.id AND s.tenant_id = d.tenant_id AND s.is_active = true ORDER BY s.name LIMIT 6) AS subject_names
-          FROM departments d
-          LEFT JOIN teachers ht ON ht.id = d.head_teacher_id AND ht.tenant_id = d.tenant_id
-          ${parentJoin}
-          WHERE ${where}
-          ORDER BY d.name ASC
-          LIMIT $${pIdx} OFFSET $${pIdx + 1}`,
-        [...params, limit, offset]
-      );
+      const [countRes, dataRes, hierarchy] = await Promise.all([
+        pool.query(`SELECT COUNT(*) FROM departments d WHERE ${where}`, params),
+        pool.query(
+          `SELECT
+              d.*,
+              TRIM(COALESCE(ht.first_name, '') || ' ' || COALESCE(ht.last_name, '')) AS head_teacher_name,
+              ${parentSelect}
+              ${childCountSelect}
+              0 AS teacher_count,
+              0 AS subject_count
+            FROM departments d
+            LEFT JOIN teachers ht ON ht.id = d.head_teacher_id AND ht.tenant_id = d.tenant_id
+            ${parentJoin}
+            WHERE ${where}
+            ORDER BY d.name ASC
+            LIMIT $${pIdx} OFFSET $${pIdx + 1}`,
+          [...params, limit, offset]
+        ),
+        loadTenantSubjectHierarchiesPg(pool, tenantId, schema),
+      ]);
 
-      return { success: true, data: dataRes.rows.map(normalizeDepartmentRow), total };
+      const total = parseInt(countRes.rows[0].count, 10) || 0;
+      const enriched = dataRes.rows
+        .map(normalizeDepartmentRow)
+        .map((d) =>
+          enrichDepartmentWithHierarchy(d, hierarchy.subjectsByDept, hierarchy.directTeacherIdsByDept)
+        );
+
+      return { success: true, data: enriched, total };
     }
 
     const admin = createAdminClient();
@@ -357,40 +907,7 @@ export async function getDepartments(
     if (error) throw error;
 
     const normalized = ((data || []) as unknown as Record<string, unknown>[]).map(normalizeDepartmentRow);
-
-    // Enrich with active teacher and subject counts
-    const [teacherRows, subjectRows] = await Promise.all([
-      admin
-        .from('teachers')
-        .select('department_id')
-        .eq('tenant_id', tenantId)
-        .eq('is_active', true)
-        .not('department_id', 'is', null),
-      admin
-        .from('subjects')
-        .select('department_id, name')
-        .eq('tenant_id', tenantId)
-        .eq('is_active', true)
-        .not('department_id', 'is', null),
-    ]);
-
-    const teacherCountMap = new Map<string, number>();
-    for (const t of (teacherRows.data || []) as Array<{ department_id: string | null }>) {
-      if (t.department_id) {
-        teacherCountMap.set(t.department_id, (teacherCountMap.get(t.department_id) ?? 0) + 1);
-      }
-    }
-
-    const subjectCountMap = new Map<string, number>();
-    const subjectNamesMap = new Map<string, string[]>();
-    for (const s of (subjectRows.data || []) as Array<{ department_id: string | null; name: string }>) {
-      if (s.department_id) {
-        subjectCountMap.set(s.department_id, (subjectCountMap.get(s.department_id) ?? 0) + 1);
-        const existing = subjectNamesMap.get(s.department_id) ?? [];
-        if (existing.length < 6) existing.push(s.name);
-        subjectNamesMap.set(s.department_id, existing);
-      }
-    }
+    const hierarchy = await loadTenantSubjectHierarchiesSupabase(admin, tenantId);
 
     const childCountMap = new Map<string, number>();
     for (const d of normalized) {
@@ -400,11 +917,8 @@ export async function getDepartments(
     }
 
     const enriched = normalized.map((d) => ({
-      ...d,
-      teacher_count: teacherCountMap.get(d.id) ?? 0,
-      subject_count: subjectCountMap.get(d.id) ?? 0,
+      ...enrichDepartmentWithHierarchy(d, hierarchy.subjectsByDept, hierarchy.directTeacherIdsByDept),
       child_count: childCountMap.get(d.id) ?? 0,
-      subject_names: subjectNamesMap.get(d.id) ?? [],
     }));
 
     return { success: true, data: enriched, total: count || enriched.length };
@@ -479,7 +993,7 @@ export async function getDepartmentById(
 }
 
 // ─────────────────────────────────────────────────────────────
-// ACTION: getDepartmentDetail (members, subjects, sub-departments)
+// ACTION: getDepartmentDetail (Subjects / Sub-departments & Teachers)
 // ─────────────────────────────────────────────────────────────
 
 export async function getDepartmentDetail(
@@ -501,7 +1015,7 @@ export async function getDepartmentDetail(
     const pool = getPgPool();
     if (pool) {
       const schema = await getDepartmentSchemaFlags(pool);
-      const [teachersRes, subjectsRes, childrenRes] = await Promise.all([
+      const [teachersRes, hierarchy, childrenRes] = await Promise.all([
         pool.query(
           `SELECT id, first_name, last_name, email, employee_id, specialization, department_id
              FROM teachers
@@ -509,13 +1023,7 @@ export async function getDepartmentDetail(
             ORDER BY first_name ASC, last_name ASC`,
           [tenantId]
         ),
-        pool.query(
-          `SELECT id, name, code, category, is_active, department_id
-             FROM subjects
-            WHERE tenant_id = $1 AND is_active = true
-            ORDER BY name ASC`,
-          [tenantId]
-        ),
+        loadTenantSubjectHierarchiesPg(pool, tenantId, schema),
         schema.hasParentId
           ? pool.query(
               `SELECT d.*,
@@ -533,49 +1041,50 @@ export async function getDepartmentDetail(
 
       const allTeachers: DepartmentMemberTeacher[] = teachersRes.rows.map((t: Record<string, unknown>) => ({
         id: String(t.id),
-        name: `${String(t.first_name ?? '')} ${String(t.last_name ?? '')}`.trim(),
+        name: formatTeacherName(t.first_name, t.last_name),
         email: typeof t.email === 'string' ? t.email : null,
         employee_id: typeof t.employee_id === 'string' ? t.employee_id : null,
         specialization: typeof t.specialization === 'string' ? t.specialization : null,
         department_id: typeof t.department_id === 'string' ? t.department_id : null,
       }));
 
-      const allSubjects: DepartmentSubjectItem[] = subjectsRes.rows.map((s: Record<string, unknown>) => ({
-        id: String(s.id),
-        name: String(s.name),
-        code: typeof s.code === 'string' ? s.code : null,
-        category: typeof s.category === 'string' ? s.category : null,
-        is_active: Boolean(s.is_active ?? true),
-        department_id: typeof s.department_id === 'string' ? s.department_id : null,
-      }));
+      const deptEnriched = enrichDepartmentWithHierarchy(
+        deptRes.data,
+        hierarchy.subjectsByDept,
+        hierarchy.directTeacherIdsByDept
+      );
+
+      const deptSubjects = deptEnriched.subjects ?? [];
+      const memberIds = new Set<string>(hierarchy.directTeacherIdsByDept.get(departmentId) ?? []);
+      if (deptEnriched.head_teacher_id) memberIds.add(deptEnriched.head_teacher_id);
+      for (const s of deptSubjects) {
+        if (s.head_teacher_id) memberIds.add(s.head_teacher_id);
+        for (const t of s.assigned_teachers) memberIds.add(t.teacher_id);
+      }
 
       return {
         success: true,
         data: {
-          department: deptRes.data,
-          teachers: allTeachers.filter((t) => t.department_id === departmentId),
+          department: deptEnriched,
+          teachers: allTeachers.filter((t) => memberIds.has(t.id)),
+          allTeachers,
           availableTeachers: allTeachers.filter((t) => t.department_id !== departmentId),
-          subjects: allSubjects.filter((s) => s.department_id === departmentId),
-          availableSubjects: allSubjects.filter((s) => s.department_id !== departmentId),
+          subjects: deptSubjects,
+          availableSubjects: hierarchy.allSubjects.filter((s) => s.department_id !== departmentId),
           children: childrenRes.rows.map(normalizeDepartmentRow),
         },
       };
     }
 
     const admin = createAdminClient();
-    const [teachersRes, subjectsRes, childrenRes] = await Promise.all([
+    const [teachersRes, hierarchy, childrenRes] = await Promise.all([
       admin
         .from('teachers')
         .select('id, first_name, last_name, email, employee_id, specialization, department_id')
         .eq('tenant_id', tenantId)
         .eq('is_active', true)
         .order('first_name'),
-      admin
-        .from('subjects')
-        .select('id, name, code, category, is_active, department_id')
-        .eq('tenant_id', tenantId)
-        .eq('is_active', true)
-        .order('name'),
+      loadTenantSubjectHierarchiesSupabase(admin, tenantId),
       admin
         .from('departments')
         .select('*, teachers!head_teacher_id(first_name, last_name)')
@@ -584,23 +1093,30 @@ export async function getDepartmentDetail(
         .order('name'),
     ]);
 
-    const allTeachers: DepartmentMemberTeacher[] = ((teachersRes.data || []) as Record<string, unknown>[]).map((t) => ({
-      id: String(t.id),
-      name: `${String(t.first_name ?? '')} ${String(t.last_name ?? '')}`.trim(),
-      email: typeof t.email === 'string' ? t.email : null,
-      employee_id: typeof t.employee_id === 'string' ? t.employee_id : null,
-      specialization: typeof t.specialization === 'string' ? t.specialization : null,
-      department_id: typeof t.department_id === 'string' ? t.department_id : null,
-    }));
+    const allTeachers: DepartmentMemberTeacher[] = ((teachersRes.data || []) as Record<string, unknown>[]).map(
+      (t) => ({
+        id: String(t.id),
+        name: formatTeacherName(t.first_name, t.last_name),
+        email: typeof t.email === 'string' ? t.email : null,
+        employee_id: typeof t.employee_id === 'string' ? t.employee_id : null,
+        specialization: typeof t.specialization === 'string' ? t.specialization : null,
+        department_id: typeof t.department_id === 'string' ? t.department_id : null,
+      })
+    );
 
-    const allSubjects: DepartmentSubjectItem[] = ((subjectsRes.data || []) as Record<string, unknown>[]).map((s) => ({
-      id: String(s.id),
-      name: String(s.name),
-      code: typeof s.code === 'string' ? s.code : null,
-      category: typeof s.category === 'string' ? s.category : null,
-      is_active: Boolean(s.is_active ?? true),
-      department_id: typeof s.department_id === 'string' ? s.department_id : null,
-    }));
+    const deptEnriched = enrichDepartmentWithHierarchy(
+      deptRes.data,
+      hierarchy.subjectsByDept,
+      hierarchy.directTeacherIdsByDept
+    );
+
+    const deptSubjects = deptEnriched.subjects ?? [];
+    const memberIds = new Set<string>(hierarchy.directTeacherIdsByDept.get(departmentId) ?? []);
+    if (deptEnriched.head_teacher_id) memberIds.add(deptEnriched.head_teacher_id);
+    for (const s of deptSubjects) {
+      if (s.head_teacher_id) memberIds.add(s.head_teacher_id);
+      for (const t of s.assigned_teachers) memberIds.add(t.teacher_id);
+    }
 
     const children =
       childrenRes.error && isMissingColumnError(childrenRes.error)
@@ -610,11 +1126,12 @@ export async function getDepartmentDetail(
     return {
       success: true,
       data: {
-        department: deptRes.data,
-        teachers: allTeachers.filter((t) => t.department_id === departmentId),
+        department: deptEnriched,
+        teachers: allTeachers.filter((t) => memberIds.has(t.id)),
+        allTeachers,
         availableTeachers: allTeachers.filter((t) => t.department_id !== departmentId),
-        subjects: allSubjects.filter((s) => s.department_id === departmentId),
-        availableSubjects: allSubjects.filter((s) => s.department_id !== departmentId),
+        subjects: deptSubjects,
+        availableSubjects: hierarchy.allSubjects.filter((s) => s.department_id !== departmentId),
         children,
       },
     };
@@ -707,7 +1224,6 @@ export async function createDepartment(
       return { success: true, department };
     }
 
-    // Supabase admin fallback (authorized above)
     const admin = createAdminClient();
     const baseCode = normalizeDepartmentCode(payload.code, trimmedName);
 
@@ -819,7 +1335,7 @@ export async function updateDepartment(
           return { success: false, error: 'Selected parent department does not belong to this school.' };
         }
         if (wouldCreateDepartmentCycle(departmentId, payload.parent_id, parentMap)) {
-          return { success: false, error: 'Cannot set parent: this would create a circular faculty hierarchy.' };
+          return { success: false, error: 'Cannot set parent: this would create a circular hierarchy.' };
         }
       }
 
@@ -900,7 +1416,7 @@ export async function updateDepartment(
         return { success: false, error: 'Selected parent department does not belong to this school.' };
       }
       if (wouldCreateDepartmentCycle(departmentId, payload.parent_id, parentMap)) {
-        return { success: false, error: 'Cannot set parent: this would create a circular faculty hierarchy.' };
+        return { success: false, error: 'Cannot set parent: this would create a circular hierarchy.' };
       }
     }
 
@@ -957,6 +1473,61 @@ export async function toggleDepartmentStatus(
   isActive: boolean
 ): Promise<{ success: boolean; error?: string }> {
   return updateDepartment(tenantSlug, departmentId, { is_active: isActive });
+}
+
+// ─────────────────────────────────────────────────────────────
+// ACTION: promoteLegacySubdepartment
+// ─────────────────────────────────────────────────────────────
+
+export async function promoteLegacySubdepartment(
+  tenantSlug: string,
+  departmentId: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const authorization = await requireServerActionAuthorization({
+      permission: 'staff.allocations.manage',
+      requestedTenantSlug: tenantSlug,
+    });
+    const tenantId = authorization.target.tenantId;
+    const actorId = authorization.authContext.actorId;
+
+    const pool = getPgPool();
+    if (pool) {
+      const schema = await getDepartmentSchemaFlags(pool);
+      if (!schema.hasParentId) {
+        return { success: true };
+      }
+      const res = await pool.query(
+        `UPDATE departments SET parent_id = NULL, updated_at = NOW()
+          WHERE id = $1 AND tenant_id = $2
+          RETURNING id`,
+        [departmentId, tenantId]
+      );
+      if (res.rows.length === 0) {
+        return { success: false, error: 'Department not found in this school.' };
+      }
+      await recordDepartmentAudit(pool, tenantId, actorId, 'department.promoted_top_level', departmentId);
+      revalidateDepartmentPaths(tenantSlug);
+      return { success: true };
+    }
+
+    const admin = createAdminClient();
+    const { data, error } = await admin
+      .from('departments')
+      .update({ parent_id: null, updated_at: new Date().toISOString() })
+      .eq('id', departmentId)
+      .eq('tenant_id', tenantId)
+      .select('id')
+      .maybeSingle();
+
+    if (error && !isMissingColumnError(error)) throw error;
+    if (!data && !error) return { success: false, error: 'Department not found in this school.' };
+
+    revalidateDepartmentPaths(tenantSlug);
+    return { success: true };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err, 'Failed to move department to top level.') };
+  }
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -1085,7 +1656,7 @@ export async function assignSubjectToDepartment(
         departmentId || subjectId,
         { subject_id: subjectId, department_id: departmentId }
       );
-      revalidateDepartmentPaths(tenantSlug);
+      revalidateDepartmentPaths(tenantSlug, subjectId);
       return { success: true };
     }
 
@@ -1110,10 +1681,493 @@ export async function assignSubjectToDepartment(
     if (error) throw error;
     if (!updated) return { success: false, error: 'Subject not found in this school.' };
 
-    revalidateDepartmentPaths(tenantSlug);
+    revalidateDepartmentPaths(tenantSlug, subjectId);
     return { success: true };
   } catch (err: unknown) {
     return { success: false, error: getErrorMessage(err, 'Failed to update subject department link.') };
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// ACTION: createDepartmentSubject
+// ─────────────────────────────────────────────────────────────
+
+export async function createDepartmentSubject(
+  tenantSlug: string,
+  departmentId: string,
+  payload: DepartmentSubjectCreatePayload
+): Promise<{ success: boolean; subjectId?: string; error?: string }> {
+  try {
+    const authorization = await requireServerActionAuthorization({
+      permission: 'staff.allocations.manage',
+      requestedTenantSlug: tenantSlug,
+    });
+    const tenantId = authorization.target.tenantId;
+    const actorId = authorization.authContext.actorId;
+
+    const trimmedName = payload.name?.trim();
+    if (!trimmedName || trimmedName.length < 2 || trimmedName.length > 120) {
+      return { success: false, error: 'Subject name must be between 2 and 120 characters.' };
+    }
+
+    const pool = getPgPool();
+    if (pool) {
+      const schema = await getDepartmentSchemaFlags(pool);
+
+      const deptCheck = await pool.query(
+        'SELECT id FROM departments WHERE id = $1 AND tenant_id = $2 LIMIT 1',
+        [departmentId, tenantId]
+      );
+      if (deptCheck.rows.length === 0) {
+        return { success: false, error: 'Target department does not belong to this school.' };
+      }
+
+      if (payload.head_teacher_id) {
+        if (!schema.hasSubjectHeadTeacher) {
+          return {
+            success: false,
+            error:
+              'Please run migration 077_subject_heads_and_department_simplification.sql in Supabase before assigning Subject Heads.',
+          };
+        }
+        const teacherCheck = await pool.query(
+          'SELECT id FROM teachers WHERE id = $1 AND tenant_id = $2 AND is_active = true LIMIT 1',
+          [payload.head_teacher_id, tenantId]
+        );
+        if (teacherCheck.rows.length === 0) {
+          return { success: false, error: 'Selected Subject Head must be an active teacher in this school.' };
+        }
+      }
+
+      const baseCode = normalizeSubjectCode(payload.code, trimmedName);
+      const code = await ensureUniqueSubjectCode(pool, tenantId, baseCode);
+
+      const cols = [
+        'tenant_id',
+        'name',
+        'code',
+        'category',
+        'subject_type_col',
+        'department_id',
+        'is_elective',
+        'is_examinable',
+        'default_periods_per_week',
+        'default_period_duration',
+        'is_active',
+      ];
+      const values: unknown[] = [
+        tenantId,
+        trimmedName,
+        code,
+        payload.category || 'general',
+        'academic',
+        departmentId,
+        payload.is_elective ?? false,
+        payload.is_examinable ?? false,
+        4,
+        40,
+        true,
+      ];
+
+      if (schema.hasSubjectHeadTeacher) {
+        cols.push('head_teacher_id');
+        values.push(payload.head_teacher_id || null);
+      }
+
+      const placeholders = cols.map((_, idx) => `$${idx + 1}`).join(', ');
+      const insRes = await pool.query(
+        `INSERT INTO subjects (${cols.join(', ')}) VALUES (${placeholders}) RETURNING id`,
+        values
+      );
+      const subjectId = String(insRes.rows[0].id);
+
+      if (payload.head_teacher_id && schema.hasTeacherQualifications) {
+        await pool.query(
+          `INSERT INTO teacher_subject_qualifications (tenant_id, teacher_id, subject_id, is_primary)
+           VALUES ($1, $2, $3, true)
+           ON CONFLICT (teacher_id, subject_id)
+           DO UPDATE SET is_primary = true, updated_at = NOW()`,
+          [tenantId, payload.head_teacher_id, subjectId]
+        );
+      }
+
+      await recordDepartmentAudit(pool, tenantId, actorId, 'department.subject_created', departmentId, {
+        subject_id: subjectId,
+        name: trimmedName,
+        code,
+        head_teacher_id: payload.head_teacher_id || null,
+      });
+
+      revalidateDepartmentPaths(tenantSlug, subjectId);
+      return { success: true, subjectId };
+    }
+
+    const admin = createAdminClient();
+    const { data: dept } = await admin
+      .from('departments')
+      .select('id')
+      .eq('id', departmentId)
+      .eq('tenant_id', tenantId)
+      .maybeSingle();
+    if (!dept) return { success: false, error: 'Target department does not belong to this school.' };
+
+    if (payload.head_teacher_id) {
+      const { data: headTeacher } = await admin
+        .from('teachers')
+        .select('id')
+        .eq('id', payload.head_teacher_id)
+        .eq('tenant_id', tenantId)
+        .eq('is_active', true)
+        .maybeSingle();
+      if (!headTeacher) {
+        return { success: false, error: 'Selected Subject Head must be an active teacher in this school.' };
+      }
+    }
+
+    const baseCode = normalizeSubjectCode(payload.code, trimmedName);
+    const insertData: Record<string, unknown> = {
+      tenant_id: tenantId,
+      name: trimmedName,
+      code: baseCode,
+      category: payload.category || 'general',
+      subject_type_col: 'academic',
+      department_id: departmentId,
+      is_elective: payload.is_elective ?? false,
+      is_examinable: payload.is_examinable ?? false,
+      default_periods_per_week: 4,
+      default_period_duration: 40,
+      is_active: true,
+      head_teacher_id: payload.head_teacher_id || null,
+    };
+
+    let { data: inserted, error } = await admin.from('subjects').insert(insertData).select('id').single();
+    if (error && isMissingColumnError(error)) {
+      if (payload.head_teacher_id) {
+        return {
+          success: false,
+          error:
+            'Please run migration 077_subject_heads_and_department_simplification.sql in Supabase before assigning Subject Heads.',
+        };
+      }
+      delete insertData.head_teacher_id;
+      ({ data: inserted, error } = await admin.from('subjects').insert(insertData).select('id').single());
+    }
+    if (error) throw error;
+
+    const subjectId = String(inserted.id);
+    if (payload.head_teacher_id) {
+      await admin.from('teacher_subject_qualifications').upsert(
+        {
+          tenant_id: tenantId,
+          teacher_id: payload.head_teacher_id,
+          subject_id: subjectId,
+          is_primary: true,
+        },
+        { onConflict: 'teacher_id,subject_id' }
+      );
+    }
+
+    revalidateDepartmentPaths(tenantSlug, subjectId);
+    return { success: true, subjectId };
+  } catch (err: unknown) {
+    if (getErrorCode(err) === '23505') {
+      return { success: false, error: 'A subject with that code already exists in this school.' };
+    }
+    return { success: false, error: getErrorMessage(err, 'Failed to create subject in department.') };
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// ACTION: setSubjectHead
+// ─────────────────────────────────────────────────────────────
+
+export async function setSubjectHead(
+  tenantSlug: string,
+  subjectId: string,
+  headTeacherId: string | null
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const authorization = await requireServerActionAuthorization({
+      permission: 'staff.allocations.manage',
+      requestedTenantSlug: tenantSlug,
+    });
+    const tenantId = authorization.target.tenantId;
+    const actorId = authorization.authContext.actorId;
+
+    const pool = getPgPool();
+    if (pool) {
+      const schema = await getDepartmentSchemaFlags(pool);
+      if (!schema.hasSubjectHeadTeacher) {
+        return {
+          success: false,
+          error:
+            'Please run migration 077_subject_heads_and_department_simplification.sql in Supabase before assigning Subject Heads.',
+        };
+      }
+
+      if (headTeacherId) {
+        const teacherCheck = await pool.query(
+          'SELECT id FROM teachers WHERE id = $1 AND tenant_id = $2 AND is_active = true LIMIT 1',
+          [headTeacherId, tenantId]
+        );
+        if (teacherCheck.rows.length === 0) {
+          return { success: false, error: 'Selected Subject Head must be an active teacher in this school.' };
+        }
+      }
+
+      const upd = await pool.query(
+        `UPDATE subjects SET head_teacher_id = $1, updated_at = NOW()
+          WHERE id = $2 AND tenant_id = $3
+          RETURNING id, department_id`,
+        [headTeacherId || null, subjectId, tenantId]
+      );
+      if (upd.rows.length === 0) {
+        return { success: false, error: 'Subject not found in this school.' };
+      }
+
+      if (headTeacherId && schema.hasTeacherQualifications) {
+        await pool.query(
+          `INSERT INTO teacher_subject_qualifications (tenant_id, teacher_id, subject_id, is_primary)
+           VALUES ($1, $2, $3, true)
+           ON CONFLICT (teacher_id, subject_id)
+           DO UPDATE SET is_primary = true, updated_at = NOW()`,
+          [tenantId, headTeacherId, subjectId]
+        );
+      }
+
+      await recordDepartmentAudit(pool, tenantId, actorId, 'subject.head_assigned', subjectId, {
+        subject_id: subjectId,
+        head_teacher_id: headTeacherId || null,
+      });
+
+      revalidateDepartmentPaths(tenantSlug, subjectId);
+      return { success: true };
+    }
+
+    const admin = createAdminClient();
+    if (headTeacherId) {
+      const { data: teacher } = await admin
+        .from('teachers')
+        .select('id')
+        .eq('id', headTeacherId)
+        .eq('tenant_id', tenantId)
+        .eq('is_active', true)
+        .maybeSingle();
+      if (!teacher) {
+        return { success: false, error: 'Selected Subject Head must be an active teacher in this school.' };
+      }
+    }
+
+    const { data: updated, error } = await admin
+      .from('subjects')
+      .update({ head_teacher_id: headTeacherId || null, updated_at: new Date().toISOString() })
+      .eq('id', subjectId)
+      .eq('tenant_id', tenantId)
+      .select('id')
+      .maybeSingle();
+
+    if (error && isMissingColumnError(error)) {
+      return {
+        success: false,
+        error:
+          'Please run migration 077_subject_heads_and_department_simplification.sql in Supabase before assigning Subject Heads.',
+      };
+    }
+    if (error) throw error;
+    if (!updated) return { success: false, error: 'Subject not found in this school.' };
+
+    if (headTeacherId) {
+      await admin.from('teacher_subject_qualifications').upsert(
+        {
+          tenant_id: tenantId,
+          teacher_id: headTeacherId,
+          subject_id: subjectId,
+          is_primary: true,
+        },
+        { onConflict: 'teacher_id,subject_id' }
+      );
+    }
+
+    revalidateDepartmentPaths(tenantSlug, subjectId);
+    return { success: true };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err, 'Failed to update Subject Head.') };
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// ACTION: assignTeacherToSubject
+// ─────────────────────────────────────────────────────────────
+
+export async function assignTeacherToSubject(
+  tenantSlug: string,
+  subjectId: string,
+  teacherId: string,
+  options?: { is_primary?: boolean; qualification_level?: string | null }
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const authorization = await requireServerActionAuthorization({
+      permission: 'staff.allocations.manage',
+      requestedTenantSlug: tenantSlug,
+    });
+    const tenantId = authorization.target.tenantId;
+    const actorId = authorization.authContext.actorId;
+
+    const pool = getPgPool();
+    if (pool) {
+      const schema = await getDepartmentSchemaFlags(pool);
+      if (!schema.hasTeacherQualifications) {
+        return { success: false, error: 'Teacher subject qualifications table is not available.' };
+      }
+
+      const [subjRes, teacherRes] = await Promise.all([
+        pool.query('SELECT id FROM subjects WHERE id = $1 AND tenant_id = $2 LIMIT 1', [subjectId, tenantId]),
+        pool.query('SELECT id FROM teachers WHERE id = $1 AND tenant_id = $2 AND is_active = true LIMIT 1', [
+          teacherId,
+          tenantId,
+        ]),
+      ]);
+
+      if (subjRes.rows.length === 0) return { success: false, error: 'Subject not found in this school.' };
+      if (teacherRes.rows.length === 0) {
+        return { success: false, error: 'Selected teacher must be active in this school.' };
+      }
+
+      await pool.query(
+        `INSERT INTO teacher_subject_qualifications (tenant_id, teacher_id, subject_id, qualification_level, is_primary)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (teacher_id, subject_id)
+         DO UPDATE SET
+           qualification_level = COALESCE(EXCLUDED.qualification_level, teacher_subject_qualifications.qualification_level),
+           is_primary = EXCLUDED.is_primary OR teacher_subject_qualifications.is_primary,
+           updated_at = NOW()`,
+        [tenantId, teacherId, subjectId, options?.qualification_level ?? null, options?.is_primary ?? false]
+      );
+
+      await recordDepartmentAudit(pool, tenantId, actorId, 'subject.teacher_assigned', subjectId, {
+        subject_id: subjectId,
+        teacher_id: teacherId,
+      });
+
+      revalidateDepartmentPaths(tenantSlug, subjectId);
+      return { success: true };
+    }
+
+    const admin = createAdminClient();
+    const [subjRes, teacherRes] = await Promise.all([
+      admin.from('subjects').select('id').eq('id', subjectId).eq('tenant_id', tenantId).maybeSingle(),
+      admin
+        .from('teachers')
+        .select('id')
+        .eq('id', teacherId)
+        .eq('tenant_id', tenantId)
+        .eq('is_active', true)
+        .maybeSingle(),
+    ]);
+    if (!subjRes.data) return { success: false, error: 'Subject not found in this school.' };
+    if (!teacherRes.data) return { success: false, error: 'Selected teacher must be active in this school.' };
+
+    const { error } = await admin.from('teacher_subject_qualifications').upsert(
+      {
+        tenant_id: tenantId,
+        teacher_id: teacherId,
+        subject_id: subjectId,
+        qualification_level: options?.qualification_level ?? null,
+        is_primary: options?.is_primary ?? false,
+      },
+      { onConflict: 'teacher_id,subject_id' }
+    );
+    if (error) throw error;
+
+    revalidateDepartmentPaths(tenantSlug, subjectId);
+    return { success: true };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err, 'Failed to assign teacher to subject.') };
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// ACTION: removeTeacherFromSubject
+// ─────────────────────────────────────────────────────────────
+
+export async function removeTeacherFromSubject(
+  tenantSlug: string,
+  subjectId: string,
+  teacherId: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const authorization = await requireServerActionAuthorization({
+      permission: 'staff.allocations.manage',
+      requestedTenantSlug: tenantSlug,
+    });
+    const tenantId = authorization.target.tenantId;
+    const actorId = authorization.authContext.actorId;
+
+    const pool = getPgPool();
+    if (pool) {
+      const schema = await getDepartmentSchemaFlags(pool);
+      const subjRes = await pool.query('SELECT id FROM subjects WHERE id = $1 AND tenant_id = $2 LIMIT 1', [
+        subjectId,
+        tenantId,
+      ]);
+      if (subjRes.rows.length === 0) return { success: false, error: 'Subject not found in this school.' };
+
+      if (schema.hasTeacherQualifications) {
+        await pool.query(
+          `DELETE FROM teacher_subject_qualifications
+            WHERE tenant_id = $1 AND subject_id = $2 AND teacher_id = $3`,
+          [tenantId, subjectId, teacherId]
+        );
+      }
+
+      if (schema.hasSubjectHeadTeacher) {
+        await pool.query(
+          `UPDATE subjects
+              SET head_teacher_id = NULL, updated_at = NOW()
+            WHERE id = $1 AND tenant_id = $2 AND head_teacher_id = $3`,
+          [subjectId, tenantId, teacherId]
+        );
+      }
+
+      await recordDepartmentAudit(pool, tenantId, actorId, 'subject.teacher_removed', subjectId, {
+        subject_id: subjectId,
+        teacher_id: teacherId,
+      });
+
+      revalidateDepartmentPaths(tenantSlug, subjectId);
+      return { success: true };
+    }
+
+    const admin = createAdminClient();
+    const { data: subj } = await admin
+      .from('subjects')
+      .select('id')
+      .eq('id', subjectId)
+      .eq('tenant_id', tenantId)
+      .maybeSingle();
+    if (!subj) return { success: false, error: 'Subject not found in this school.' };
+
+    await admin
+      .from('teacher_subject_qualifications')
+      .delete()
+      .eq('tenant_id', tenantId)
+      .eq('subject_id', subjectId)
+      .eq('teacher_id', teacherId);
+
+    const clearHead = await admin
+      .from('subjects')
+      .update({ head_teacher_id: null, updated_at: new Date().toISOString() })
+      .eq('id', subjectId)
+      .eq('tenant_id', tenantId)
+      .eq('head_teacher_id', teacherId);
+    if (clearHead.error && !isMissingColumnError(clearHead.error)) {
+      throw clearHead.error;
+    }
+
+    revalidateDepartmentPaths(tenantSlug, subjectId);
+    return { success: true };
+  } catch (err: unknown) {
+    return { success: false, error: getErrorMessage(err, 'Failed to remove teacher from subject.') };
   }
 }
 
@@ -1160,13 +2214,13 @@ export async function deleteDepartment(
 
       if (activeTeachers > 0 || subDepartments > 0 || subjects > 0) {
         const reasons = [];
-        if (activeTeachers > 0) reasons.push(`${activeTeachers} active teacher(s)`);
-        if (subDepartments > 0) reasons.push(`${subDepartments} sub-department(s)`);
         if (subjects > 0) reasons.push(`${subjects} subject(s)`);
+        if (activeTeachers > 0) reasons.push(`${activeTeachers} active teacher(s)`);
+        if (subDepartments > 0) reasons.push(`${subDepartments} legacy nested department(s)`);
         return {
           success: false,
           blocked: true,
-          reason: `Cannot delete department: it has ${reasons.join(', ')}. Reassign or remove them first.`,
+          reason: `Cannot delete department: it still has ${reasons.join(', ')}. Unlink or move them first.`,
         };
       }
 
@@ -1205,18 +2259,19 @@ export async function deleteDepartment(
     ]);
 
     const activeTeachers = teacherRes.count || 0;
-    const subDepartments = subDeptRes.error && isMissingColumnError(subDeptRes.error) ? 0 : (subDeptRes.count || 0);
+    const subDepartments =
+      subDeptRes.error && isMissingColumnError(subDeptRes.error) ? 0 : subDeptRes.count || 0;
     const subjects = subjectRes.count || 0;
 
     if (activeTeachers > 0 || subDepartments > 0 || subjects > 0) {
       const reasons = [];
-      if (activeTeachers > 0) reasons.push(`${activeTeachers} active teacher(s)`);
-      if (subDepartments > 0) reasons.push(`${subDepartments} sub-department(s)`);
       if (subjects > 0) reasons.push(`${subjects} subject(s)`);
+      if (activeTeachers > 0) reasons.push(`${activeTeachers} active teacher(s)`);
+      if (subDepartments > 0) reasons.push(`${subDepartments} legacy nested department(s)`);
       return {
         success: false,
         blocked: true,
-        reason: `Cannot delete department: it has ${reasons.join(', ')}. Reassign or remove them first.`,
+        reason: `Cannot delete department: it still has ${reasons.join(', ')}. Unlink or move them first.`,
       };
     }
 
@@ -1238,7 +2293,7 @@ export async function deleteDepartment(
 }
 
 // ─────────────────────────────────────────────────────────────
-// ACTION: getDepartmentTeachers (for head teacher selection)
+// ACTION: getDepartmentTeachers (for HOD & Subject Head selection)
 // ─────────────────────────────────────────────────────────────
 
 export async function getDepartmentTeachers(
@@ -1262,7 +2317,7 @@ export async function getDepartmentTeachers(
       );
       const formatted = res.rows.map((t: Record<string, unknown>) => ({
         id: String(t.id),
-        name: `${String(t.first_name ?? '')} ${String(t.last_name ?? '')}`.trim(),
+        name: formatTeacherName(t.first_name, t.last_name),
         email: typeof t.email === 'string' ? t.email : '',
       }));
       return { success: true, data: formatted };
@@ -1279,7 +2334,7 @@ export async function getDepartmentTeachers(
       success: true,
       data: ((data || []) as Record<string, unknown>[]).map((t) => ({
         id: String(t.id),
-        name: `${String(t.first_name ?? '')} ${String(t.last_name ?? '')}`.trim(),
+        name: formatTeacherName(t.first_name, t.last_name),
         email: typeof t.email === 'string' ? t.email : '',
       })),
     };
@@ -1289,7 +2344,7 @@ export async function getDepartmentTeachers(
 }
 
 // ─────────────────────────────────────────────────────────────
-// ACTION: getParentDepartments (for parent department selection)
+// ACTION: getParentDepartments (legacy compatibility)
 // ─────────────────────────────────────────────────────────────
 
 export async function getParentDepartments(

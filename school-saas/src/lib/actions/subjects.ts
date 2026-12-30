@@ -8,6 +8,15 @@ import { assertTenantOwnedRecords } from './tenant-owned-records';
 import { getPgPool } from '@/lib/db/pg-fallback';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { revalidatePath } from 'next/cache';
+import {
+  MBSSE_SSSC_STREAMS,
+  MBSSE_TIER_META,
+  type MbsseStreamCode,
+  type SssCurriculumMode,
+  type SubjectTier,
+  inferSubjectTier,
+  subjectTierToRuleType,
+} from '@/lib/academics/sl-sssc-framework';
 
 function getErrorMessage(err: unknown): string {
   return err instanceof Error ? err.message : 'Unexpected error occurred.';
@@ -55,6 +64,8 @@ export interface SubjectRecord {
   subject_type: SubjectTypeVal;
   department_id?: string;
   department_name?: string;
+  head_teacher_id?: string | null;
+  head_teacher_name?: string | null;
   is_elective: boolean;
   is_examinable: boolean;
   default_periods_per_week: number;
@@ -77,6 +88,7 @@ export interface SubjectPayload {
   category?: SubjectCategory;
   subject_type?: SubjectTypeVal;
   department_id?: string;
+  head_teacher_id?: string | null;
   is_elective?: boolean;
   is_examinable?: boolean;
   default_periods_per_week?: number;
@@ -266,9 +278,44 @@ async function hasSubjectGroupsTable(
   }
 }
 
+async function getSubjectHeadSchemaFlags(
+  db: { query: (text: string, values?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }> }
+): Promise<{ hasHeadTeacherColumn: boolean; hasQualificationsTable: boolean }> {
+  try {
+    const [colRes, tblRes] = await Promise.all([
+      db.query(
+        `SELECT 1 FROM information_schema.columns
+         WHERE table_schema = 'public' AND table_name = 'subjects' AND column_name = 'head_teacher_id'
+         LIMIT 1`
+      ),
+      db.query(`SELECT to_regclass('public.teacher_subject_qualifications') IS NOT NULL AS exists`),
+    ]);
+    return {
+      hasHeadTeacherColumn: colRes.rows.length > 0,
+      hasQualificationsTable: Boolean(tblRes.rows[0]?.exists),
+    };
+  } catch {
+    return { hasHeadTeacherColumn: false, hasQualificationsTable: false };
+  }
+}
+
+function isMissingColumnOrRelationError(err: unknown): boolean {
+  const code = getErrorCode(err);
+  if (code === '42703' || code === '42P01' || code === 'PGRST200' || code === 'PGRST204') {
+    return true;
+  }
+  const msg = getErrorMessage(err);
+  return msg.includes('head_teacher_id') || msg.includes('Could not find a relationship');
+}
+
 function formatSubjectRow(s: Record<string, unknown>): SubjectRecord {
   return {
     ...s,
+    head_teacher_id: s.head_teacher_id ? String(s.head_teacher_id) : null,
+    head_teacher_name:
+      typeof s.head_teacher_name === 'string' && s.head_teacher_name.trim()
+        ? s.head_teacher_name.trim()
+        : null,
     created_at: s.created_at instanceof Date ? s.created_at.toISOString() : (s.created_at ? String(s.created_at) : ''),
     updated_at: s.updated_at instanceof Date ? s.updated_at.toISOString() : (s.updated_at ? String(s.updated_at) : ''),
   } as SubjectRecord;
@@ -299,10 +346,22 @@ function normalizeSupabaseSubject(row: Record<string, unknown>): SubjectRecord {
   const dept = row.departments && typeof row.departments === 'object'
     ? (row.departments as { name?: string })
     : null;
+  const headTeacherRaw = Array.isArray(row.head_teacher) ? row.head_teacher[0] : row.head_teacher;
+  const headTeacher =
+    headTeacherRaw && typeof headTeacherRaw === 'object'
+      ? (headTeacherRaw as { first_name?: unknown; last_name?: unknown })
+      : null;
+  const headTeacherName = headTeacher
+    ? `${String(headTeacher.first_name ?? '')} ${String(headTeacher.last_name ?? '')}`.trim() || null
+    : typeof row.head_teacher_name === 'string' && row.head_teacher_name.trim()
+      ? row.head_teacher_name.trim()
+      : null;
   return {
     ...row,
     subject_type: row.subject_type_col || row.subject_type || 'academic',
     department_name: dept?.name || (typeof row.department_name === 'string' ? row.department_name : undefined),
+    head_teacher_id: row.head_teacher_id ? String(row.head_teacher_id) : null,
+    head_teacher_name: headTeacherName,
     streams,
   } as SubjectRecord;
 }
@@ -383,10 +442,22 @@ export async function getSubjects(
       );
       const total = parseInt(countRes.rows[0].count, 10);
 
+      const headFlags = await getSubjectHeadSchemaFlags(pool);
+      const headSelect = headFlags.hasHeadTeacherColumn
+        ? `NULLIF(TRIM(CONCAT(ht.first_name, ' ', ht.last_name)), '') AS head_teacher_name,`
+        : `NULL::text AS head_teacher_name,`;
+      const headJoin = headFlags.hasHeadTeacherColumn
+        ? `LEFT JOIN teachers ht ON ht.id = s.head_teacher_id AND ht.tenant_id = s.tenant_id`
+        : '';
+      const headGroupBy = headFlags.hasHeadTeacherColumn
+        ? `, ht.first_name, ht.last_name`
+        : '';
+
       const dataRes = await pool.query(
         `SELECT
             s.*,
             d.name AS department_name,
+            ${headSelect}
             s.subject_type_col AS subject_type,
             COALESCE(
               json_agg(
@@ -401,10 +472,11 @@ export async function getSubjects(
             ) AS streams
           FROM subjects s
           LEFT JOIN departments d ON d.id = s.department_id AND d.tenant_id = s.tenant_id
+          ${headJoin}
           LEFT JOIN subject_streams ss2 ON ss2.subject_id = s.id
           LEFT JOIN curriculum_streams cs ON cs.id = ss2.stream_id AND cs.tenant_id = s.tenant_id
           WHERE ${where}
-          GROUP BY s.id, d.name
+          GROUP BY s.id, d.name${headGroupBy}
           ORDER BY s.name ASC
           LIMIT $${pIdx} OFFSET $${pIdx + 1}`,
         [...params, limit, offset]
@@ -432,28 +504,41 @@ export async function getSubjects(
       }
     }
 
-    let query = admin
-      .from('subjects')
-      .select(`*, departments(name), subject_streams(stream_id, is_core, curriculum_streams(id, name, code))`, { count: 'exact' })
-      .eq('tenant_id', tenantId)
-      .order('name')
-      .range(offset, offset + limit - 1);
+    const buildSupabaseQuery = (withHeadTeacher: boolean) => {
+      const selectClause = withHeadTeacher
+        ? `*, departments(name), head_teacher:teachers(first_name, last_name), subject_streams(stream_id, is_core, curriculum_streams(id, name, code))`
+        : `*, departments(name), subject_streams(stream_id, is_core, curriculum_streams(id, name, code))`;
+      let query = admin
+        .from('subjects')
+        .select(selectClause, { count: 'exact' })
+        .eq('tenant_id', tenantId)
+        .order('name')
+        .range(offset, offset + limit - 1);
 
-    if (filters.search?.trim()) {
-      const term = sanitizePostgrestSearch(filters.search);
-      if (term) {
-        query = query.or(`name.ilike.%${term}%,code.ilike.%${term}%,short_name.ilike.%${term}%`);
+      if (filters.search?.trim()) {
+        const term = sanitizePostgrestSearch(filters.search);
+        if (term) {
+          query = query.or(`name.ilike.%${term}%,code.ilike.%${term}%,short_name.ilike.%${term}%`);
+        }
       }
-    }
-    if (filters.department_id) query = query.eq('department_id', filters.department_id);
-    if (filters.category) query = query.eq('category', filters.category);
-    if (filters.is_active !== undefined) query = query.eq('is_active', filters.is_active);
-    if (filters.is_examinable !== undefined) query = query.eq('is_examinable', filters.is_examinable);
-    if (streamSubjectIds) query = query.in('id', streamSubjectIds);
+      if (filters.department_id) query = query.eq('department_id', filters.department_id);
+      if (filters.category) query = query.eq('category', filters.category);
+      if (filters.is_active !== undefined) query = query.eq('is_active', filters.is_active);
+      if (filters.is_examinable !== undefined) query = query.eq('is_examinable', filters.is_examinable);
+      if (streamSubjectIds) query = query.in('id', streamSubjectIds);
+      return query;
+    };
 
-    const { data, count, error } = await query;
+    let { data, count, error } = await buildSupabaseQuery(true);
+    if (error && isMissingColumnOrRelationError(error)) {
+      ({ data, count, error } = await buildSupabaseQuery(false));
+    }
     if (error) throw error;
-    return { success: true, data: (data || []).map(normalizeSupabaseSubject), total: count || 0 };
+    return {
+      success: true,
+      data: ((data || []) as unknown as Record<string, unknown>[]).map(normalizeSupabaseSubject),
+      total: count || 0,
+    };
   } catch (err: unknown) {
     console.error('getSubjects error:', err);
     return { success: false, data: [], total: 0, error: getErrorMessage(err) };
@@ -487,8 +572,19 @@ export async function getSubjectById(
   try {
     const pool = getPgPool();
     if (pool) {
+      const headFlags = await getSubjectHeadSchemaFlags(pool);
+      const headSelect = headFlags.hasHeadTeacherColumn
+        ? `NULLIF(TRIM(CONCAT(ht.first_name, ' ', ht.last_name)), '') AS head_teacher_name,`
+        : `NULL::text AS head_teacher_name,`;
+      const headJoin = headFlags.hasHeadTeacherColumn
+        ? `LEFT JOIN teachers ht ON ht.id = s.head_teacher_id AND ht.tenant_id = s.tenant_id`
+        : '';
+      const headGroupBy = headFlags.hasHeadTeacherColumn
+        ? `, ht.first_name, ht.last_name`
+        : '';
+
       const res = await pool.query(
-        `SELECT s.*, d.name AS department_name, s.subject_type_col AS subject_type,
+        `SELECT s.*, d.name AS department_name, ${headSelect} s.subject_type_col AS subject_type,
             COALESCE(
               json_agg(
                 json_build_object('stream_id', cs.id, 'stream_name', cs.name, 'stream_code', cs.code, 'is_core', ss2.is_core)
@@ -496,24 +592,34 @@ export async function getSubjectById(
             ) AS streams
           FROM subjects s
           LEFT JOIN departments d ON d.id = s.department_id AND d.tenant_id = s.tenant_id
+          ${headJoin}
           LEFT JOIN subject_streams ss2 ON ss2.subject_id = s.id
           LEFT JOIN curriculum_streams cs ON cs.id = ss2.stream_id AND cs.tenant_id = s.tenant_id
           WHERE s.id = $1 AND s.tenant_id = $2
-          GROUP BY s.id, d.name`,
+          GROUP BY s.id, d.name${headGroupBy}`,
         [subjectId, tenantId]
       );
       if (res.rows.length === 0) return { success: false, error: 'Subject not found.' };
       return { success: true, data: formatSubjectRow(res.rows[0]) };
     }
 
-    const { data, error } = await createAdminClient()
+    const admin = createAdminClient();
+    let { data, error } = await admin
       .from('subjects')
-      .select('*, departments(name), subject_streams(stream_id, is_core, curriculum_streams(id, name, code))')
+      .select('*, departments(name), head_teacher:teachers(first_name, last_name), subject_streams(stream_id, is_core, curriculum_streams(id, name, code))')
       .eq('id', subjectId)
       .eq('tenant_id', tenantId)
       .single();
+    if (error && isMissingColumnOrRelationError(error)) {
+      ({ data, error } = await admin
+        .from('subjects')
+        .select('*, departments(name), subject_streams(stream_id, is_core, curriculum_streams(id, name, code))')
+        .eq('id', subjectId)
+        .eq('tenant_id', tenantId)
+        .single());
+    }
     if (error) throw error;
-    return { success: true, data: normalizeSupabaseSubject(data) };
+    return { success: true, data: normalizeSupabaseSubject(data as unknown as Record<string, unknown>) };
   } catch (err: unknown) {
     return { success: false, error: getErrorMessage(err) };
   }
@@ -543,9 +649,21 @@ export async function createSubject(
     const pool = getPgPool();
     if (!pool) return { success: false, error: 'Database connection unavailable.' };
 
+    const headFlags = await getSubjectHeadSchemaFlags(pool);
+    if (payload.head_teacher_id && !headFlags.hasHeadTeacherColumn) {
+      return {
+        success: false,
+        error:
+          'Please run migration 077_subject_heads_and_department_simplification.sql in Supabase before assigning Subject Heads.',
+      };
+    }
+
     // Validate related records belong to authorized tenant
     await assertTenantOwnedRecords(pool, tenantId, [
       { table: 'departments', id: payload.department_id, label: 'Department' },
+      ...(payload.head_teacher_id
+        ? [{ table: 'teachers' as const, id: payload.head_teacher_id, label: 'Subject Head' }]
+        : []),
       ...(payload.stream_ids || []).map(streamId => ({
         table: 'curriculum_streams' as const,
         id: streamId,
@@ -556,33 +674,65 @@ export async function createSubject(
     const baseCode = payload.code?.trim().toUpperCase() || generateCode(payload.name);
     const code = await ensureUniqueCode(pool, tenantId, baseCode);
 
+    const insertCols = [
+      'tenant_id',
+      'name',
+      'short_name',
+      'code',
+      'national_code',
+      'exam_board_code',
+      'description',
+      'category',
+      'subject_type_col',
+      'department_id',
+      'is_elective',
+      'is_examinable',
+      'default_periods_per_week',
+      'default_period_duration',
+      'max_class_size',
+      'is_active',
+    ];
+    const insertValues: unknown[] = [
+      tenantId,
+      payload.name.trim(),
+      payload.short_name?.trim() || null,
+      code,
+      payload.national_code?.trim().toUpperCase() || null,
+      payload.exam_board_code?.trim().toUpperCase() || null,
+      payload.description?.trim() || null,
+      payload.category || 'general',
+      payload.subject_type || 'academic',
+      payload.department_id || null,
+      payload.is_elective ?? false,
+      payload.is_examinable ?? false,
+      Math.min(Math.max(Number(payload.default_periods_per_week ?? 4), 1), 20),
+      Math.min(Math.max(Number(payload.default_period_duration ?? 40), 20), 120),
+      payload.max_class_size ? Math.min(Math.max(Number(payload.max_class_size), 5), 300) : null,
+      true,
+    ];
+
+    if (headFlags.hasHeadTeacherColumn) {
+      insertCols.push('head_teacher_id');
+      insertValues.push(payload.head_teacher_id || null);
+    }
+
+    const placeholders = insertCols.map((_, idx) => `$${idx + 1}`).join(',');
     const res = await pool.query(
-      `INSERT INTO subjects (
-          tenant_id, name, short_name, code, national_code, exam_board_code, description,
-          category, subject_type_col, department_id, is_elective, is_examinable,
-          default_periods_per_week, default_period_duration, max_class_size, is_active
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,true)
-        RETURNING *`,
-      [
-        tenantId,
-        payload.name.trim(),
-        payload.short_name?.trim() || null,
-        code,
-        payload.national_code?.trim().toUpperCase() || null,
-        payload.exam_board_code?.trim().toUpperCase() || null,
-        payload.description?.trim() || null,
-        payload.category || 'general',
-        payload.subject_type || 'academic',
-        payload.department_id || null,
-        payload.is_elective ?? false,
-        payload.is_examinable ?? false,
-        Math.min(Math.max(Number(payload.default_periods_per_week ?? 4), 1), 20),
-        Math.min(Math.max(Number(payload.default_period_duration ?? 40), 20), 120),
-        payload.max_class_size ? Math.min(Math.max(Number(payload.max_class_size), 5), 300) : null,
-      ]
+      `INSERT INTO subjects (${insertCols.join(', ')}) VALUES (${placeholders}) RETURNING *`,
+      insertValues
     );
 
     const subject = res.rows[0];
+
+    if (payload.head_teacher_id && headFlags.hasQualificationsTable) {
+      await pool.query(
+        `INSERT INTO teacher_subject_qualifications (tenant_id, teacher_id, subject_id, is_primary)
+         VALUES ($1, $2, $3, true)
+         ON CONFLICT (teacher_id, subject_id)
+         DO UPDATE SET is_primary = true, updated_at = NOW()`,
+        [tenantId, payload.head_teacher_id, subject.id]
+      );
+    }
 
     if (payload.stream_ids && payload.stream_ids.length > 0) {
       const uniqueStreamIds = Array.from(new Set(payload.stream_ids.filter(Boolean)));
@@ -643,8 +793,20 @@ export async function updateSubject(
     }
     const existing = existingRes.rows[0];
 
+    const headFlags = await getSubjectHeadSchemaFlags(pool);
+    if (payload.head_teacher_id && !headFlags.hasHeadTeacherColumn) {
+      return {
+        success: false,
+        error:
+          'Please run migration 077_subject_heads_and_department_simplification.sql in Supabase before assigning Subject Heads.',
+      };
+    }
+
     await assertTenantOwnedRecords(pool, tenantId, [
       { table: 'departments', id: payload.department_id, label: 'Department' },
+      ...(payload.head_teacher_id
+        ? [{ table: 'teachers' as const, id: payload.head_teacher_id, label: 'Subject Head' }]
+        : []),
       ...(payload.stream_ids || []).map(streamId => ({
         table: 'curriculum_streams' as const,
         id: streamId,
@@ -697,6 +859,10 @@ export async function updateSubject(
       sets.push(`department_id = $${pIdx++}`);
       params.push(payload.department_id || null);
     }
+    if (payload.head_teacher_id !== undefined && headFlags.hasHeadTeacherColumn) {
+      sets.push(`head_teacher_id = $${pIdx++}`);
+      params.push(payload.head_teacher_id || null);
+    }
     if (payload.is_elective !== undefined) {
       sets.push(`is_elective = $${pIdx++}`);
       params.push(payload.is_elective);
@@ -723,6 +889,16 @@ export async function updateSubject(
       `UPDATE subjects SET ${sets.join(', ')} WHERE id = $${pIdx} AND tenant_id = $${pIdx + 1}`,
       params
     );
+
+    if (payload.head_teacher_id && headFlags.hasQualificationsTable) {
+      await pool.query(
+        `INSERT INTO teacher_subject_qualifications (tenant_id, teacher_id, subject_id, is_primary)
+         VALUES ($1, $2, $3, true)
+         ON CONFLICT (teacher_id, subject_id)
+         DO UPDATE SET is_primary = true, updated_at = NOW()`,
+        [tenantId, payload.head_teacher_id, subjectId]
+      );
+    }
 
     // Sync stream memberships WITHOUT wiping existing is_core flags
     if (payload.stream_ids !== undefined) {
@@ -1271,6 +1447,7 @@ export async function getStreamSubjectRules(
     subject_code: string;
     academic_year_id?: string | null;
     rule_type: 'core' | 'elective';
+    subject_tier?: SubjectTier | null;
     elective_group?: string;
     min_selections: number;
     max_selections: number;
@@ -1316,7 +1493,17 @@ export async function getStreamSubjectRules(
       params
     );
 
-    return { success: true, data: res.rows };
+    return {
+      success: true,
+      data: res.rows.map(r => ({
+        ...r,
+        subject_tier: inferSubjectTier({
+          subject_tier: r.subject_tier,
+          rule_type: r.rule_type,
+          elective_group: r.elective_group,
+        }),
+      })),
+    };
   } catch (err: unknown) {
     return { success: false, data: [], error: getErrorMessage(err) };
   }
@@ -1334,6 +1521,7 @@ export async function upsertStreamSubjectRule(
     subject_id: string;
     academic_year_id?: string;
     rule_type: 'core' | 'elective';
+    subject_tier?: SubjectTier | null;
     elective_group?: string;
     min_selections?: number;
     max_selections?: number;
@@ -1351,7 +1539,16 @@ export async function upsertStreamSubjectRule(
   const pool = getPgPool();
   if (!pool) return { success: false, error: 'Database unavailable.' };
 
-  const bounds = validateSelectionBounds(payload.rule_type, payload.min_selections, payload.max_selections);
+  const effectiveTier: SubjectTier | null = payload.subject_tier
+    ? payload.subject_tier
+    : payload.rule_type === 'core'
+    ? 'core'
+    : null;
+  const effectiveRuleType: 'core' | 'elective' = effectiveTier
+    ? subjectTierToRuleType(effectiveTier)
+    : payload.rule_type;
+
+  const bounds = validateSelectionBounds(effectiveRuleType, payload.min_selections, payload.max_selections);
   if (bounds.error) return { success: false, error: bounds.error };
 
   const client = await pool.connect();
@@ -1366,19 +1563,40 @@ export async function upsertStreamSubjectRule(
       { table: 'stream_subject_rules', id: payload.id, label: 'Stream rule' },
     ]);
 
-    const groupName = payload.rule_type === 'elective'
-      ? (payload.elective_group?.trim() || 'Group A')
+    const defaultGroup = payload.subject_tier
+      ? MBSSE_TIER_META[payload.subject_tier].electiveGroupName
+      : 'Group A';
+    const groupName = effectiveRuleType === 'elective'
+      ? (payload.elective_group?.trim() || defaultGroup)
       : null;
     const yearId = payload.academic_year_id || null;
+    const tierToPersist: SubjectTier = effectiveTier ?? inferSubjectTier({
+      rule_type: effectiveRuleType,
+      elective_group: groupName,
+    });
 
     if (payload.id) {
-      await client.query(
-        `UPDATE stream_subject_rules
-         SET rule_type = $1, elective_group = $2, min_selections = $3,
-             max_selections = $4, sort_order = $5, is_active = true, updated_at = NOW()
-         WHERE id = $6 AND tenant_id = $7`,
-        [payload.rule_type, groupName, bounds.min, bounds.max, payload.sort_order ?? 0, payload.id, tenantId]
-      );
+      await client.query('SAVEPOINT sp_rule_tier_upd');
+      try {
+        await client.query(
+          `UPDATE stream_subject_rules
+           SET rule_type = $1, subject_tier = $2, elective_group = $3, min_selections = $4,
+               max_selections = $5, sort_order = $6, is_active = true, updated_at = NOW()
+           WHERE id = $7 AND tenant_id = $8`,
+          [effectiveRuleType, tierToPersist, groupName, bounds.min, bounds.max, payload.sort_order ?? 0, payload.id, tenantId]
+        );
+        await client.query('RELEASE SAVEPOINT sp_rule_tier_upd');
+      } catch (err) {
+        await client.query('ROLLBACK TO SAVEPOINT sp_rule_tier_upd');
+        if (getErrorCode(err) !== '42703') throw err;
+        await client.query(
+          `UPDATE stream_subject_rules
+           SET rule_type = $1, elective_group = $2, min_selections = $3,
+               max_selections = $4, sort_order = $5, is_active = true, updated_at = NOW()
+           WHERE id = $6 AND tenant_id = $7`,
+          [effectiveRuleType, groupName, bounds.min, bounds.max, payload.sort_order ?? 0, payload.id, tenantId]
+        );
+      }
     } else {
       // Safe upsert avoiding broken ON CONFLICT expression mismatch
       const existing = await client.query(
@@ -1390,26 +1608,54 @@ export async function upsertStreamSubjectRule(
       );
 
       if (existing.rows.length > 0) {
-        await client.query(
-          `UPDATE stream_subject_rules
-           SET rule_type = $1, elective_group = $2, min_selections = $3,
-               max_selections = $4, sort_order = $5, is_active = true, updated_at = NOW()
-           WHERE id = $6 AND tenant_id = $7`,
-          [payload.rule_type, groupName, bounds.min, bounds.max, payload.sort_order ?? 0, existing.rows[0].id, tenantId]
-        );
+        await client.query('SAVEPOINT sp_rule_tier_up');
+        try {
+          await client.query(
+            `UPDATE stream_subject_rules
+             SET rule_type = $1, subject_tier = $2, elective_group = $3, min_selections = $4,
+                 max_selections = $5, sort_order = $6, is_active = true, updated_at = NOW()
+             WHERE id = $7 AND tenant_id = $8`,
+            [effectiveRuleType, tierToPersist, groupName, bounds.min, bounds.max, payload.sort_order ?? 0, existing.rows[0].id, tenantId]
+          );
+          await client.query('RELEASE SAVEPOINT sp_rule_tier_up');
+        } catch (err) {
+          await client.query('ROLLBACK TO SAVEPOINT sp_rule_tier_up');
+          if (getErrorCode(err) !== '42703') throw err;
+          await client.query(
+            `UPDATE stream_subject_rules
+             SET rule_type = $1, elective_group = $2, min_selections = $3,
+                 max_selections = $4, sort_order = $5, is_active = true, updated_at = NOW()
+             WHERE id = $6 AND tenant_id = $7`,
+            [effectiveRuleType, groupName, bounds.min, bounds.max, payload.sort_order ?? 0, existing.rows[0].id, tenantId]
+          );
+        }
       } else {
-        await client.query(
-          `INSERT INTO stream_subject_rules (
-             tenant_id, stream_id, subject_id, academic_year_id,
-             rule_type, elective_group, min_selections, max_selections, sort_order, is_active
-           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,true)`,
-          [tenantId, payload.stream_id, payload.subject_id, yearId, payload.rule_type, groupName, bounds.min, bounds.max, payload.sort_order ?? 0]
-        );
+        await client.query('SAVEPOINT sp_rule_tier_ins');
+        try {
+          await client.query(
+            `INSERT INTO stream_subject_rules (
+               tenant_id, stream_id, subject_id, academic_year_id,
+               rule_type, subject_tier, elective_group, min_selections, max_selections, sort_order, is_active
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,true)`,
+            [tenantId, payload.stream_id, payload.subject_id, yearId, effectiveRuleType, tierToPersist, groupName, bounds.min, bounds.max, payload.sort_order ?? 0]
+          );
+          await client.query('RELEASE SAVEPOINT sp_rule_tier_ins');
+        } catch (err) {
+          await client.query('ROLLBACK TO SAVEPOINT sp_rule_tier_ins');
+          if (getErrorCode(err) !== '42703') throw err;
+          await client.query(
+            `INSERT INTO stream_subject_rules (
+               tenant_id, stream_id, subject_id, academic_year_id,
+               rule_type, elective_group, min_selections, max_selections, sort_order, is_active
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,true)`,
+            [tenantId, payload.stream_id, payload.subject_id, yearId, effectiveRuleType, groupName, bounds.min, bounds.max, payload.sort_order ?? 0]
+          );
+        }
       }
     }
 
     // Keep all rows in the same elective group synchronized (prevents min/max drift)
-    if (payload.rule_type === 'elective' && groupName) {
+    if (effectiveRuleType === 'elective' && groupName) {
       await client.query(
         `UPDATE stream_subject_rules
          SET min_selections = $1, max_selections = $2, updated_at = NOW()
@@ -1428,12 +1674,12 @@ export async function upsertStreamSubjectRule(
       `INSERT INTO subject_streams (subject_id, stream_id, is_core)
        VALUES ($1, $2, $3)
        ON CONFLICT (subject_id, stream_id) DO UPDATE SET is_core = EXCLUDED.is_core`,
-      [payload.subject_id, payload.stream_id, payload.rule_type === 'core']
+      [payload.subject_id, payload.stream_id, effectiveRuleType === 'core']
     );
 
     // Sync normalized subject_groups table if migration 071 is applied
     if (await hasSubjectGroupsTable(client)) {
-      const normalizedName = payload.rule_type === 'core' ? 'Core Subjects' : (groupName || 'Group A');
+      const normalizedName = effectiveRuleType === 'core' ? 'Core Subjects' : (groupName || 'Group A');
       const grpExisting = await client.query(
         `SELECT id FROM subject_groups
          WHERE tenant_id = $1
@@ -1450,7 +1696,7 @@ export async function upsertStreamSubjectRule(
           `UPDATE subject_groups
            SET rule_type = $1, min_selections = $2, max_selections = $3, is_active = true, updated_at = NOW()
            WHERE id = $4 AND tenant_id = $5`,
-          [payload.rule_type, bounds.min, bounds.max, groupId, tenantId]
+          [effectiveRuleType, bounds.min, bounds.max, groupId, tenantId]
         );
       } else {
         const ins = await client.query(
@@ -1458,7 +1704,7 @@ export async function upsertStreamSubjectRule(
              tenant_id, stream_id, academic_year_id, name, rule_type, min_selections, max_selections, created_by
            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
            RETURNING id`,
-          [tenantId, payload.stream_id, yearId, normalizedName, payload.rule_type, bounds.min, bounds.max, actorId]
+          [tenantId, payload.stream_id, yearId, normalizedName, effectiveRuleType, bounds.min, bounds.max, actorId]
         );
         groupId = ins.rows[0].id;
       }
@@ -1473,14 +1719,26 @@ export async function upsertStreamSubjectRule(
            AND (
              ($5 = 'core') OR lower(COALESCE(elective_group, '')) = lower($6)
            )`,
-        [groupId, tenantId, payload.stream_id, yearId, payload.rule_type, normalizedName]
+        [groupId, tenantId, payload.stream_id, yearId, effectiveRuleType, normalizedName]
       );
     }
 
     await client.query(
       `INSERT INTO academic_audit_logs (tenant_id, actor_id, action, entity, entity_id, new_values)
        VALUES ($1, $2, 'stream_rule.upserted', 'stream_subject_rule', $3, $4)`,
-      [tenantId, actorId, payload.stream_id, JSON.stringify({ subject_id: payload.subject_id, rule_type: payload.rule_type, group: groupName, min: bounds.min, max: bounds.max })]
+      [
+        tenantId,
+        actorId,
+        payload.stream_id,
+        JSON.stringify({
+          subject_id: payload.subject_id,
+          rule_type: effectiveRuleType,
+          subject_tier: tierToPersist,
+          group: groupName,
+          min: bounds.min,
+          max: bounds.max,
+        }),
+      ]
     );
 
     await client.query('COMMIT');
@@ -2328,5 +2586,344 @@ export async function getDepartments(
     return { success: true, data: (data || []) as { id: string; name: string }[] };
   } catch (err: unknown) {
     return { success: false, data: [], error: getErrorMessage(err) };
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// SIERRA LEONE MBSSE SSSC CURRICULUM MODE & CATALOG SEEDER
+// ─────────────────────────────────────────────────────────────
+
+export async function getTenantCurriculumMode(
+  tenantSlug: string
+): Promise<{ success: boolean; mode: SssCurriculumMode; migration076Missing?: boolean; error?: string }> {
+  let authorization = await authorizeServerAction({
+    permission: 'curriculum.version.create',
+    requestedTenantSlug: tenantSlug,
+  });
+  if (!authorization.ok) {
+    authorization = await authorizeServerAction({
+      permission: 'curriculum.version.review',
+      requestedTenantSlug: tenantSlug,
+    });
+  }
+  if (!authorization.ok) {
+    return { success: false, mode: 'flexible', error: authorization.error };
+  }
+
+  const tenantId = authorization.target.tenantId;
+  try {
+    const pool = getPgPool();
+    if (!pool) return { success: false, mode: 'flexible', error: 'Database unavailable.' };
+
+    const res = await pool.query(
+      `SELECT sss_curriculum_mode FROM public.tenants WHERE id = $1 LIMIT 1`,
+      [tenantId]
+    );
+    const raw = String(res.rows[0]?.sss_curriculum_mode || 'flexible');
+    const mode: SssCurriculumMode = raw === 'sl_mbsse_sssc' ? 'sl_mbsse_sssc' : 'flexible';
+    return { success: true, mode };
+  } catch (err: unknown) {
+    if (getErrorCode(err) === '42703') {
+      return { success: true, mode: 'flexible', migration076Missing: true };
+    }
+    return { success: false, mode: 'flexible', error: getErrorMessage(err) };
+  }
+}
+
+export async function updateTenantCurriculumMode(
+  tenantSlug: string,
+  mode: SssCurriculumMode
+): Promise<{ success: boolean; mode?: SssCurriculumMode; error?: string }> {
+  if (mode !== 'flexible' && mode !== 'sl_mbsse_sssc') {
+    return { success: false, error: 'Invalid SSS curriculum mode.' };
+  }
+
+  const authorization = await requireServerActionAuthorization({
+    permission: 'curriculum.version.create',
+    requestedTenantSlug: tenantSlug,
+  });
+  const tenantId = authorization.target.tenantId;
+  const actorId = authorization.user.id;
+
+  try {
+    const pool = getPgPool();
+    if (!pool) return { success: false, error: 'Database unavailable.' };
+
+    await pool.query(
+      `UPDATE public.tenants SET sss_curriculum_mode = $1 WHERE id = $2`,
+      [mode, tenantId]
+    );
+
+    await pool.query(
+      `INSERT INTO academic_audit_logs (tenant_id, actor_id, action, entity, entity_id, new_values)
+       VALUES ($1, $2, 'tenant.sss_curriculum_mode_updated', 'tenant', $3, $4)`,
+      [tenantId, actorId, tenantId, JSON.stringify({ sss_curriculum_mode: mode })]
+    );
+
+    revalidateAcademicPaths(tenantSlug);
+    revalidatePath(`/${tenantSlug}/admin/academics/electives`);
+    revalidatePath(`/${tenantSlug}/student/electives`);
+    revalidatePath(`/${tenantSlug}/admin/academics/offerings`);
+    revalidatePath(`/${tenantSlug}/admin/academics/timetable`);
+
+    return { success: true, mode };
+  } catch (err: unknown) {
+    if (getErrorCode(err) === '42703') {
+      return {
+        success: false,
+        error: 'Database column tenants.sss_curriculum_mode is missing. Run migration 076_sl_sssc_curriculum_tiers.sql first.',
+      };
+    }
+    return { success: false, error: getErrorMessage(err) };
+  }
+}
+
+export interface SeedMbsseCatalogPayload {
+  streamCodes: MbsseStreamCode[];
+  includeOptionalLater?: boolean;
+  optionalLaterCodes?: string[];
+}
+
+export interface SeedMbsseCatalogResult {
+  success: boolean;
+  streamsCreated: number;
+  streamsReused: number;
+  subjectsCreated: number;
+  subjectsReused: number;
+  rulesCreated: number;
+  rulesReused: number;
+  migration076Missing?: boolean;
+  error?: string;
+}
+
+export async function seedMbsseCatalog(
+  tenantSlug: string,
+  payload: SeedMbsseCatalogPayload
+): Promise<SeedMbsseCatalogResult> {
+  const authorization = await requireServerActionAuthorization({
+    permission: 'curriculum.version.create',
+    requestedTenantSlug: tenantSlug,
+  });
+  const tenantId = authorization.target.tenantId;
+  const actorId = authorization.user.id;
+
+  const selectedCodes = new Set(payload.streamCodes || []);
+  const targetStreams = MBSSE_SSSC_STREAMS.filter(s => selectedCodes.has(s.code));
+  if (targetStreams.length === 0) {
+    return {
+      success: false,
+      streamsCreated: 0,
+      streamsReused: 0,
+      subjectsCreated: 0,
+      subjectsReused: 0,
+      rulesCreated: 0,
+      rulesReused: 0,
+      error: 'Select at least one MBSSE SSSC stream to load.',
+    };
+  }
+
+  const optionalCodeSet = new Set(payload.optionalLaterCodes || []);
+  const pool = getPgPool();
+  if (!pool) {
+    return {
+      success: false,
+      streamsCreated: 0,
+      streamsReused: 0,
+      subjectsCreated: 0,
+      subjectsReused: 0,
+      rulesCreated: 0,
+      rulesReused: 0,
+      error: 'Database unavailable.',
+    };
+  }
+
+  const client = await pool.connect();
+  let streamsCreated = 0;
+  let streamsReused = 0;
+  let subjectsCreated = 0;
+  let subjectsReused = 0;
+  let rulesCreated = 0;
+  let rulesReused = 0;
+  let migration076Missing = false;
+
+  try {
+    await client.query('BEGIN');
+
+    for (const streamDef of targetStreams) {
+      // Reuse existing stream by tenant + code (case-insensitive)
+      const streamRes = await client.query(
+        `SELECT id FROM curriculum_streams
+         WHERE tenant_id = $1 AND upper(code) = upper($2)
+         LIMIT 1`,
+        [tenantId, streamDef.code]
+      );
+
+      let streamId: string;
+      if (streamRes.rows.length > 0) {
+        streamId = String(streamRes.rows[0].id);
+        await client.query(
+          `UPDATE curriculum_streams SET is_active = true, updated_at = NOW() WHERE id = $1 AND tenant_id = $2`,
+          [streamId, tenantId]
+        );
+        streamsReused += 1;
+      } else {
+        const insStream = await client.query(
+          `INSERT INTO curriculum_streams (tenant_id, code, name, description, level, sort_order, is_active)
+           VALUES ($1, $2, $3, $4, 'SSS', $5, true)
+           RETURNING id`,
+          [tenantId, streamDef.code, streamDef.name, streamDef.description, streamDef.sortOrder]
+        );
+        streamId = String(insStream.rows[0].id);
+        streamsCreated += 1;
+      }
+
+      const subjectsToSeed = streamDef.subjects.filter(subj => {
+        if (!subj.isOptionalLater) return true;
+        if (optionalCodeSet.size > 0) return optionalCodeSet.has(subj.code);
+        return Boolean(payload.includeOptionalLater);
+      });
+
+      for (let idx = 0; idx < subjectsToSeed.length; idx++) {
+        const subj = subjectsToSeed[idx];
+
+        // Reuse existing subject by tenant + case-insensitive name OR code
+        const existingSubj = await client.query(
+          `SELECT id FROM subjects
+           WHERE tenant_id = $1
+             AND (lower(name) = lower($2) OR (code IS NOT NULL AND upper(code) = upper($3)))
+           LIMIT 1`,
+          [tenantId, subj.name, subj.code]
+        );
+
+        let subjectId: string;
+        if (existingSubj.rows.length > 0) {
+          subjectId = String(existingSubj.rows[0].id);
+          subjectsReused += 1;
+        } else {
+          const isElective = subj.tier !== 'core';
+          await client.query('SAVEPOINT sp_mbsse_subj_ins');
+          try {
+            const insSubj = await client.query(
+              `INSERT INTO subjects (
+                 tenant_id, name, code, category, subject_type_col,
+                 is_elective, is_examinable, default_periods_per_week, default_period_duration, is_active
+               ) VALUES ($1, $2, $3, $4, 'academic', $5, true, 4, 40, true)
+               RETURNING id`,
+              [tenantId, subj.name, subj.code, subj.category, isElective]
+            );
+            await client.query('RELEASE SAVEPOINT sp_mbsse_subj_ins');
+            subjectId = String(insSubj.rows[0].id);
+          } catch (subjErr) {
+            await client.query('ROLLBACK TO SAVEPOINT sp_mbsse_subj_ins');
+            if (getErrorCode(subjErr) !== '42703') throw subjErr;
+            const insFallback = await client.query(
+              `INSERT INTO subjects (tenant_id, name, code, is_elective, is_active)
+               VALUES ($1, $2, $3, $4, true)
+               RETURNING id`,
+              [tenantId, subj.name, subj.code, isElective]
+            );
+            subjectId = String(insFallback.rows[0].id);
+          }
+          subjectsCreated += 1;
+        }
+
+        // Idempotent stream_subject_rules insert (never overwrite existing rule)
+        const existingRule = await client.query(
+          `SELECT id FROM stream_subject_rules
+           WHERE tenant_id = $1 AND stream_id = $2 AND subject_id = $3
+             AND academic_year_id IS NULL
+           LIMIT 1`,
+          [tenantId, streamId, subjectId]
+        );
+
+        const ruleType = subjectTierToRuleType(subj.tier);
+        const electiveGroup = ruleType === 'elective' ? MBSSE_TIER_META[subj.tier].electiveGroupName : null;
+        const minSel = subj.tier === 'core' ? 3 : 1;
+        const maxSel = subj.tier === 'core' ? 4 : 2;
+
+        if (existingRule.rows.length > 0) {
+          rulesReused += 1;
+        } else {
+          await client.query('SAVEPOINT sp_mbsse_rule_ins');
+          try {
+            await client.query(
+              `INSERT INTO stream_subject_rules (
+                 tenant_id, stream_id, subject_id, academic_year_id,
+                 rule_type, subject_tier, elective_group, min_selections, max_selections, sort_order, is_active
+               ) VALUES ($1, $2, $3, NULL, $4, $5, $6, $7, $8, $9, true)`,
+              [tenantId, streamId, subjectId, ruleType, subj.tier, electiveGroup, minSel, maxSel, idx + 1]
+            );
+            await client.query('RELEASE SAVEPOINT sp_mbsse_rule_ins');
+          } catch (ruleErr) {
+            await client.query('ROLLBACK TO SAVEPOINT sp_mbsse_rule_ins');
+            if (getErrorCode(ruleErr) !== '42703') throw ruleErr;
+            migration076Missing = true;
+            await client.query(
+              `INSERT INTO stream_subject_rules (
+                 tenant_id, stream_id, subject_id, academic_year_id,
+                 rule_type, elective_group, min_selections, max_selections, sort_order, is_active
+               ) VALUES ($1, $2, $3, NULL, $4, $5, $6, $7, $8, true)`,
+              [tenantId, streamId, subjectId, ruleType, electiveGroup, minSel, maxSel, idx + 1]
+            );
+          }
+          rulesCreated += 1;
+        }
+
+        await client.query(
+          `INSERT INTO subject_streams (subject_id, stream_id, is_core)
+           VALUES ($1, $2, $3)
+           ON CONFLICT (subject_id, stream_id) DO NOTHING`,
+          [subjectId, streamId, subj.tier === 'core']
+        );
+      }
+    }
+
+    await client.query(
+      `INSERT INTO academic_audit_logs (tenant_id, actor_id, action, entity, entity_id, new_values)
+       VALUES ($1, $2, 'mbsse.catalog_seeded', 'curriculum_stream', $3, $4)`,
+      [
+        tenantId,
+        actorId,
+        tenantId,
+        JSON.stringify({
+          streamCodes: targetStreams.map(s => s.code),
+          streamsCreated,
+          streamsReused,
+          subjectsCreated,
+          subjectsReused,
+          rulesCreated,
+          rulesReused,
+          migration076Missing,
+        }),
+      ]
+    );
+
+    await client.query('COMMIT');
+    revalidateAcademicPaths(tenantSlug);
+
+    return {
+      success: true,
+      streamsCreated,
+      streamsReused,
+      subjectsCreated,
+      subjectsReused,
+      rulesCreated,
+      rulesReused,
+      migration076Missing,
+    };
+  } catch (err: unknown) {
+    await client.query('ROLLBACK');
+    return {
+      success: false,
+      streamsCreated,
+      streamsReused,
+      subjectsCreated,
+      subjectsReused,
+      rulesCreated,
+      rulesReused,
+      error: getErrorMessage(err),
+    };
+  } finally {
+    client.release();
   }
 }

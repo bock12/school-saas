@@ -13,6 +13,8 @@ export type {
   SubjectGroupRecord,
   SaveSubjectGroupPayload,
   SubjectSelectionRuleRecord,
+  SeedMbsseCatalogPayload,
+  SeedMbsseCatalogResult,
 } from '@/lib/actions/subjects';
 
 import {
@@ -37,6 +39,9 @@ import {
   upsertSubjectSelectionRule as upsertSubjectSelectionRuleAction,
   deleteSubjectSelectionRule as deleteSubjectSelectionRuleAction,
   getDepartments as getDepartmentsAction,
+  getTenantCurriculumMode as getTenantCurriculumModeAction,
+  updateTenantCurriculumMode as updateTenantCurriculumModeAction,
+  seedMbsseCatalog as seedMbsseCatalogAction,
 } from '@/lib/actions/subjects';
 
 // Next.js requires server-action exports to be locally declared async functions.
@@ -122,4 +127,16 @@ export async function deleteSubjectSelectionRule(...args: Parameters<typeof dele
 
 export async function getDepartments(...args: Parameters<typeof getDepartmentsAction>) {
   return getDepartmentsAction(...args);
+}
+
+export async function getTenantCurriculumMode(...args: Parameters<typeof getTenantCurriculumModeAction>) {
+  return getTenantCurriculumModeAction(...args);
+}
+
+export async function updateTenantCurriculumMode(...args: Parameters<typeof updateTenantCurriculumModeAction>) {
+  return updateTenantCurriculumModeAction(...args);
+}
+
+export async function seedMbsseCatalog(...args: Parameters<typeof seedMbsseCatalogAction>) {
+  return seedMbsseCatalogAction(...args);
 }

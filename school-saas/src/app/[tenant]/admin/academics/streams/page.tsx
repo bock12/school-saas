@@ -7,14 +7,26 @@ import {
   Layers, Plus, Search, BookOpen, Users, ArrowLeft,
   Pencil, Trash2, CheckCircle2, AlertCircle, X,
   Shield, Check, AlertTriangle, Settings2, Sliders,
-  HelpCircle, ChevronRight, GraduationCap, Tag, LayoutGrid
+  HelpCircle, ChevronRight, GraduationCap, Tag, LayoutGrid, Download
 } from 'lucide-react';
 import {
   getCurriculumStreams, createCurriculumStream,
   updateCurriculumStream, deleteCurriculumStream,
   getStreamSubjectRules, upsertStreamSubjectRule, deleteStreamSubjectRule,
-  getSubjects, SubjectRecord, CurriculumStreamRecord
+  getSubjects, getTenantCurriculumMode, updateTenantCurriculumMode, seedMbsseCatalog,
+  SubjectRecord, CurriculumStreamRecord
 } from '@/app/actions/subjects';
+import {
+  MBSSE_SSSC_STREAMS,
+  MBSSE_OPTIONAL_LATER_SUBJECTS,
+  MBSSE_TIER_META,
+  evaluateSchoolStreamReadiness,
+  inferSubjectTier,
+  subjectTierToRuleType,
+  type MbsseStreamCode,
+  type SssCurriculumMode,
+  type SubjectTier,
+} from '@/lib/academics/sl-sssc-framework';
 
 interface StreamRuleItem {
   id: string;
@@ -23,6 +35,7 @@ interface StreamRuleItem {
   subject_name: string;
   subject_code: string;
   rule_type: 'core' | 'elective';
+  subject_tier?: SubjectTier | null;
   elective_group?: string;
   min_selections: number;
   max_selections: number;
@@ -60,16 +73,29 @@ export default function StreamsManagementPage() {
   const [newRuleForm, setNewRuleForm] = useState<{
     subject_id: string;
     rule_type: 'core' | 'elective';
+    subject_tier: SubjectTier;
     elective_group: string;
     min_selections: number;
     max_selections: number;
   }>({
     subject_id: '',
     rule_type: 'core',
+    subject_tier: 'core',
     elective_group: 'Group A',
     min_selections: 1,
     max_selections: 1,
   });
+
+  // MBSSE SSSC Mode & Catalog Seeder state
+  const [curriculumMode, setCurriculumMode] = useState<SssCurriculumMode>('flexible');
+  const [migration076Missing, setMigration076Missing] = useState(false);
+  const [modeUpdating, setModeUpdating] = useState(false);
+  const [catalogModalOpen, setCatalogModalOpen] = useState(false);
+  const [selectedCatalogStreams, setSelectedCatalogStreams] = useState<MbsseStreamCode[]>(
+    MBSSE_SSSC_STREAMS.map(s => s.code)
+  );
+  const [selectedOptionalLater, setSelectedOptionalLater] = useState<string[]>([]);
+  const [seedingCatalog, setSeedingCatalog] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [deletingStream, setDeletingStream] = useState<CurriculumStreamRecord | null>(null);
@@ -83,13 +109,18 @@ export default function StreamsManagementPage() {
   const loadData = useCallback(async () => {
     if (!tenant) return;
     setLoading(true);
-    const [streamsRes, subjectsRes] = await Promise.all([
+    const [streamsRes, subjectsRes, modeRes] = await Promise.all([
       getCurriculumStreams(tenant),
       getSubjects(tenant, { is_active: true, limit: 500 }),
+      getTenantCurriculumMode(tenant),
     ]);
 
     if (streamsRes.success) setStreams(streamsRes.data);
     if (subjectsRes.success) setAllSubjects(subjectsRes.data);
+    if (modeRes.success) {
+      setCurriculumMode(modeRes.mode);
+      setMigration076Missing(Boolean(modeRes.migration076Missing));
+    }
     setLoading(false);
   }, [tenant]);
 
@@ -176,13 +207,30 @@ export default function StreamsManagementPage() {
     if (!selectedStreamForRules || !newRuleForm.subject_id) return;
     setSaving(true);
 
+    const isMbsse = curriculumMode === 'sl_mbsse_sssc';
+    const effectiveRuleType = isMbsse
+      ? subjectTierToRuleType(newRuleForm.subject_tier)
+      : newRuleForm.rule_type;
+    const effectiveElectiveGroup = isMbsse
+      ? effectiveRuleType === 'elective'
+        ? MBSSE_TIER_META[newRuleForm.subject_tier].electiveGroupName
+        : undefined
+      : newRuleForm.rule_type === 'elective'
+      ? newRuleForm.elective_group
+      : undefined;
+
     const res = await upsertStreamSubjectRule(tenant, {
       stream_id: selectedStreamForRules.id,
       subject_id: newRuleForm.subject_id,
-      rule_type: newRuleForm.rule_type,
-      elective_group: newRuleForm.rule_type === 'elective' ? newRuleForm.elective_group : undefined,
-      min_selections: newRuleForm.min_selections,
-      max_selections: newRuleForm.max_selections,
+      rule_type: effectiveRuleType,
+      subject_tier: isMbsse
+        ? newRuleForm.subject_tier
+        : effectiveRuleType === 'core'
+        ? 'core'
+        : undefined,
+      elective_group: effectiveElectiveGroup,
+      min_selections: isMbsse ? (effectiveRuleType === 'core' ? 3 : 1) : newRuleForm.min_selections,
+      max_selections: isMbsse ? (effectiveRuleType === 'core' ? 4 : 2) : newRuleForm.max_selections,
     });
 
     setSaving(false);
@@ -191,6 +239,7 @@ export default function StreamsManagementPage() {
       setNewRuleForm({
         subject_id: '',
         rule_type: 'core',
+        subject_tier: 'core',
         elective_group: 'Group A',
         min_selections: 1,
         max_selections: 1,
@@ -199,6 +248,51 @@ export default function StreamsManagementPage() {
       loadData();
     } else {
       showNotification('error', res.error || 'Failed to add rule.');
+    }
+  };
+
+  // Switch tenant SSS curriculum mode
+  const handleChangeMode = async (nextMode: SssCurriculumMode) => {
+    if (nextMode === curriculumMode) return;
+    setModeUpdating(true);
+    const res = await updateTenantCurriculumMode(tenant, nextMode);
+    setModeUpdating(false);
+    if (res.success) {
+      setCurriculumMode(nextMode);
+      showNotification(
+        'success',
+        nextMode === 'sl_mbsse_sssc'
+          ? 'Switched to Sierra Leone MBSSE SSSC mode.'
+          : 'Switched to Flexible / Legacy mode.'
+      );
+    } else {
+      showNotification('error', res.error || 'Failed to update curriculum mode.');
+    }
+  };
+
+  // Seed MBSSE SSSC official catalog
+  const handleSeedCatalog = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (selectedCatalogStreams.length === 0) {
+      showNotification('error', 'Select at least one MBSSE SSSC stream.');
+      return;
+    }
+    setSeedingCatalog(true);
+    const res = await seedMbsseCatalog(tenant, {
+      streamCodes: selectedCatalogStreams,
+      optionalLaterCodes: selectedOptionalLater,
+    });
+    setSeedingCatalog(false);
+    if (res.success) {
+      setCatalogModalOpen(false);
+      if (res.migration076Missing) setMigration076Missing(true);
+      showNotification(
+        'success',
+        `Catalog loaded: +${res.streamsCreated} streams (${res.streamsReused} reused), +${res.subjectsCreated} subjects (${res.subjectsReused} reused), +${res.rulesCreated} rules.`
+      );
+      loadData();
+    } else {
+      showNotification('error', res.error || 'Failed to load MBSSE catalog.');
     }
   };
 
@@ -223,10 +317,14 @@ export default function StreamsManagementPage() {
     return matchesSearch && matchesLevel;
   });
 
-  // Calculate graduation summary for selected stream
+  // Calculate graduation summary & MBSSE readiness
+  const readiness = evaluateSchoolStreamReadiness(streams);
   const coreRules = streamRules.filter(r => r.rule_type === 'core');
   const electiveRules = streamRules.filter(r => r.rule_type === 'elective');
   const electiveGroups = Array.from(new Set(electiveRules.map(r => r.elective_group || 'Group A')));
+  const mbsseCoreRules = streamRules.filter(r => inferSubjectTier(r) === 'core');
+  const mbsseAppliedRules = streamRules.filter(r => inferSubjectTier(r) === 'applied');
+  const mbsseEverydayRules = streamRules.filter(r => inferSubjectTier(r) === 'everyday');
 
   return (
     <div className="space-y-6 max-w-[1600px] mx-auto animate-fade-in w-full pb-16">
@@ -261,6 +359,13 @@ export default function StreamsManagementPage() {
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setCatalogModalOpen(true)}
+            className="flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-[hsl(var(--accent)/0.12)] border border-[hsl(var(--accent)/0.3)] text-xs font-bold text-[hsl(var(--accent))] hover:bg-[hsl(var(--accent)/0.2)] transition-colors"
+          >
+            <Download className="w-3.5 h-3.5" /> Load MBSSE SSSC Catalog
+          </button>
           <Link
             href={`/${tenant}/admin/academics/subject-groups`}
             className="flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))] hover:border-[hsl(var(--accent))] hover:text-[hsl(var(--accent))] transition-colors"
@@ -282,6 +387,67 @@ export default function StreamsManagementPage() {
             className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-2xl bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-xs font-bold shadow-md hover:opacity-90 transition-opacity"
           >
             <Plus className="w-4 h-4" /> Add Curriculum Stream
+          </button>
+        </div>
+      </div>
+
+      {/* Curriculum Framework Mode & MBSSE Readiness Bar */}
+      <div className={`rounded-3xl p-4 sm:p-5 border flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+        curriculumMode === 'sl_mbsse_sssc' && !readiness.isCompliant
+          ? 'bg-amber-500/10 border-amber-500/30'
+          : curriculumMode === 'sl_mbsse_sssc'
+          ? 'bg-emerald-500/5 border-emerald-500/25'
+          : 'glass-card border-[hsl(var(--border))]'
+      }`}>
+        <div className="space-y-1 min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            {curriculumMode === 'sl_mbsse_sssc' && !readiness.isCompliant ? (
+              <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
+            ) : curriculumMode === 'sl_mbsse_sssc' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+            ) : (
+              <Shield className="w-4 h-4 text-[hsl(var(--accent))] shrink-0" />
+            )}
+            <span className="text-xs font-black uppercase tracking-wider text-[hsl(var(--text-primary))]">
+              SSS Curriculum Mode: {curriculumMode === 'sl_mbsse_sssc' ? 'Sierra Leone MBSSE SSSC' : 'Flexible / Legacy'}
+            </span>
+          </div>
+          <p className="text-xs text-[hsl(var(--text-secondary))]">
+            {curriculumMode === 'sl_mbsse_sssc'
+              ? readiness.message
+              : 'Students auto-enroll in all stream core subjects and pick from configured elective groups. Switch to MBSSE SSSC to enable Core / Applied / Everyday tiers and the 4-bucket Choice Template.'}
+          </p>
+          {migration076Missing && (
+            <p className="text-[11px] font-semibold text-amber-500">
+              Pending DB migration: run 076_sl_sssc_curriculum_tiers.sql in Supabase SQL Editor to enable mode switching and tier persistence.
+            </p>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] shrink-0 w-fit">
+          <button
+            type="button"
+            disabled={modeUpdating}
+            onClick={() => handleChangeMode('flexible')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-colors disabled:opacity-50 ${
+              curriculumMode === 'flexible'
+                ? 'bg-[hsl(var(--bg-secondary))] text-[hsl(var(--text-primary))] shadow-sm'
+                : 'text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-secondary))]'
+            }`}
+          >
+            Flexible / Legacy
+          </button>
+          <button
+            type="button"
+            disabled={modeUpdating}
+            onClick={() => handleChangeMode('sl_mbsse_sssc')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-colors disabled:opacity-50 ${
+              curriculumMode === 'sl_mbsse_sssc'
+                ? 'bg-[hsl(var(--accent))] text-white shadow-sm'
+                : 'text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-secondary))]'
+            }`}
+          >
+            MBSSE SSSC (5 Streams)
           </button>
         </div>
       </div>
@@ -553,18 +719,30 @@ export default function StreamsManagementPage() {
                   </h4>
                 </div>
                 <p className="text-xs text-[hsl(var(--text-secondary))] leading-relaxed">
-                  Students assigned to this stream will automatically be enrolled in{' '}
-                  <strong className="text-[hsl(var(--text-primary))]">{coreRules.length} Core subject(s)</strong>.
-                  {electiveGroups.length > 0 ? (
+                  {curriculumMode === 'sl_mbsse_sssc' ? (
                     <>
-                      {' '}Additionally, they select from{' '}
-                      <strong className="text-[hsl(var(--text-primary))]">
-                        {electiveGroups.length} elective group(s)
-                      </strong>{' '}
-                      ({electiveGroups.join(', ')}).
+                      MBSSE SSSC mode active: learners specializing in this stream choose{' '}
+                      <strong className="text-[hsl(var(--text-primary))]">3–4 Core</strong> (from {mbsseCoreRules.length} configured) and{' '}
+                      <strong className="text-[hsl(var(--text-primary))]">1–2 Applied</strong> (from {mbsseAppliedRules.length} configured), plus{' '}
+                      <strong className="text-[hsl(var(--text-primary))]">1–2 Applied</strong> and{' '}
+                      <strong className="text-[hsl(var(--text-primary))]">1–2 Everyday</strong> from other streams ({mbsseEverydayRules.length} Everyday here are reserved for other streams).
                     </>
                   ) : (
-                    ' No elective groups configured yet.'
+                    <>
+                      Students assigned to this stream will automatically be enrolled in{' '}
+                      <strong className="text-[hsl(var(--text-primary))]">{coreRules.length} Core subject(s)</strong>.
+                      {electiveGroups.length > 0 ? (
+                        <>
+                          {' '}Additionally, they select from{' '}
+                          <strong className="text-[hsl(var(--text-primary))]">
+                            {electiveGroups.length} elective group(s)
+                          </strong>{' '}
+                          ({electiveGroups.join(', ')}).
+                        </>
+                      ) : (
+                        ' No elective groups configured yet.'
+                      )}
+                    </>
                   )}
                 </p>
               </div>
@@ -595,18 +773,40 @@ export default function StreamsManagementPage() {
                   </div>
 
                   <div className="space-y-1">
-                    <label className="text-[11px] font-bold text-[hsl(var(--text-secondary))]">Requirement Type</label>
-                    <select
-                      value={newRuleForm.rule_type}
-                      onChange={e => setNewRuleForm(p => ({ ...p, rule_type: e.target.value as 'core' | 'elective' }))}
-                      className="w-full h-10 px-3 rounded-xl bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-primary))]"
-                    >
-                      <option value="core">Core (Mandatory)</option>
-                      <option value="elective">Elective Group</option>
-                    </select>
+                    <label className="text-[11px] font-bold text-[hsl(var(--text-secondary))]">
+                      {curriculumMode === 'sl_mbsse_sssc' ? 'MBSSE Subject Tier' : 'Requirement Type'}
+                    </label>
+                    {curriculumMode === 'sl_mbsse_sssc' ? (
+                      <select
+                        value={newRuleForm.subject_tier}
+                        onChange={e => {
+                          const tier = e.target.value as SubjectTier;
+                          setNewRuleForm(p => ({
+                            ...p,
+                            subject_tier: tier,
+                            rule_type: subjectTierToRuleType(tier),
+                            elective_group: MBSSE_TIER_META[tier].electiveGroupName,
+                          }));
+                        }}
+                        className="w-full h-10 px-3 rounded-xl bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-primary))]"
+                      >
+                        <option value="core">Core (Pure / Specialist)</option>
+                        <option value="applied">Applied (Practical)</option>
+                        <option value="everyday">Everyday (Cross-Stream Only)</option>
+                      </select>
+                    ) : (
+                      <select
+                        value={newRuleForm.rule_type}
+                        onChange={e => setNewRuleForm(p => ({ ...p, rule_type: e.target.value as 'core' | 'elective' }))}
+                        className="w-full h-10 px-3 rounded-xl bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] text-xs font-semibold text-[hsl(var(--text-primary))]"
+                      >
+                        <option value="core">Core (Mandatory)</option>
+                        <option value="elective">Elective Group</option>
+                      </select>
+                    )}
                   </div>
 
-                  {newRuleForm.rule_type === 'elective' ? (
+                  {curriculumMode !== 'sl_mbsse_sssc' && newRuleForm.rule_type === 'elective' ? (
                     <div className="space-y-1">
                       <label className="text-[11px] font-bold text-[hsl(var(--text-secondary))]">Elective Group</label>
                       <input
@@ -630,7 +830,7 @@ export default function StreamsManagementPage() {
                   )}
                 </div>
 
-                {newRuleForm.rule_type === 'elective' && (
+                {curriculumMode !== 'sl_mbsse_sssc' && newRuleForm.rule_type === 'elective' && (
                   <div className="grid grid-cols-3 gap-3 pt-2 border-t border-[hsl(var(--border)/0.5)]">
                     <div>
                       <label className="text-[10px] font-bold text-[hsl(var(--text-secondary))]">Min Picks from Group</label>
@@ -673,6 +873,50 @@ export default function StreamsManagementPage() {
               ) : streamRules.length === 0 ? (
                 <div className="p-8 text-center rounded-2xl bg-[hsl(var(--bg-tertiary)/0.4)] border border-[hsl(var(--border))] text-xs text-[hsl(var(--text-secondary))]">
                   No subjects assigned to this stream yet. Use the form above to add core and elective subjects.
+                </div>
+              ) : curriculumMode === 'sl_mbsse_sssc' ? (
+                <div className="space-y-5">
+                  {(
+                    [
+                      { tier: 'core' as SubjectTier, items: mbsseCoreRules, hint: 'Own-stream learners choose 3–4 Core subjects' },
+                      { tier: 'applied' as SubjectTier, items: mbsseAppliedRules, hint: 'Own-stream choose 1–2; other streams choose 1–2' },
+                      { tier: 'everyday' as SubjectTier, items: mbsseEverydayRules, hint: 'Available only to learners from other streams (pick 1–2)' },
+                    ]
+                  ).map(section => (
+                    <div key={section.tier} className="space-y-2 pt-2 first:pt-0 border-t first:border-t-0 border-[hsl(var(--border)/0.5)]">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                        <h4 className="text-xs font-black uppercase tracking-wider text-[hsl(var(--text-primary))] flex items-center gap-2">
+                          <span>{MBSSE_TIER_META[section.tier].label}s ({section.items.length})</span>
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${MBSSE_TIER_META[section.tier].badgeClass}`}>
+                            {MBSSE_TIER_META[section.tier].shortLabel}
+                          </span>
+                        </h4>
+                        <span className="text-[10px] font-semibold text-[hsl(var(--text-tertiary))]">{section.hint}</span>
+                      </div>
+                      {section.items.length === 0 ? (
+                        <p className="text-[11px] text-[hsl(var(--text-tertiary))] italic py-1">
+                          No {MBSSE_TIER_META[section.tier].shortLabel.toLowerCase()} subjects added yet.
+                        </p>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {section.items.map(rule => (
+                            <div key={rule.id} className="p-3 rounded-2xl bg-[hsl(var(--bg-tertiary)/0.6)] border border-[hsl(var(--border))] flex items-center justify-between">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <span className="text-xs font-mono font-bold text-[hsl(var(--accent))] shrink-0">{rule.subject_code}</span>
+                                <span className="text-xs font-bold text-[hsl(var(--text-primary))] truncate">{rule.subject_name}</span>
+                              </div>
+                              <button
+                                onClick={() => handleDeleteRule(rule.id)}
+                                className="p-1.5 rounded-lg text-[hsl(var(--text-tertiary))] hover:text-red-400 transition-colors"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
                 </div>
               ) : (
                 <div className="space-y-4">
@@ -738,6 +982,149 @@ export default function StreamsManagementPage() {
                 </div>
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Load MBSSE SSSC Official Catalog Modal */}
+      {catalogModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="w-full max-w-xl bg-[hsl(var(--bg-secondary))] border border-[hsl(var(--border))] rounded-3xl shadow-2xl p-6 space-y-5 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-[hsl(var(--border))] pb-4">
+              <div>
+                <h3 className="text-base font-black text-[hsl(var(--text-primary))]">Load MBSSE SSSC Catalog</h3>
+                <p className="text-xs text-[hsl(var(--text-secondary))]">
+                  Idempotently creates missing streams, subjects, and Core / Applied / Everyday rules without overwriting existing rows.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCatalogModalOpen(false)}
+                className="p-2 rounded-xl hover:bg-[hsl(var(--bg-tertiary))]"
+              >
+                <X className="w-4 h-4 text-[hsl(var(--text-tertiary))]" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSeedCatalog} className="space-y-4">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-black uppercase tracking-wider text-[hsl(var(--text-secondary))]">
+                    National Specialist Streams ({selectedCatalogStreams.length}/5)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectedCatalogStreams(
+                        selectedCatalogStreams.length === MBSSE_SSSC_STREAMS.length
+                          ? []
+                          : MBSSE_SSSC_STREAMS.map(s => s.code)
+                      )
+                    }
+                    className="text-[11px] font-bold text-[hsl(var(--accent))] hover:underline"
+                  >
+                    {selectedCatalogStreams.length === MBSSE_SSSC_STREAMS.length ? 'Clear all' : 'Select all 5'}
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  {MBSSE_SSSC_STREAMS.map(st => {
+                    const checked = selectedCatalogStreams.includes(st.code);
+                    const coreCount = st.subjects.filter(s => s.tier === 'core').length;
+                    const appliedCount = st.subjects.filter(s => s.tier === 'applied').length;
+                    const everydayCount = st.subjects.filter(s => s.tier === 'everyday').length;
+                    return (
+                      <label
+                        key={st.code}
+                        className={`flex items-start gap-3 p-3 rounded-2xl border cursor-pointer transition-colors ${
+                          checked
+                            ? 'bg-[hsl(var(--accent)/0.08)] border-[hsl(var(--accent)/0.4)]'
+                            : 'bg-[hsl(var(--bg-tertiary)/0.5)] border-[hsl(var(--border))]'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setSelectedCatalogStreams(prev =>
+                              prev.includes(st.code) ? prev.filter(c => c !== st.code) : [...prev, st.code]
+                            )
+                          }
+                          className="mt-0.5 rounded border-[hsl(var(--border))]"
+                        />
+                        <div className="space-y-0.5 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-black text-[hsl(var(--text-primary))]">{st.name}</span>
+                            <span className="text-[10px] font-mono font-bold text-[hsl(var(--accent))]">{st.code}</span>
+                          </div>
+                          <p className="text-[11px] text-[hsl(var(--text-tertiary))]">
+                            {coreCount} Core · {appliedCount} Applied · {everydayCount} Everyday
+                          </p>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+                {selectedCatalogStreams.length < 3 && (
+                  <p className="text-[11px] font-semibold text-amber-500">
+                    Note: MBSSE requires each Senior Secondary school to offer at least 3 of the 5 national streams.
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-2 pt-3 border-t border-[hsl(var(--border)/0.6)]">
+                <label className="text-xs font-black uppercase tracking-wider text-[hsl(var(--text-secondary))]">
+                  Optional &ldquo;(Later)&rdquo; Subjects from Framework Menu
+                </label>
+                <div className="space-y-2">
+                  {MBSSE_OPTIONAL_LATER_SUBJECTS.map(opt => {
+                    const checked = selectedOptionalLater.includes(opt.code);
+                    return (
+                      <label
+                        key={opt.code}
+                        className="flex items-center gap-3 p-3 rounded-2xl bg-[hsl(var(--bg-tertiary)/0.4)] border border-[hsl(var(--border))] cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setSelectedOptionalLater(prev =>
+                              prev.includes(opt.code) ? prev.filter(c => c !== opt.code) : [...prev, opt.code]
+                            )
+                          }
+                          className="rounded border-[hsl(var(--border))]"
+                        />
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-[hsl(var(--text-primary))]">
+                            {opt.name} (Later)
+                          </p>
+                          <p className="text-[10px] text-[hsl(var(--text-tertiary))]">
+                            {opt.streamName} · {MBSSE_TIER_META[opt.tier].shortLabel}
+                          </p>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setCatalogModalOpen(false)}
+                  className="flex-1 h-11 rounded-2xl border border-[hsl(var(--border))] text-xs font-bold text-[hsl(var(--text-secondary))]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={seedingCatalog || selectedCatalogStreams.length === 0}
+                  className="flex-1 h-11 rounded-2xl bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-xs font-bold hover:opacity-90 disabled:opacity-50"
+                >
+                  {seedingCatalog ? 'Loading Catalog…' : `Load ${selectedCatalogStreams.length} Stream(s)`}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

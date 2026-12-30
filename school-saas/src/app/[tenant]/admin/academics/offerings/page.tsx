@@ -409,11 +409,19 @@ export default function SubjectOfferingsDirectoryPage() {
                       <td className="py-3.5 px-4">
                         <div className="flex items-center gap-1 flex-wrap">
                           <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full ${
-                            offering.requirement_type === 'elective'
-                              ? 'bg-violet-500/10 text-violet-400 border border-violet-500/20'
-                              : 'bg-blue-500/10 text-blue-400 border border-blue-500/20'
+                            offering.requirement_type === 'applied'
+                              ? 'bg-violet-500/10 text-violet-400 border border-violet-500/25'
+                              : offering.requirement_type === 'everyday'
+                              ? 'bg-amber-500/10 text-amber-400 border border-amber-500/25'
+                              : offering.requirement_type === 'elective'
+                              ? 'bg-fuchsia-500/10 text-fuchsia-400 border border-fuchsia-500/25'
+                              : 'bg-blue-500/10 text-blue-400 border border-blue-500/25'
                           }`}>
-                            {offering.requirement_type || (offering.is_compulsory ? 'Core' : 'Elective')}
+                            {offering.requirement_type
+                              ? offering.requirement_type.charAt(0).toUpperCase() + offering.requirement_type.slice(1)
+                              : offering.is_compulsory
+                              ? 'Core'
+                              : 'Elective'}
                           </span>
                           {offering.elective_group && (
                             <span className="text-[9px] font-bold text-[hsl(var(--text-tertiary))]">
