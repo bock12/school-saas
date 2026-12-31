@@ -1,21 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import path from 'node:path';
 import pg from 'pg';
 
 const { Client } = pg;
 
-// Prefer CI/local environment configuration; optionally fall back to .env.local for developer runs.
-let dbUrl = process.env.DATABASE_URL ?? '';
-const envFile = path.join(process.cwd(), '.env.local');
-if (!dbUrl && fs.existsSync(envFile)) {
-  const envContent = fs.readFileSync(envFile, 'utf8');
-  for (const line of envContent.split(/\r?\n/)) {
-    if (line.startsWith('DATABASE_URL=')) {
-      dbUrl = line.substring('DATABASE_URL='.length).trim().replace(/^['"]|['"]$/g, '');
-      break;
-    }
+// The broad RLS suite must use a disposable loopback PostgreSQL database.
+// CI has one canonical variable shared with the other PostgreSQL integration tests.
+// Local runs are opt-in via TASK_0007_TEST_DATABASE_URL or DATABASE_URL; .env.local
+// is intentionally not loaded because it commonly contains a live Supabase URL.
+const isCi = process.env.CI === 'true';
+const dbUrl = isCi
+  ? process.env.TASK_0007_TEST_DATABASE_URL ?? ''
+  : process.env.TASK_0007_TEST_DATABASE_URL ?? process.env.DATABASE_URL ?? '';
+
+if (isCi && !dbUrl) {
+  throw new Error('TASK-0006 RLS database test is mandatory in CI: TASK_0007_TEST_DATABASE_URL is missing.');
+}
+
+if (dbUrl) {
+  let parsedDatabaseUrl: URL;
+  try {
+    parsedDatabaseUrl = new URL(dbUrl);
+  } catch {
+    throw new Error('TASK-0006 RLS database test requires a valid PostgreSQL URL.');
+  }
+
+  if (!['localhost', '127.0.0.1', '[::1]', '::1'].includes(parsedDatabaseUrl.hostname)) {
+    throw new Error('TASK-0006 RLS database test only permits a loopback disposable PostgreSQL database; remote databases are prohibited.');
   }
 }
 
@@ -58,8 +70,9 @@ interface RlsErrorCapture {
  * - When DATABASE_SSL_STRICT is absent/undefined, strict TLS (rejectUnauthorized: true) is enabled by default.
  * - When DATABASE_SSL_STRICT='true', strict TLS is enabled.
  * - When DATABASE_SSL_STRICT='false', verification is disabled only as an explicit test-only opt-out.
- * - When DATABASE_SSL_CA is supplied (or found in supabase/certs/prod-ca-2021.crt), strict TLS verifies against that CA.
+ * - When DATABASE_SSL_CA is supplied as a file path or PEM value, strict TLS verifies against that CA.
  * - JavaScript Boolean() is avoided to prevent string "false" from being treated as truthy.
+ * This helper is independently tested; the RLS database suite itself permits loopback PostgreSQL only.
  */
 export function resolveTestSslConfig(env: Partial<NodeJS.ProcessEnv> | Record<string, string | undefined> = process.env): pg.ConnectionConfig['ssl'] {
   let customCa = env.DATABASE_SSL_CA;
@@ -84,23 +97,23 @@ export function resolveTestSslConfig(env: Partial<NodeJS.ProcessEnv> | Record<st
 const databaseTest = dbUrl ? test : test.skip;
 
 databaseTest('TASK-0006: Real PostgreSQL RLS & Tenant Isolation Test Harness', async (t) => {
-  // Test Environment TLS Configuration:
-  // Supabase remote cloud poolers utilize intermediate certificates issued by the Supabase Root CA.
-  // Load repository CA certificate for Supabase Cloud pooler verification if not already explicitly configured.
-  const defaultCaPath = path.join(process.cwd(), 'supabase', 'certs', 'prod-ca-2021.crt');
-  if (!process.env.DATABASE_SSL_CA && fs.existsSync(defaultCaPath)) {
-    process.env.DATABASE_SSL_CA = defaultCaPath;
-  }
-
-  // Resolves fail-closed SSL configuration: strict TLS enabled by default
-  const sslConfig = resolveTestSslConfig(process.env);
-
+  // Test Environment: loopback PostgreSQL only; no remote TLS connection is permitted.
+  // Loopback PostgreSQL in CI is intentionally unencrypted; TLS behavior is
+  // independently unit-tested below and no remote host is permitted here.
   const client = new Client({
     connectionString: dbUrl,
-    ssl: sslConfig,
+    ssl: false,
+    connectionTimeoutMillis: 5000,
   });
 
   await client.connect();
+
+  const versionResult = await client.query('SHOW server_version_num');
+  const versionNum = Number(versionResult.rows[0]?.server_version_num);
+  assert.ok(
+    versionNum >= 170000 && versionNum < 180000,
+    `TASK-0006 RLS suite requires disposable PostgreSQL 17; received server_version_num=${versionNum}`,
+  );
 
   // Helper to switch PostgreSQL session identity (simulating PostgREST / Supabase auth)
   async function asUser(userId: string) {
