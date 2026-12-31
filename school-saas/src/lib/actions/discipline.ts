@@ -178,6 +178,7 @@ function generateCaseNumber(incidentDate: string): string {
 
 function revalidateDisciplinePaths(tenantSlug: string, studentId?: string): void {
   revalidatePath(`/${tenantSlug}/admin/students/discipline`);
+  revalidatePath(`/${tenantSlug}/admin/welfare`);
   revalidatePath(`/${tenantSlug}/teacher`);
   revalidatePath(`/${tenantSlug}/student`);
   revalidatePath(`/${tenantSlug}/parent`);

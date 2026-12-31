@@ -494,6 +494,7 @@ export async function approveLeaveRequest(
 
   revalidatePath(`/${auth.tenantSlug}/admin/staff/leave`);
   revalidatePath(`/${auth.tenantSlug}/admin/staff`);
+  revalidatePath(`/${auth.tenantSlug}/admin/hr`);
 
   return { success: true };
 }
@@ -545,6 +546,7 @@ export async function rejectLeaveRequest(
 
   revalidatePath(`/${auth.tenantSlug}/admin/staff/leave`);
   revalidatePath(`/${auth.tenantSlug}/admin/staff`);
+  revalidatePath(`/${auth.tenantSlug}/admin/hr`);
 
   return { success: true };
 }

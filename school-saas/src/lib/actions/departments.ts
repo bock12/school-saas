@@ -1852,7 +1852,7 @@ export async function createDepartmentSubject(
       delete insertData.head_teacher_id;
       ({ data: inserted, error } = await admin.from('subjects').insert(insertData).select('id').single());
     }
-    if (error) throw error;
+    if (error || !inserted) throw error ?? new Error('Subject creation returned no row.');
 
     const subjectId = String(inserted.id);
     if (payload.head_teacher_id) {

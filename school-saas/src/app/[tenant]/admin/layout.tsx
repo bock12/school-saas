@@ -1,4 +1,5 @@
 import { requireSchoolAdmin } from '@/lib/auth/guards';
+import { getPendingApprovalsCount } from '@/lib/actions/admin-dashboard';
 import { TenantSidebar } from '@/components/tenant/sidebar';
 import { OrgSidebar } from '@/components/tenant/org-sidebar';
 import { TenantTopbar } from '@/components/tenant/topbar';
@@ -13,7 +14,10 @@ export default async function TenantDashboardLayout({
   params: Promise<{ tenant: string }>;
 }) {
   const { tenant } = await params;
-  const { user, profile, school } = await requireSchoolAdmin(tenant);
+  const [{ user, profile, school }, pendingApprovalsCount] = await Promise.all([
+    requireSchoolAdmin(tenant),
+    getPendingApprovalsCount(tenant),
+  ]);
 
   const displayName =
     profile.full_name || user.email?.split('@')[0] || 'School User';
@@ -32,12 +36,14 @@ export default async function TenantDashboardLayout({
             tenantSlug={tenant}
             tenantName={tenantName}
             primaryColor={school.primary_color || '#6366f1'}
+            pendingApprovalsCount={pendingApprovalsCount}
           />
         ) : (
           <TenantSidebar
             tenantSlug={tenant}
             tenantName={tenantName}
             primaryColor={school.primary_color || '#6366f1'}
+            pendingApprovalsCount={pendingApprovalsCount}
           />
         )}
         <SidebarLayoutShell>

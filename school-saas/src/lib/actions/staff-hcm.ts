@@ -66,6 +66,7 @@ function revalidateStaffPaths(tenantSlug: string) {
   revalidatePath(`/${tenantSlug}/admin/staff/training`);
   revalidatePath(`/${tenantSlug}/admin/staff/bulk`);
   revalidatePath(`/${tenantSlug}/admin/staff/reports`);
+  revalidatePath(`/${tenantSlug}/admin/hr`);
 }
 
 function cleanStr(val: unknown, maxLen = 200): string | null {
@@ -2651,3 +2652,95 @@ export async function updateEmployeeDossier(
     return { success: false, error: 'Failed to update employee profile.' };
   }
 }
+
+export interface HrLeaveRequestItem {
+  id: string;
+  name: string;
+  role: string;
+  dept: string;
+  type: string;
+  startDate: string | null;
+  endDate: string | null;
+  dates: string;
+  days: number;
+  reason: string;
+  notes: string | null;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: string;
+}
+
+export async function getHrLeaveRequests(
+  tenantSlug: string,
+  limit = 60,
+): Promise<{ success: boolean; requests: HrLeaveRequestItem[]; error?: string }> {
+  const auth = await authorizeStaffRead(tenantSlug);
+  if (!auth.ok) return { success: false, requests: [], error: auth.error };
+  const tenantId = auth.target.tenantId;
+  if (!tenantId) return { success: false, requests: [], error: 'School not found.' };
+
+  const pool = getPgPool();
+  if (!pool) return { success: false, requests: [], error: 'Database unavailable.' };
+
+  const safeLimit = Math.max(1, Math.min(200, Math.trunc(limit)));
+  try {
+    const res = await pool.query(
+      `SELECT id, title, description, notes, status, requester_name, metadata, created_at
+         FROM public.approval_requests
+        WHERE tenant_id = $1
+          AND type = 'leave'
+        ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END, created_at DESC
+        LIMIT $2`,
+      [tenantId, safeLimit],
+    );
+
+    const requests: HrLeaveRequestItem[] = (
+      res.rows as Array<{
+        id: string;
+        title: string;
+        description: string | null;
+        notes: string | null;
+        status: string;
+        requester_name: string | null;
+        metadata: Record<string, unknown> | null;
+        created_at: string;
+      }>
+    ).map((r) => {
+      const m = parseMeta(r.metadata);
+      const startDate = cleanStr(m.start_date, 20);
+      const endDate = cleanStr(m.end_date, 20);
+      let days = 1;
+      if (startDate && endDate && DATE_RE.test(startDate) && DATE_RE.test(endDate)) {
+        const ms = new Date(`${endDate}T00:00:00Z`).getTime() - new Date(`${startDate}T00:00:00Z`).getTime();
+        if (Number.isFinite(ms) && ms >= 0) {
+          days = Math.max(1, Math.round(ms / 86400000) + 1);
+        }
+      }
+      const status: 'pending' | 'approved' | 'rejected' =
+        r.status === 'approved' ? 'approved' : r.status === 'rejected' ? 'rejected' : 'pending';
+
+      return {
+        id: String(r.id),
+        name: cleanStr(m.staff_name, 120) ?? r.requester_name ?? 'Staff Member',
+        role: cleanStr(m.role, 80) ?? 'Staff Member',
+        dept: cleanStr(m.department, 80) ?? 'General',
+        type: cleanStr(m.leave_type, 80) ?? r.title ?? 'Leave Request',
+        startDate,
+        endDate,
+        dates:
+          cleanStr(m.date_range, 80) ??
+          (startDate && endDate ? `${startDate} to ${endDate}` : 'Dates unspecified'),
+        days,
+        reason: cleanStr(m.reason, 500) ?? r.description ?? '',
+        notes: r.notes,
+        status,
+        createdAt: String(r.created_at),
+      };
+    });
+
+    return { success: true, requests };
+  } catch (err) {
+    console.error('[getHrLeaveRequests]', err);
+    return { success: false, requests: [], error: 'Failed to load leave requests.' };
+  }
+}
+

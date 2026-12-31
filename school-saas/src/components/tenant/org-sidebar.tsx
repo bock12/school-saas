@@ -16,7 +16,6 @@ import {
   HelpCircle,
   X,
   Building2,
-  UserPlus,
   CreditCard,
   Globe,
   Bell,
@@ -25,13 +24,14 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { useState, useEffect } from 'react';
+import { useEffect } from 'react';
 import { useSidebar } from './sidebar-provider';
 
 interface OrgSidebarProps {
   tenantSlug: string;
   tenantName: string;
   primaryColor?: string;
+  pendingApprovalsCount?: number;
 }
 
 interface NavItem {
@@ -39,7 +39,7 @@ interface NavItem {
   href: string;
   icon: React.ComponentType<{ className?: string }>;
   exact?: boolean;
-  badge?: string;
+  badge?: number;
 }
 
 interface NavSection {
@@ -47,7 +47,12 @@ interface NavSection {
   items: NavItem[];
 }
 
-export function OrgSidebar({ tenantSlug, tenantName, primaryColor }: OrgSidebarProps) {
+export function OrgSidebar({
+  tenantSlug,
+  tenantName,
+  primaryColor,
+  pendingApprovalsCount = 0,
+}: OrgSidebarProps) {
   const pathname = usePathname();
   const { isCollapsed, toggleCollapsed, isMobileOpen, closeMobile } = useSidebar();
   const basePath = '/admin';
@@ -62,6 +67,13 @@ export function OrgSidebar({ tenantSlug, tenantName, primaryColor }: OrgSidebarP
       items: [
         { label: 'Dashboard', href: basePath || '/', icon: LayoutDashboard, exact: true },
         { label: 'Analytics', href: `${basePath}/analytics`, icon: BarChart3 },
+        {
+          label: 'Approvals',
+          href: `${basePath}/approvals`,
+          icon: ClipboardList,
+          badge: pendingApprovalsCount > 0 ? pendingApprovalsCount : undefined,
+        },
+        { label: 'Reports', href: `${basePath}/reports`, icon: TrendingUp },
       ],
     },
     {
@@ -70,25 +82,18 @@ export function OrgSidebar({ tenantSlug, tenantName, primaryColor }: OrgSidebarP
         { label: 'Schools Directory', href: `${basePath}/schools`, icon: School },
         { label: 'Campuses & Branches', href: `${basePath}/campuses`, icon: Building2 },
         { label: 'Org Staff', href: `${basePath}/org-staff`, icon: Users },
-        { label: '💬 Direct Messaging', href: `${basePath}/communication/internal`, icon: MessageSquare },
-        { label: 'Reports', href: `${basePath}/reports`, icon: TrendingUp },
-        { label: 'Announcements', href: `${basePath}/communication`, icon: Bell },
-        { label: 'Approvals', href: `${basePath}/approvals`, icon: ClipboardList, badge: '3' },
+        { label: 'Direct Messaging', href: `${basePath}/communication/internal`, icon: MessageSquare },
+        { label: 'Communication', href: `${basePath}/communication`, icon: Bell, exact: true },
       ],
     },
     {
-      label: 'Administration',
+      label: 'System & Account',
       items: [
         { label: 'Users & Roles', href: `${basePath}/users-roles`, icon: UserCog },
         { label: 'Audit Logs', href: `${basePath}/audit-logs`, icon: ShieldCheck },
-        { label: 'Integrations', href: `${basePath}/integrations`, icon: Plug },
-      ],
-    },
-    {
-      label: 'Account',
-      items: [
         { label: 'Billing & Plans', href: `${basePath}/billing`, icon: CreditCard },
         { label: 'Domain & Branding', href: `${basePath}/branding`, icon: Globe },
+        { label: 'Integrations', href: `${basePath}/integrations`, icon: Plug },
         { label: 'Settings', href: `${basePath}/settings`, icon: Settings },
         { label: 'Help & Support', href: `${basePath}/help`, icon: HelpCircle },
       ],
@@ -112,10 +117,10 @@ export function OrgSidebar({ tenantSlug, tenantName, primaryColor }: OrgSidebarP
         href={targetHref}
         title={isCollapsed ? item.label : undefined}
         className={cn(
-          'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 group relative',
+          'flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-200 group relative',
           active
             ? 'bg-[hsl(var(--accent)/0.12)] text-[hsl(var(--accent))]'
-            : 'text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))]'
+            : 'text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))]',
         )}
       >
         <item.icon
@@ -123,18 +128,18 @@ export function OrgSidebar({ tenantSlug, tenantName, primaryColor }: OrgSidebarP
             'w-[18px] h-[18px] flex-shrink-0 transition-colors',
             active
               ? 'text-[hsl(var(--accent))]'
-              : 'text-[hsl(var(--text-tertiary))] group-hover:text-[hsl(var(--text-secondary))]'
+              : 'text-[hsl(var(--text-tertiary))] group-hover:text-[hsl(var(--text-secondary))]',
           )}
         />
         {!isCollapsed && (
           <>
             <span className="truncate flex-1">{item.label}</span>
-            {item.badge && (
-              <span className="ml-auto flex-shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-[hsl(var(--accent))] text-white">
+            {item.badge !== undefined && (
+              <span className="ml-auto flex-shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-[hsl(var(--accent))] text-white tabular-nums">
                 {item.badge}
               </span>
             )}
-            {active && !item.badge && (
+            {active && item.badge === undefined && (
               <div className="ml-auto w-1.5 h-1.5 rounded-full bg-[hsl(var(--accent))]" />
             )}
           </>
@@ -169,8 +174,10 @@ export function OrgSidebar({ tenantSlug, tenantName, primaryColor }: OrgSidebarP
               <h2 className="text-sm font-bold text-[hsl(var(--text-primary))] truncate">
                 {tenantName}
               </h2>
-              <p className="text-[10px] font-semibold uppercase tracking-wider"
-                style={{ color: primaryColor || 'hsl(var(--accent))' }}>
+              <p
+                className="text-[10px] font-semibold uppercase tracking-wider"
+                style={{ color: primaryColor || 'hsl(var(--accent))' }}
+              >
                 Organization Portal
               </p>
             </div>
@@ -178,18 +185,19 @@ export function OrgSidebar({ tenantSlug, tenantName, primaryColor }: OrgSidebarP
         </div>
         <button
           onClick={closeMobile}
-          className="lg:hidden ml-auto p-1 rounded-lg hover:bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-tertiary))] flex-shrink-0"
+          aria-label="Close navigation"
+          className="lg:hidden ml-auto p-1.5 rounded-lg hover:bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-tertiary))] flex-shrink-0"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 py-3 px-2.5 overflow-y-auto space-y-1 scrollbar-thin">
+      <nav className="flex-1 py-3 px-2.5 overflow-y-auto space-y-2 scrollbar-thin">
         {navSections.map((section) => (
-          <div key={section.label} className="mb-1">
+          <div key={section.label}>
             {!isCollapsed && section.items.length > 0 && (
-              <p className="px-3 mb-1.5 mt-3 text-[10px] font-semibold text-[hsl(var(--text-tertiary))] uppercase tracking-widest">
+              <p className="px-3 mb-1 mt-2 text-[10px] font-semibold text-[hsl(var(--text-tertiary))] uppercase tracking-widest">
                 {section.label}
               </p>
             )}
@@ -222,7 +230,6 @@ export function OrgSidebar({ tenantSlug, tenantName, primaryColor }: OrgSidebarP
 
   return (
     <>
-      {/* Mobile Overlay Backdrop */}
       {isMobileOpen && (
         <div
           className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm lg:hidden animate-fade-in"
@@ -230,21 +237,19 @@ export function OrgSidebar({ tenantSlug, tenantName, primaryColor }: OrgSidebarP
         />
       )}
 
-      {/* Desktop Sidebar */}
       <aside
         className={cn(
           'fixed left-0 top-0 bottom-0 z-40 hidden lg:flex flex-col border-r border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] transition-all duration-300 ease-in-out',
-          isCollapsed ? 'w-[68px]' : 'w-[240px]'
+          isCollapsed ? 'w-[68px]' : 'w-[240px]',
         )}
       >
         {sidebarContent}
       </aside>
 
-      {/* Mobile Drawer */}
       <aside
         className={cn(
           'fixed left-0 top-0 bottom-0 z-50 flex flex-col w-[260px] border-r border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] transition-transform duration-300 ease-in-out lg:hidden',
-          isMobileOpen ? 'translate-x-0' : '-translate-x-full'
+          isMobileOpen ? 'translate-x-0' : '-translate-x-full',
         )}
       >
         {sidebarContent}

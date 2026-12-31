@@ -56,15 +56,17 @@ import {
   Mail,
   Bell,
   AlertTriangle,
+  Search,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useSidebar } from './sidebar-provider';
 
 interface TenantSidebarProps {
   tenantSlug: string;
   tenantName: string;
   primaryColor?: string;
+  pendingApprovalsCount?: number;
 }
 
 interface NavItem {
@@ -72,34 +74,37 @@ interface NavItem {
   href: string;
   icon: React.ComponentType<{ className?: string }>;
   exact?: boolean;
-  badge?: string;
+  badge?: number;
+  category?: string;
+}
+
+interface NavSubSection {
+  key: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  defaultHref: string;
+  matchPrefixes?: string[];
+  excludePrefixes?: string[];
+  items: NavItem[];
 }
 
 interface NavSection {
   label: string;
   items: NavItem[];
-  subSections?: {
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-    items: NavItem[];
-  }[];
+  subSections?: NavSubSection[];
 }
 
-export function TenantSidebar({ tenantSlug, tenantName, primaryColor }: TenantSidebarProps) {
+export function TenantSidebar({
+  tenantSlug,
+  tenantName,
+  primaryColor,
+  pendingApprovalsCount = 0,
+}: TenantSidebarProps) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { isCollapsed, toggleCollapsed, isMobileOpen, closeMobile } = useSidebar();
-  const [openSubMenus, setOpenSubMenus] = useState<Record<string, boolean>>({
-    Students: true,
-    'Staff Management': true,
-    'Parent & Guardian': true,
-    'Academic Management': true,
-    'Academic Operations': true,
-    Examinations: true,
-    Communication: true,
-    'Campus Security': true,
-    'Website CMS': true,
-  });
+  const [searchQuery, setSearchQuery] = useState('');
+  const [manualToggles, setManualToggles] = useState<Record<string, boolean>>({});
 
   const basePath = '/admin';
 
@@ -108,341 +113,370 @@ export function TenantSidebar({ tenantSlug, tenantName, primaryColor }: TenantSi
     closeMobile();
   }, [pathname, closeMobile]);
 
-  function toggleSubMenu(key: string) {
-    setOpenSubMenus((prev) => ({ ...prev, [key]: !prev[key] }));
-  }
+  const navSections: NavSection[] = useMemo(
+    () => [
+      {
+        label: 'Overview',
+        items: [
+          { label: 'Dashboard', href: basePath, icon: LayoutDashboard, exact: true },
+          {
+            label: 'Approvals',
+            href: `${basePath}/approvals`,
+            icon: ClipboardList,
+            badge: pendingApprovalsCount > 0 ? pendingApprovalsCount : undefined,
+          },
+          { label: 'Reports', href: `${basePath}/reports`, icon: BarChart3 },
+        ],
+      },
+      {
+        label: 'People',
+        items: [],
+        subSections: [
+          {
+            key: 'students',
+            label: 'Students',
+            icon: Users,
+            defaultHref: `${basePath}/students`,
+            matchPrefixes: [`${basePath}/students`],
+            items: [
+              { label: 'Student Directory', href: `${basePath}/students`, icon: Users, exact: true },
+              { label: 'Direct Admission', href: `${basePath}/students/admissions`, icon: UserPlus },
+              { label: 'Online Applications', href: `${basePath}/students/applications`, icon: ClipboardList },
+              { label: 'Promotions', href: `${basePath}/students/promotions`, icon: TrendingUp },
+            ],
+          },
+          {
+            key: 'parents',
+            label: 'Parents & Guardians',
+            icon: UserCheck,
+            defaultHref: `${basePath}/parents`,
+            matchPrefixes: [`${basePath}/parents`],
+            items: [
+              { label: 'Parents Hub', href: `${basePath}/parents`, icon: LayoutDashboard, exact: true },
+              { label: 'Contacts & Families', href: `${basePath}/parents/contacts`, icon: Users },
+              { label: 'Portal Accounts', href: `${basePath}/parents/portal-approvals`, icon: UserPlus },
+            ],
+          },
+          {
+            key: 'staff',
+            label: 'Staff & HR',
+            icon: UsersRound,
+            defaultHref: `${basePath}/staff`,
+            matchPrefixes: [`${basePath}/staff`, `${basePath}/hr`, `${basePath}/teachers`],
+            items: [
+              { label: 'Staff Hub', href: `${basePath}/staff`, icon: LayoutDashboard, exact: true },
+              { label: 'Teachers', href: `${basePath}/staff/teachers`, icon: GraduationCap },
+              { label: 'Staff Attendance', href: `${basePath}/staff/attendance`, icon: CalendarCheck },
+              { label: 'Human Resources', href: `${basePath}/hr`, icon: UserCog },
+            ],
+          },
+        ],
+      },
+      {
+        label: 'Academics',
+        items: [
+          { label: 'Student Attendance', href: `${basePath}/attendance`, icon: CalendarCheck },
+          { label: 'Timetable', href: `${basePath}/academics/timetable`, icon: Clock },
+          { label: 'LMS', href: `${basePath}/academics/lms`, icon: LayoutGrid },
+        ],
+        subSections: [
+          {
+            key: 'academics',
+            label: 'Academic Setup',
+            icon: BookOpen,
+            defaultHref: `${basePath}/academics`,
+            matchPrefixes: [`${basePath}/academics`],
+            excludePrefixes: [
+              `${basePath}/academics/examinations`,
+              `${basePath}/academics/timetable`,
+              `${basePath}/academics/lms`,
+            ],
+            items: [
+              { label: 'Academic Hub', href: `${basePath}/academics`, icon: LayoutDashboard, exact: true },
+              { label: 'Calendar & Terms', href: `${basePath}/academics/calendar`, icon: Calendar },
+              { label: 'Departments & Subjects', href: `${basePath}/academics/departments`, icon: Layers },
+              { label: 'Classes & Streams', href: `${basePath}/academics/classes`, icon: GraduationCap },
+              { label: 'Curriculum & Rules', href: `${basePath}/academics/curriculum`, icon: BookMarked },
+            ],
+          },
+          {
+            key: 'examinations',
+            label: 'Examinations',
+            icon: FlaskConical,
+            defaultHref: `${basePath}/academics/examinations`,
+            matchPrefixes: [`${basePath}/academics/examinations`],
+            items: [
+              {
+                label: 'Exams Overview',
+                href: `${basePath}/academics/examinations`,
+                icon: LayoutDashboard,
+                exact: true,
+              },
+              { label: 'Marks & Gradebooks', href: `${basePath}/academics/examinations/marks`, icon: Edit2 },
+              { label: 'Exam Timetable', href: `${basePath}/academics/examinations/timetable`, icon: Clock },
+              {
+                label: 'Results & Report Cards',
+                href: `${basePath}/academics/examinations/report-cards`,
+                icon: Award,
+              },
+            ],
+          },
+        ],
+      },
+      {
+        label: 'Finance & Operations',
+        items: [
+          { label: 'Bursary & Finance', href: `${basePath}/bursary`, icon: DollarSign },
+          { label: 'Campus Security', href: `${basePath}/security`, icon: ShieldCheck },
+          { label: 'Website CMS', href: `${basePath}/website`, icon: Globe },
+        ],
+        subSections: [
+          {
+            key: 'communication',
+            label: 'Communication',
+            icon: MessageSquare,
+            defaultHref: `${basePath}/communication`,
+            matchPrefixes: [`${basePath}/communication`],
+            items: [
+              { label: 'Communication Hub', href: `${basePath}/communication`, icon: LayoutDashboard, exact: true },
+              { label: 'Direct Messaging', href: `${basePath}/communication/internal`, icon: MessageSquare },
+              { label: 'Broadcasts & Notices', href: `${basePath}/communication/broadcasts`, icon: Megaphone },
+            ],
+          },
+        ],
+      },
+      {
+        label: 'Campus Life',
+        items: [],
+        subSections: [
+          {
+            key: 'campus-life',
+            label: 'Campus Services',
+            icon: School,
+            defaultHref: `${basePath}/welfare`,
+            matchPrefixes: [
+              `${basePath}/library`,
+              `${basePath}/transport`,
+              `${basePath}/hostel`,
+              `${basePath}/health`,
+              `${basePath}/welfare`,
+              `${basePath}/events`,
+              `${basePath}/resources`,
+              `${basePath}/inventory`,
+            ],
+            items: [
+              { label: 'Welfare & Discipline', href: `${basePath}/welfare`, icon: Scale },
+              { label: 'Library', href: `${basePath}/library`, icon: Library },
+              { label: 'Transport', href: `${basePath}/transport`, icon: Bus },
+              { label: 'Hostel', href: `${basePath}/hostel`, icon: Home },
+              { label: 'Health Center', href: `${basePath}/health`, icon: Stethoscope },
+              { label: 'Events', href: `${basePath}/events`, icon: Trophy },
+              { label: 'Resources & Inventory', href: `${basePath}/resources`, icon: Landmark },
+            ],
+          },
+        ],
+      },
+      {
+        label: 'System',
+        items: [],
+        subSections: [
+          {
+            key: 'system',
+            label: 'Administration',
+            icon: Settings,
+            defaultHref: `${basePath}/settings`,
+            matchPrefixes: [
+              `${basePath}/users-roles`,
+              `${basePath}/integrations`,
+              `${basePath}/audit-logs`,
+              `${basePath}/ai-assistant`,
+              `${basePath}/settings`,
+              `${basePath}/help`,
+            ],
+            items: [
+              { label: 'Users & Roles', href: `${basePath}/users-roles`, icon: UsersRound },
+              { label: 'Integrations', href: `${basePath}/integrations`, icon: Plug },
+              { label: 'Audit Logs', href: `${basePath}/audit-logs`, icon: ShieldCheck },
+              { label: 'AI Assistant', href: `${basePath}/ai-assistant`, icon: Brain },
+              { label: 'Settings', href: `${basePath}/settings`, icon: Settings },
+              { label: 'Help & Support', href: `${basePath}/help`, icon: HelpCircle },
+            ],
+          },
+        ],
+      },
+    ],
+    [pendingApprovalsCount],
+  );
 
-  const navSections: NavSection[] = [
-    {
-      label: 'Main',
-      items: [
-        { label: 'Dashboard', href: basePath || '/', icon: LayoutDashboard, exact: true },
-      ],
-    },
-    {
-      label: 'Parent & Guardian',
-      items: [],
-      subSections: [
-        {
-          label: 'Parent & Guardian',
-          icon: UserCheck,
-          items: [
-            { label: 'Dashboard', href: `${basePath}/parents`, icon: LayoutDashboard, exact: true },
-            { label: 'Parent Portal', href: `${basePath}/parents/portal`, icon: LayoutDashboard },
-            { label: 'Parents & Contacts', href: `${basePath}/parents/contacts`, icon: Users },
-            { label: 'Emergency Contacts', href: `${basePath}/parents/emergency`, icon: Heart },
-            { label: 'Family Groups', href: `${basePath}/parents/families`, icon: UsersRound },
-            { label: 'Student Relationships', href: `${basePath}/parents/relationships`, icon: Layers },
-            { label: 'Communication', href: `${basePath}/parents/communication`, icon: MessageSquare },
-            { label: 'Portal Accounts', href: `${basePath}/parents/portal-approvals`, icon: UserPlus },
-            { label: 'Documents', href: `${basePath}/parents/documents`, icon: FileText },
-            { label: 'Bulk Operations', href: `${basePath}/parents/bulk`, icon: LayoutGrid },
-            { label: 'Reports', href: `${basePath}/parents/reports`, icon: BarChart3 },
-          ],
-        },
-      ],
-    },
-    {
-      label: 'Staff Management',
-      items: [],
-      subSections: [
-        {
-          label: 'Staff Management',
-          icon: UsersRound,
-          items: [
-            { label: 'Dashboard', href: `${basePath}/staff`, icon: LayoutDashboard, exact: true },
-            { label: 'Teacher Portal', href: `${basePath}/teachers/portal`, icon: LayoutDashboard },
-            { label: 'Recruitment', href: `${basePath}/staff/recruitment`, icon: Briefcase },
-            { label: 'Applicants', href: `${basePath}/staff/applicants`, icon: UserPlus },
-            { label: 'Employees', href: `${basePath}/staff/employees`, icon: Users },
-            { label: 'Teachers', href: `${basePath}/staff/teachers`, icon: GraduationCap },
-            { label: 'Non-Teaching Staff', href: `${basePath}/staff/non-teaching`, icon: Shield },
-            { label: 'Departments', href: `${basePath}/staff/departments`, icon: Layers },
-            { label: 'Positions', href: `${basePath}/staff/positions`, icon: BookOpen },
-            { label: 'Attendance', href: `${basePath}/staff/attendance`, icon: CalendarCheck },
-            { label: 'Leave', href: `${basePath}/staff/leave`, icon: Clock },
-            { label: 'Performance', href: `${basePath}/staff/performance`, icon: BarChart3 },
-            { label: 'Payroll', href: `${basePath}/staff/payroll`, icon: DollarSign },
-            { label: 'Documents', href: `${basePath}/staff/documents`, icon: FileText },
-            { label: 'Contracts', href: `${basePath}/staff/contracts`, icon: ClipboardList },
-            { label: 'Training', href: `${basePath}/staff/training`, icon: Award },
-            { label: 'Bulk Operations', href: `${basePath}/staff/bulk`, icon: LayoutGrid },
-            { label: 'Reports', href: `${basePath}/staff/reports`, icon: BarChart3 },
-          ],
-        },
-      ],
-    },
-    {
-      label: 'Student Lifecycle',
-      items: [],
-      subSections: [
-        {
-          label: 'Students',
-          icon: Users,
-          items: [
-            { label: 'Students', href: `${basePath}/students`, icon: Users, exact: true },
-            { label: 'Direct Admission', href: `${basePath}/students/admissions`, icon: UserPlus },
-            { label: 'Online Applications', href: `${basePath}/students/applications`, icon: ClipboardList },
-            { label: 'Class Allocation', href: `${basePath}/students/allocation`, icon: Layers },
-            { label: 'Promotions', href: `${basePath}/students/promotions`, icon: TrendingUp },
-            { label: 'Transfers', href: `${basePath}/students/transfers`, icon: Bus },
-            { label: 'Graduation', href: `${basePath}/students/graduation`, icon: GraduationCap },
-            { label: 'Alumni', href: `${basePath}/students/alumni`, icon: UsersRound },
-            { label: 'Discipline', href: `${basePath}/students/discipline`, icon: Scale },
-            { label: 'Documents', href: `${basePath}/students/documents`, icon: FileText },
-            { label: 'Bulk Operations', href: `${basePath}/students/bulk`, icon: LayoutGrid },
-            { label: 'Reports', href: `${basePath}/students/reports`, icon: BarChart3 },
-          ],
-        },
-      ],
-    },
-    {
-      label: 'Academic Management',
-      items: [],
-      subSections: [
-        {
-          label: 'Academic Management',
-          icon: BookOpen,
-          items: [
-            { label: 'Dashboard', href: `${basePath}/academics`, icon: LayoutDashboard, exact: true },
-            { label: 'Academic Years', href: `${basePath}/academics/years`, icon: Calendar },
-            { label: 'Terms', href: `${basePath}/academics/terms`, icon: Clock },
-            { label: 'Academic Calendar', href: `${basePath}/academics/calendar`, icon: CalendarCheck },
-            { label: 'Departments', href: `${basePath}/academics/departments`, icon: Layers },
-            { label: 'Subjects', href: `${basePath}/academics/subjects`, icon: BookMarked },
-            { label: 'Subject Groups', href: `${basePath}/academics/subject-groups`, icon: LayoutGrid },
-            { label: 'Subject Offerings', href: `${basePath}/academics/offerings`, icon: ClipboardList },
-            { label: 'Classes', href: `${basePath}/academics/classes`, icon: GraduationCap },
-            { label: 'Streams', href: `${basePath}/academics/streams`, icon: Users },
-            { label: 'Stream Assignments', href: `${basePath}/academics/stream-assignments`, icon: UserCheck },
-            { label: 'Elective Approvals', href: `${basePath}/academics/electives`, icon: ShieldCheck },
-            { label: 'Houses', href: `${basePath}/academics/houses`, icon: Home },
-            { label: 'Curriculum', href: `${basePath}/academics/curriculum`, icon: BookOpen },
-            { label: 'Learning Outcomes', href: `${basePath}/academics/outcomes`, icon: Award },
-            { label: 'Curriculum Coverage', href: `${basePath}/academics/coverage`, icon: BarChart3 },
-            { label: 'Teacher Allocation', href: `${basePath}/academics/teacher-allocation`, icon: UsersRound },
-            { label: 'Assessment Rules', href: `${basePath}/academics/assessment-rules`, icon: ClipboardList },
-            { label: 'Grading Systems', href: `${basePath}/academics/grading`, icon: BarChart3 },
-            { label: 'Promotion Rules', href: `${basePath}/academics/promotion-rules`, icon: TrendingUp },
-            { label: 'Graduation Rules', href: `${basePath}/academics/graduation-rules`, icon: GraduationCap },
-            { label: 'Reports', href: `${basePath}/academics/reports`, icon: BarChart3 },
-          ],
-        },
-      ],
-    },
-    {
-      label: 'Examinations',
-      items: [],
-      subSections: [
-        {
-          label: 'Examinations',
-          icon: FlaskConical,
-          items: [
-            { label: 'Dashboard', href: `${basePath}/academics/examinations`, icon: LayoutDashboard, exact: true },
-            { label: 'Assessment Categories', href: `${basePath}/academics/examinations/categories`, icon: Layers },
-            { label: 'Examinations', href: `${basePath}/academics/examinations/list`, icon: FlaskConical },
-            { label: 'Timetable', href: `${basePath}/academics/examinations/timetable`, icon: Clock },
-            { label: 'Invigilation', href: `${basePath}/academics/examinations/invigilation`, icon: UsersRound },
-            { label: 'Gradebooks', href: `${basePath}/academics/examinations/gradebooks`, icon: BookOpen },
-            { label: 'Marks Entry', href: `${basePath}/academics/examinations/marks`, icon: Edit2 },
-            { label: 'Moderation', href: `${basePath}/academics/examinations/moderation`, icon: ClipboardList },
-            { label: 'Approval Workflow', href: `${basePath}/academics/examinations/approval`, icon: ShieldCheck },
-            { label: 'Result Publication', href: `${basePath}/academics/examinations/publish`, icon: FileText },
-            { label: 'Report Cards', href: `${basePath}/academics/examinations/report-cards`, icon: Award },
-            { label: 'GPA', href: `${basePath}/academics/examinations/gpa`, icon: BarChart3 },
-            { label: 'Rankings', href: `${basePath}/academics/examinations/rankings`, icon: TrendingUp },
-            { label: 'Promotion', href: `${basePath}/academics/examinations/promotion`, icon: TrendingUp },
-            { label: 'Transcripts', href: `${basePath}/academics/examinations/transcripts`, icon: FileText },
-            { label: 'Analytics', href: `${basePath}/academics/examinations/analytics`, icon: BarChart3 },
-            { label: 'Reports', href: `${basePath}/academics/examinations/reports`, icon: BarChart3 },
-          ],
-        },
-      ],
-    },
-    {
-      label: 'Academic Operations',
-      items: [],
-      subSections: [
-        {
-          label: 'Academic Operations',
-          icon: ShieldCheck,
-          items: [
-            { label: 'Timetable', href: `${basePath}/academics/timetable`, icon: Clock },
-            { label: 'Attendance', href: `${basePath}/attendance`, icon: CalendarCheck },
-            { label: 'LMS', href: `${basePath}/academics/lms`, icon: LayoutGrid },
-          ],
-        },
-      ],
-    },
-    {
-      label: 'Finance & HR',
-      items: [
-        { label: 'Bursary & Finance', href: `${basePath}/bursary`, icon: DollarSign },
-        { label: 'Human Resources', href: `${basePath}/hr`, icon: UserCog },
-      ],
-    },
-    {
-      label: 'Communication',
-      items: [],
-      subSections: [
-        {
-          label: 'Communication',
-          icon: MessageSquare,
-          items: [
-            { label: 'Dashboard', href: `${basePath}/communication`, icon: LayoutDashboard, exact: true },
-            { label: '💬 Direct Messaging', href: `${basePath}/communication/internal`, icon: MessageSquare },
-            { label: 'SMS', href: `${basePath}/communication/sms`, icon: Phone },
-            { label: 'Email', href: `${basePath}/communication/email`, icon: Mail },
-            { label: 'Push Notifications', href: `${basePath}/communication/push`, icon: Bell },
-            { label: 'Notice Board', href: `${basePath}/communication/notice-board`, icon: Layers },
-            { label: 'Broadcasts', href: `${basePath}/communication/broadcasts`, icon: Megaphone },
-            { label: 'Emergency Alerts', href: `${basePath}/communication/emergency`, icon: AlertTriangle },
-            { label: 'Scheduled Messages', href: `${basePath}/communication/scheduled`, icon: Clock },
-            { label: 'Templates', href: `${basePath}/communication/templates`, icon: FileText },
-            { label: 'Automation Rules', href: `${basePath}/communication/automation`, icon: ShieldCheck },
-            { label: 'Delivery Reports', href: `${basePath}/communication/delivery-reports`, icon: BarChart3 },
-            { label: 'Communication Logs', href: `${basePath}/communication/logs`, icon: ClipboardList },
-            { label: 'Settings', href: `${basePath}/communication/settings`, icon: Settings },
-          ],
-        },
-      ],
-    },
-    {
-      label: 'School Life',
-      items: [
-        { label: 'Library', href: `${basePath}/library`, icon: Library },
-        { label: 'Transport', href: `${basePath}/transport`, icon: Bus },
-        { label: 'Hostel', href: `${basePath}/hostel`, icon: Home },
-        { label: 'Health Center', href: `${basePath}/health`, icon: Stethoscope },
-        { label: 'Welfare & Discipline', href: `${basePath}/welfare`, icon: Scale },
-        { label: 'Events', href: `${basePath}/events`, icon: Trophy },
-      ],
-    },
-    {
-      label: 'Campus Security',
-      items: [],
-      subSections: [
-        {
-          label: 'Campus Security',
-          icon: ShieldCheck,
-          items: [
-            { label: 'Security Dashboard', href: `${basePath}/security`, icon: LayoutDashboard, exact: true },
-            { label: 'Check-In Kiosk', href: `${basePath}/security/checkin`, icon: Clock },
-            { label: 'Gate Scanner', href: `${basePath}/security?tab=scanner`, icon: Shield },
-            { label: 'Missing & Flagged IDs', href: `${basePath}/security?tab=incidents`, icon: AlertTriangle },
-            { label: 'Access Logs', href: `${basePath}/security?tab=logs`, icon: ClipboardList },
-          ],
-        },
-      ],
-    },
-    {
-      label: 'Resources',
-      items: [
-        { label: 'Resource Management', href: `${basePath}/resources`, icon: Landmark },
-        { label: 'Inventory Management', href: `${basePath}/inventory`, icon: Package },
-        { label: 'Reports & Analytics', href: `${basePath}/reports`, icon: TrendingUp },
-        { label: 'Approvals', href: `${basePath}/approvals`, icon: ClipboardList, badge: '5' },
-      ],
-    },
-    {
-      label: 'Website CMS',
-      items: [],
-      subSections: [
-        {
-          label: 'Website CMS',
-          icon: Globe,
-          items: [
-            { label: 'Pages', href: `${basePath}/website`, icon: FileText, exact: true },
-            { label: 'Media Library', href: `${basePath}/website?tab=media`, icon: ImageIcon },
-            { label: 'News & Events Manager', href: `${basePath}/website?tab=news-manager`, icon: Newspaper },
-            { label: 'Admissions Portal', href: `${basePath}/website?tab=admissions-portal`, icon: UserPlus },
-            { label: 'Navigation & Menus', href: `${basePath}/website?tab=navigation`, icon: LayoutGrid },
-            { label: 'SEO & Analytics', href: `${basePath}/website?tab=seo`, icon: TrendingUp },
-            { label: 'System Settings', href: `${basePath}/website?tab=settings`, icon: Settings },
-          ],
-        },
-      ],
-    },
-    {
-      label: 'Administration',
-      items: [
-        { label: 'Users & Roles', href: `${basePath}/users-roles`, icon: UsersRound },
-        { label: 'Integrations', href: `${basePath}/integrations`, icon: Plug },
-        { label: 'Audit Logs', href: `${basePath}/audit-logs`, icon: ShieldCheck },
-        { label: 'AI Assistant', href: `${basePath}/ai-assistant`, icon: Brain },
-        { label: 'Settings', href: `${basePath}/settings`, icon: Settings },
-      ],
-    },
-    {
-      label: 'Support',
-      items: [
-        { label: 'Help & Support', href: `${basePath}/help`, icon: HelpCircle },
-      ],
-    },
-  ];
+  // Full searchable index covering both primary items and deeper module sub-pages
+  const searchableRoutes: NavItem[] = useMemo(
+    () => [
+      // Core nav items
+      ...navSections.flatMap((section) => [
+        ...section.items.map((item) => ({ ...item, category: section.label })),
+        ...(section.subSections?.flatMap((sub) =>
+          sub.items.map((item) => ({ ...item, category: sub.label })),
+        ) ?? []),
+      ]),
+      // Deep module sub-routes for instant 1-click access via Quick Filter
+      { label: 'Emergency Contacts', href: `${basePath}/parents/emergency`, icon: Heart, category: 'Parents' },
+      { label: 'Family Groups', href: `${basePath}/parents/families`, icon: UsersRound, category: 'Parents' },
+      { label: 'Student Relationships', href: `${basePath}/parents/relationships`, icon: Layers, category: 'Parents' },
+      { label: 'Parent Communication', href: `${basePath}/parents/communication`, icon: MessageSquare, category: 'Parents' },
+      { label: 'Parent Documents', href: `${basePath}/parents/documents`, icon: FileText, category: 'Parents' },
+      { label: 'Parent Bulk Operations', href: `${basePath}/parents/bulk`, icon: LayoutGrid, category: 'Parents' },
+      { label: 'Teacher Portal', href: `${basePath}/teachers/portal`, icon: LayoutDashboard, category: 'Staff' },
+      { label: 'Recruitment', href: `${basePath}/staff/recruitment`, icon: Briefcase, category: 'Staff' },
+      { label: 'Staff Applicants', href: `${basePath}/staff/applicants`, icon: UserPlus, category: 'Staff' },
+      { label: 'Employees Directory', href: `${basePath}/staff/employees`, icon: Users, category: 'Staff' },
+      { label: 'Non-Teaching Staff', href: `${basePath}/staff/non-teaching`, icon: Shield, category: 'Staff' },
+      { label: 'Staff Positions', href: `${basePath}/staff/positions`, icon: BookOpen, category: 'Staff' },
+      { label: 'Staff Leave', href: `${basePath}/staff/leave`, icon: Clock, category: 'Staff' },
+      { label: 'Staff Performance', href: `${basePath}/staff/performance`, icon: BarChart3, category: 'Staff' },
+      { label: 'Payroll', href: `${basePath}/staff/payroll`, icon: DollarSign, category: 'Staff' },
+      { label: 'Contracts & Training', href: `${basePath}/staff/contracts`, icon: ClipboardList, category: 'Staff' },
+      { label: 'Class Allocation', href: `${basePath}/students/allocation`, icon: Layers, category: 'Students' },
+      { label: 'Student Transfers', href: `${basePath}/students/transfers`, icon: Bus, category: 'Students' },
+      { label: 'Graduation', href: `${basePath}/students/graduation`, icon: GraduationCap, category: 'Students' },
+      { label: 'Alumni', href: `${basePath}/students/alumni`, icon: UsersRound, category: 'Students' },
+      { label: 'Academic Years', href: `${basePath}/academics/years`, icon: Calendar, category: 'Academics' },
+      { label: 'Academic Terms', href: `${basePath}/academics/terms`, icon: Clock, category: 'Academics' },
+      { label: 'Subjects', href: `${basePath}/academics/subjects`, icon: BookMarked, category: 'Academics' },
+      { label: 'Subject Groups', href: `${basePath}/academics/subject-groups`, icon: LayoutGrid, category: 'Academics' },
+      { label: 'Subject Offerings', href: `${basePath}/academics/offerings`, icon: ClipboardList, category: 'Academics' },
+      { label: 'Streams & Assignments', href: `${basePath}/academics/streams`, icon: Users, category: 'Academics' },
+      { label: 'Elective Approvals', href: `${basePath}/academics/electives`, icon: ShieldCheck, category: 'Academics' },
+      { label: 'Houses', href: `${basePath}/academics/houses`, icon: Home, category: 'Academics' },
+      { label: 'Learning Outcomes', href: `${basePath}/academics/outcomes`, icon: Award, category: 'Academics' },
+      { label: 'Curriculum Coverage', href: `${basePath}/academics/coverage`, icon: BarChart3, category: 'Academics' },
+      { label: 'Teacher Allocation', href: `${basePath}/academics/teacher-allocation`, icon: UsersRound, category: 'Academics' },
+      { label: 'Assessment Rules', href: `${basePath}/academics/assessment-rules`, icon: ClipboardList, category: 'Academics' },
+      { label: 'Grading Systems', href: `${basePath}/academics/grading`, icon: BarChart3, category: 'Academics' },
+      { label: 'Promotion Rules', href: `${basePath}/academics/promotion-rules`, icon: TrendingUp, category: 'Academics' },
+      { label: 'Graduation Rules', href: `${basePath}/academics/graduation-rules`, icon: GraduationCap, category: 'Academics' },
+      { label: 'Assessment Categories', href: `${basePath}/academics/examinations/categories`, icon: Layers, category: 'Examinations' },
+      { label: 'Examinations List', href: `${basePath}/academics/examinations/list`, icon: FlaskConical, category: 'Examinations' },
+      { label: 'Invigilation', href: `${basePath}/academics/examinations/invigilation`, icon: UsersRound, category: 'Examinations' },
+      { label: 'Gradebooks', href: `${basePath}/academics/examinations/gradebooks`, icon: BookOpen, category: 'Examinations' },
+      { label: 'Moderation', href: `${basePath}/academics/examinations/moderation`, icon: ClipboardList, category: 'Examinations' },
+      { label: 'Exam Approval Workflow', href: `${basePath}/academics/examinations/approval`, icon: ShieldCheck, category: 'Examinations' },
+      { label: 'Result Publication', href: `${basePath}/academics/examinations/publish`, icon: FileText, category: 'Examinations' },
+      { label: 'GPA & Rankings', href: `${basePath}/academics/examinations/gpa`, icon: BarChart3, category: 'Examinations' },
+      { label: 'Transcripts', href: `${basePath}/academics/examinations/transcripts`, icon: FileText, category: 'Examinations' },
+      { label: 'SMS', href: `${basePath}/communication/sms`, icon: Phone, category: 'Communication' },
+      { label: 'Email', href: `${basePath}/communication/email`, icon: Mail, category: 'Communication' },
+      { label: 'Push Notifications', href: `${basePath}/communication/push`, icon: Bell, category: 'Communication' },
+      { label: 'Notice Board', href: `${basePath}/communication/notice-board`, icon: Layers, category: 'Communication' },
+      { label: 'Emergency Alerts', href: `${basePath}/communication/emergency`, icon: AlertTriangle, category: 'Communication' },
+      { label: 'Message Templates', href: `${basePath}/communication/templates`, icon: FileText, category: 'Communication' },
+      { label: 'Check-In Kiosk', href: `${basePath}/security/checkin`, icon: Clock, category: 'Security' },
+      { label: 'Gate Scanner', href: `${basePath}/security?tab=scanner`, icon: Shield, category: 'Security' },
+      { label: 'Access Logs', href: `${basePath}/security?tab=logs`, icon: ClipboardList, category: 'Security' },
+      { label: 'Inventory Management', href: `${basePath}/inventory`, icon: Package, category: 'Campus' },
+      { label: 'Media Library', href: `${basePath}/website?tab=media`, icon: ImageIcon, category: 'Website' },
+      { label: 'News & Events Manager', href: `${basePath}/website?tab=news-manager`, icon: Newspaper, category: 'Website' },
+      { label: 'SEO & Analytics', href: `${basePath}/website?tab=seo`, icon: TrendingUp, category: 'Website' },
+    ],
+    [navSections],
+  );
+
+  const normalizedPath = pathname.startsWith(`/${tenantSlug}`)
+    ? pathname.slice(`/${tenantSlug}`.length) || '/'
+    : pathname;
 
   const currentTab = searchParams.get('tab');
   const isActive = (href: string, exact = false) => {
     const [hrefPath, hrefQuery] = href.split('?');
     const pathMatch = exact
-      ? pathname === hrefPath
-      : pathname === hrefPath || pathname.startsWith(hrefPath + '/');
+      ? normalizedPath === hrefPath
+      : normalizedPath === hrefPath || normalizedPath.startsWith(hrefPath + '/');
     if (!pathMatch) return false;
     if (hrefQuery) {
       const targetTab = new URLSearchParams(hrefQuery).get('tab');
       return targetTab ? currentTab === targetTab : true;
     }
-    if (hrefPath === `${basePath}/website` || hrefPath === `/${tenantSlug}${basePath}/website`) {
-      return !currentTab || currentTab === 'overview' || currentTab === 'pages';
-    }
-    if (hrefPath === `${basePath}/security` || hrefPath === `/${tenantSlug}${basePath}/security`) {
-      return !currentTab || currentTab === 'overview';
-    }
     return true;
   };
+
+  const isSubSectionActive = (sub: NavSubSection) => {
+    if (sub.excludePrefixes?.some((ex) => normalizedPath === ex || normalizedPath.startsWith(ex + '/'))) {
+      return false;
+    }
+    if (sub.matchPrefixes?.some((p) => normalizedPath === p || normalizedPath.startsWith(p + '/'))) {
+      return true;
+    }
+    return sub.items.some((item) => isActive(item.href, item.exact));
+  };
+
+  function toggleSubMenu(key: string, currentlyOpen: boolean) {
+    setManualToggles((prev) => ({ ...prev, [key]: !currentlyOpen }));
+  }
+
+  const trimmedQuery = searchQuery.trim().toLowerCase();
+  const filteredSearchResults = useMemo(() => {
+    if (!trimmedQuery) return [];
+    const seen = new Set<string>();
+    return searchableRoutes.filter((item) => {
+      const matches =
+        item.label.toLowerCase().includes(trimmedQuery) ||
+        (item.category?.toLowerCase().includes(trimmedQuery) ?? false);
+      if (!matches || seen.has(item.href)) return false;
+      seen.add(item.href);
+      return true;
+    });
+  }, [trimmedQuery, searchableRoutes]);
 
   const accentStyle = primaryColor
     ? ({ '--tenant-accent': primaryColor } as React.CSSProperties)
     : {};
 
-  const renderNavItem = (item: NavItem) => {
-    const isPathMode = pathname.startsWith(`/${tenantSlug}`);
-    const targetHref = isPathMode ? `/${tenantSlug}${item.href}` : item.href;
-    const active = isActive(item.href, item.exact) || isActive(targetHref, item.exact);
+  const resolveHref = (href: string) =>
+    pathname.startsWith(`/${tenantSlug}`) ? `/${tenantSlug}${href}` : href;
+
+  const renderNavItem = (item: NavItem, showCategory = false) => {
+    const targetHref = resolveHref(item.href);
+    const active = isActive(item.href, item.exact);
     return (
       <Link
-        key={item.href}
+        key={`${item.href}-${item.label}`}
         href={targetHref}
+        onClick={() => {
+          if (trimmedQuery) setSearchQuery('');
+        }}
         title={isCollapsed ? item.label : undefined}
         className={cn(
-          'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 group relative',
+          'flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-150 group relative',
           active
             ? 'bg-[hsl(var(--accent)/0.12)] text-[hsl(var(--accent))]'
-            : 'text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))]'
+            : 'text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))]',
         )}
       >
         <item.icon
           className={cn(
-            'w-[18px] h-[18px] flex-shrink-0 transition-colors',
+            'w-[17px] h-[17px] flex-shrink-0 transition-colors',
             active
               ? 'text-[hsl(var(--accent))]'
-              : 'text-[hsl(var(--text-tertiary))] group-hover:text-[hsl(var(--text-secondary))]'
+              : 'text-[hsl(var(--text-tertiary))] group-hover:text-[hsl(var(--text-secondary))]',
           )}
         />
         {!isCollapsed && (
           <>
             <span className="truncate flex-1">{item.label}</span>
-            {item.badge && (
-              <span className="ml-auto flex-shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-[hsl(var(--accent))] text-white">
+            {showCategory && item.category && (
+              <span className="text-[10px] text-[hsl(var(--text-tertiary))] shrink-0">
+                {item.category}
+              </span>
+            )}
+            {item.badge !== undefined && (
+              <span className="ml-auto flex-shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-[hsl(var(--accent))] text-white tabular-nums">
                 {item.badge}
               </span>
             )}
-            {active && !item.badge && (
+            {active && item.badge === undefined && !showCategory && (
               <div className="ml-auto w-1.5 h-1.5 rounded-full bg-[hsl(var(--accent))]" />
             )}
           </>
         )}
-        {/* Tooltip when collapsed */}
         {isCollapsed && (
           <span className="pointer-events-none absolute left-full ml-3 hidden group-hover:flex items-center px-2.5 py-1.5 rounded-lg bg-[hsl(var(--bg-elevated))] border border-[hsl(var(--border))] text-xs font-medium text-[hsl(var(--text-primary))] whitespace-nowrap shadow-lg z-50">
             {item.label}
@@ -474,105 +508,141 @@ export function TenantSidebar({ tenantSlug, tenantName, primaryColor }: TenantSi
                 {tenantName}
               </h2>
               <p className="text-[10px] text-[hsl(var(--text-tertiary))] font-medium uppercase tracking-wider">
-                School Portal
+                School Admin
               </p>
             </div>
           )}
         </div>
-        {/* Mobile close button */}
         <button
           onClick={closeMobile}
-          className="lg:hidden ml-auto p-1 rounded-lg hover:bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-tertiary))] flex-shrink-0"
+          aria-label="Close navigation"
+          className="lg:hidden ml-auto p-1.5 rounded-lg hover:bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-tertiary))] flex-shrink-0"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
+      {/* Quick Filter */}
+      {!isCollapsed && (
+        <div className="px-3 pt-3 pb-1 flex-shrink-0">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-[hsl(var(--text-tertiary))] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Jump to page or setting..."
+              aria-label="Filter navigation menus"
+              className="w-full h-8 pl-8 pr-7 rounded-lg bg-[hsl(var(--bg-tertiary)/0.7)] border border-[hsl(var(--border))] text-xs text-[hsl(var(--text-primary))] placeholder:text-[hsl(var(--text-tertiary))] focus:outline-none focus:border-[hsl(var(--accent))] transition-colors"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear filter"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-primary))]"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Navigation */}
-      <nav className="flex-1 py-3 px-2.5 overflow-y-auto space-y-1 scrollbar-thin">
-        {navSections.map((section) => {
-          // Sections with subSections (collapsible groups)
-          if (section.subSections && section.subSections.length > 0) {
-            return (
-              <div key={section.label} className="mb-1">
-                {!isCollapsed && (
-                  <p className="px-3 mb-1.5 mt-3 text-[10px] font-semibold text-[hsl(var(--text-tertiary))] uppercase tracking-widest">
-                    {section.label}
-                  </p>
-                )}
-                {section.subSections.map((sub) => {
-                  const isOpen = openSubMenus[sub.label] ?? false;
-                  const hasActive = sub.items.some((i) => isActive(i.href, i.exact));
-
-                  return (
-                    <div key={sub.label}>
-                      <button
-                        onClick={() => !isCollapsed && toggleSubMenu(sub.label)}
-                        title={isCollapsed ? sub.label : undefined}
-                        className={cn(
-                          'w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 group relative',
-                          hasActive
-                            ? 'text-[hsl(var(--accent))]'
-                            : 'text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))]'
-                        )}
-                      >
-                        <sub.icon
-                          className={cn(
-                            'w-[18px] h-[18px] flex-shrink-0',
-                            hasActive
-                              ? 'text-[hsl(var(--accent))]'
-                              : 'text-[hsl(var(--text-tertiary))] group-hover:text-[hsl(var(--text-secondary))]'
-                          )}
-                        />
-                        {!isCollapsed && (
-                          <>
-                            <span className="flex-1 text-left truncate">{sub.label}</span>
-                            <ChevronDown
-                              className={cn(
-                                'w-3.5 h-3.5 transition-transform duration-200 text-[hsl(var(--text-tertiary))]',
-                                isOpen && 'rotate-180'
-                              )}
-                            />
-                          </>
-                        )}
-                        {isCollapsed && (
-                          <span className="pointer-events-none absolute left-full ml-3 hidden group-hover:flex items-center px-2.5 py-1.5 rounded-lg bg-[hsl(var(--bg-elevated))] border border-[hsl(var(--border))] text-xs font-medium text-[hsl(var(--text-primary))] whitespace-nowrap shadow-lg z-50">
-                            {sub.label}
-                          </span>
-                        )}
-                      </button>
-                      {(isOpen || isCollapsed) && (
-                        <div
-                          className={cn(
-                            'space-y-0.5',
-                            !isCollapsed && 'pl-4 mt-0.5 border-l border-[hsl(var(--border)/0.6)] ml-4'
-                          )}
-                        >
-                          {sub.items.map((item) => renderNavItem(item))}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            );
-          }
-
-          // Regular sections
-          return (
-            <div key={section.label} className="mb-1">
-              {!isCollapsed && section.items.length > 0 && (
-                <p className="px-3 mb-1.5 mt-3 text-[10px] font-semibold text-[hsl(var(--text-tertiary))] uppercase tracking-widest">
+      <nav className="flex-1 py-2.5 px-2.5 overflow-y-auto space-y-2 scrollbar-thin">
+        {trimmedQuery && !isCollapsed ? (
+          <div className="space-y-0.5">
+            <p className="px-3 mb-1.5 mt-1 text-[10px] font-semibold text-[hsl(var(--text-tertiary))] uppercase tracking-widest">
+              Matching Menus ({filteredSearchResults.length})
+            </p>
+            {filteredSearchResults.length === 0 ? (
+              <p className="px-3 py-6 text-xs text-center text-[hsl(var(--text-tertiary))]">
+                No menu matches &ldquo;{searchQuery}&rdquo;.
+              </p>
+            ) : (
+              filteredSearchResults.map((item) => renderNavItem(item, true))
+            )}
+          </div>
+        ) : (
+          navSections.map((section) => (
+            <div key={section.label} className="space-y-0.5">
+              {!isCollapsed && (
+                <p className="px-3 mb-1 mt-2.5 text-[10px] font-semibold text-[hsl(var(--text-tertiary))] uppercase tracking-widest">
                   {section.label}
                 </p>
               )}
-              {isCollapsed && section.items.length > 0 && (
-                <div className="my-2 mx-3 border-t border-[hsl(var(--border)/0.4)]" />
+              {isCollapsed && <div className="my-2 mx-3 border-t border-[hsl(var(--border)/0.4)]" />}
+
+              {section.subSections?.map((sub) => {
+                const hasActive = isSubSectionActive(sub);
+                const isOpen = manualToggles[sub.key] ?? hasActive;
+
+                if (isCollapsed) {
+                  return (
+                    <Link
+                      key={sub.key}
+                      href={resolveHref(sub.defaultHref)}
+                      title={sub.label}
+                      className={cn(
+                        'flex items-center justify-center p-2.5 rounded-lg transition-all duration-150 group relative',
+                        hasActive
+                          ? 'bg-[hsl(var(--accent)/0.12)] text-[hsl(var(--accent))]'
+                          : 'text-[hsl(var(--text-tertiary))] hover:text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))]',
+                      )}
+                    >
+                      <sub.icon className="w-[18px] h-[18px]" />
+                      <span className="pointer-events-none absolute left-full ml-3 hidden group-hover:flex items-center px-2.5 py-1.5 rounded-lg bg-[hsl(var(--bg-elevated))] border border-[hsl(var(--border))] text-xs font-medium text-[hsl(var(--text-primary))] whitespace-nowrap shadow-lg z-50">
+                        {sub.label}
+                      </span>
+                    </Link>
+                  );
+                }
+
+                return (
+                  <div key={sub.key}>
+                    <button
+                      type="button"
+                      onClick={() => toggleSubMenu(sub.key, isOpen)}
+                      aria-expanded={isOpen}
+                      className={cn(
+                        'w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-150 group',
+                        hasActive
+                          ? 'text-[hsl(var(--accent))] bg-[hsl(var(--accent)/0.06)]'
+                          : 'text-[hsl(var(--text-secondary))] hover:text-[hsl(var(--text-primary))] hover:bg-[hsl(var(--bg-tertiary))]',
+                      )}
+                    >
+                      <sub.icon
+                        className={cn(
+                          'w-[17px] h-[17px] flex-shrink-0',
+                          hasActive
+                            ? 'text-[hsl(var(--accent))]'
+                            : 'text-[hsl(var(--text-tertiary))] group-hover:text-[hsl(var(--text-secondary))]',
+                        )}
+                      />
+                      <span className="flex-1 text-left truncate">{sub.label}</span>
+                      <ChevronDown
+                        className={cn(
+                          'w-3.5 h-3.5 transition-transform duration-200 text-[hsl(var(--text-tertiary))]',
+                          isOpen && 'rotate-180',
+                        )}
+                      />
+                    </button>
+                    {isOpen && (
+                      <div className="space-y-0.5 pl-3.5 mt-0.5 border-l border-[hsl(var(--border)/0.6)] ml-4">
+                        {sub.items.map((item) => renderNavItem(item))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {section.items.length > 0 && (
+                <div className="space-y-0.5">{section.items.map((item) => renderNavItem(item))}</div>
               )}
-              <div className="space-y-0.5">{section.items.map((item) => renderNavItem(item))}</div>
             </div>
-          );
-        })}
+          ))
+        )}
       </nav>
 
       {/* Collapse Toggle (desktop only) */}
@@ -608,7 +678,7 @@ export function TenantSidebar({ tenantSlug, tenantName, primaryColor }: TenantSi
       <aside
         className={cn(
           'fixed left-0 top-0 bottom-0 z-40 hidden lg:flex flex-col border-r border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] transition-all duration-300 ease-in-out',
-          isCollapsed ? 'w-[68px]' : 'w-[260px]'
+          isCollapsed ? 'w-[68px]' : 'w-[260px]',
         )}
       >
         {sidebarContent}
@@ -618,7 +688,7 @@ export function TenantSidebar({ tenantSlug, tenantName, primaryColor }: TenantSi
       <aside
         className={cn(
           'fixed left-0 top-0 bottom-0 z-50 flex flex-col w-[280px] border-r border-[hsl(var(--border))] bg-[hsl(var(--bg-secondary))] transition-transform duration-300 ease-in-out lg:hidden',
-          isMobileOpen ? 'translate-x-0' : '-translate-x-full'
+          isMobileOpen ? 'translate-x-0' : '-translate-x-full',
         )}
       >
         {sidebarContent}

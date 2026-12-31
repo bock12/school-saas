@@ -17,69 +17,84 @@ import {
   DollarSign,
   AlertTriangle,
   Trophy,
-  Bell,
   Zap,
   Brain,
-  FileText,
-  Megaphone,
   CalendarDays,
   Activity,
   TrendingUp,
-  CheckCircle2,
+  History,
   MessageSquare,
+  FileCheck2,
 } from 'lucide-react';
 import Link from 'next/link';
-import { createClient } from '@/lib/supabase/server';
+import { requireSchoolAdmin } from '@/lib/auth/guards';
 import { tenantPath } from '@/lib/tenant-url';
+import {
+  getSchoolAdminDashboardData,
+  type DashboardActivityItem,
+} from '@/lib/actions/admin-dashboard';
 import { DashboardCharts } from './_components/dashboard-charts';
 import { OrgDashboard } from './_components/org-dashboard';
 
-// ── Demo data for charts and feeds ───────────────────────────────
-const attendanceData = [
-  { day: 'Mon', rate: 94 },
-  { day: 'Tue', rate: 91 },
-  { day: 'Wed', rate: 96 },
-  { day: 'Thu', rate: 88 },
-  { day: 'Fri', rate: 93 },
-  { day: 'Sat', rate: 0 },
-  { day: 'Sun', rate: 0 },
-];
+export const dynamic = 'force-dynamic';
 
-const feeData = [
-  { month: 'Jan', collected: 45000, pending: 12000 },
-  { month: 'Feb', collected: 52000, pending: 8000 },
-  { month: 'Mar', collected: 48000, pending: 15000 },
-  { month: 'Apr', collected: 61000, pending: 6000 },
-  { month: 'May', collected: 55000, pending: 10000 },
-  { month: 'Jun', collected: 63000, pending: 4000 },
-];
+function formatCurrency(amount: number, currency: string): string {
+  try {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency,
+      maximumFractionDigits: 0,
+    }).format(amount);
+  } catch {
+    return `$${Math.round(amount).toLocaleString()}`;
+  }
+}
 
-const upcomingEvents = [
-  { id: '1', title: 'Mid-Term Exams Begin', date: 'Jul 7, 2026', type: 'exam' },
-  { id: '2', title: 'Parent-Teacher Meeting', date: 'Jul 10, 2026', type: 'meeting' },
-  { id: '3', title: 'Sports Day', date: 'Jul 17, 2026', type: 'event' },
-  { id: '4', title: 'Term 2 Report Cards', date: 'Jul 25, 2026', type: 'report' },
-  { id: '5', title: 'Staff Training Day', date: 'Jul 28, 2026', type: 'training' },
-];
+function formatRelativeTime(isoDate: string): string {
+  const ts = Date.parse(isoDate);
+  if (Number.isNaN(ts)) return 'Recent';
+  const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60000));
+  if (diffMin < 1) return 'Just now';
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return `${diffHours}h ago`;
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays < 7) return `${diffDays}d ago`;
+  return new Date(ts).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
 
-const recentActivities = [
-  { id: '1', icon: UserPlus, text: 'New student admission: Amara Johnson (Grade 9)', time: '5 min ago', color: 'text-emerald-400', bg: 'bg-emerald-500/10' },
-  { id: '2', icon: DollarSign, text: 'Fee payment received from David Okafor — $850', time: '23 min ago', color: 'text-blue-400', bg: 'bg-blue-500/10' },
-  { id: '3', icon: ClipboardList, text: 'Leave request submitted by Mr. James Mwangi', time: '1 hr ago', color: 'text-amber-400', bg: 'bg-amber-500/10' },
-  { id: '4', icon: CheckCircle2, text: 'Grade 10A attendance marked — 93% present', time: '2 hrs ago', color: 'text-purple-400', bg: 'bg-purple-500/10' },
-  { id: '5', icon: Bell, text: 'Announcement sent to all parents re: Sports Day', time: '3 hrs ago', color: 'text-pink-400', bg: 'bg-pink-500/10' },
-];
+function formatEventDateRange(startIso: string, endIso: string): string {
+  const start = new Date(`${startIso.slice(0, 10)}T00:00:00Z`);
+  const end = new Date(`${endIso.slice(0, 10)}T00:00:00Z`);
+  if (Number.isNaN(start.getTime())) return startIso;
+  const startLabel = start.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+  if (Number.isNaN(end.getTime()) || startIso.slice(0, 10) === endIso.slice(0, 10)) {
+    return startLabel;
+  }
+  const endLabel = end.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  });
+  return `${startLabel} – ${endLabel}`;
+}
 
 const quickActions = [
-  { label: 'Admit Student', href: '/admissions', icon: UserPlus, color: 'emerald' },
-  { label: 'Register Staff', href: '/staff', icon: UsersRound, color: 'blue' },
-  { label: 'Record Payment', href: '/finance', icon: DollarSign, color: 'amber' },
-  { label: 'Send Announcement', href: '/communication', icon: Megaphone, color: 'purple' },
-  { label: 'Generate Report', href: '/reports', icon: FileText, color: 'teal' },
-  { label: 'Mark Attendance', href: '/attendance', icon: CalendarCheck, color: 'green' },
-  { label: 'Approve Requests', href: '/approvals', icon: ClipboardList, color: 'orange' },
-  { label: 'Schedule Event', href: '/events', icon: CalendarDays, color: 'pink' },
-  { label: 'AI Assistant', href: '/ai-assistant', icon: Brain, color: 'indigo' },
+  { label: 'Direct Admission', href: '/students/admissions', icon: UserPlus, color: 'emerald' },
+  { label: 'Applications', href: '/students/applications', icon: FileCheck2, color: 'indigo' },
+  { label: 'Staff Directory', href: '/staff', icon: UsersRound, color: 'blue' },
+  { label: 'Bursary & Fees', href: '/bursary', icon: DollarSign, color: 'amber' },
+  { label: 'Attendance', href: '/attendance', icon: CalendarCheck, color: 'green' },
+  { label: 'Approvals', href: '/approvals', icon: ClipboardList, color: 'orange' },
+  { label: 'School Calendar', href: '/academics/calendar', icon: CalendarDays, color: 'pink' },
+  { label: 'Communication', href: '/communication', icon: MessageSquare, color: 'purple' },
+  { label: 'Audit Logs', href: '/audit-logs', icon: History, color: 'teal' },
+  { label: 'AI Assistant', href: '/ai-assistant', icon: Brain, color: 'accent' },
 ];
 
 const colorMap: Record<string, string> = {
@@ -95,309 +110,245 @@ const colorMap: Record<string, string> = {
   accent: 'bg-[hsl(var(--accent)/0.1)] hover:bg-[hsl(var(--accent)/0.2)] text-[hsl(var(--accent))]',
 };
 
+const eventTypeColors: Record<string, string> = {
+  exam: 'bg-red-500/15 text-red-400',
+  meeting: 'bg-blue-500/15 text-blue-400',
+  event: 'bg-emerald-500/15 text-emerald-400',
+  holiday: 'bg-amber-500/15 text-amber-400',
+  term: 'bg-purple-500/15 text-purple-400',
+  ceremony: 'bg-pink-500/15 text-pink-400',
+};
+
+const activityStyleMap: Record<
+  DashboardActivityItem['category'],
+  { icon: typeof Activity; color: string; bg: string }
+> = {
+  admission: { icon: UserPlus, color: 'text-emerald-400', bg: 'bg-emerald-500/10' },
+  finance: { icon: DollarSign, color: 'text-blue-400', bg: 'bg-blue-500/10' },
+  approval: { icon: ClipboardList, color: 'text-amber-400', bg: 'bg-amber-500/10' },
+  attendance: { icon: CalendarCheck, color: 'text-purple-400', bg: 'bg-purple-500/10' },
+  academic: { icon: BookOpen, color: 'text-indigo-400', bg: 'bg-indigo-500/10' },
+  system: { icon: Activity, color: 'text-zinc-300', bg: 'bg-zinc-500/15' },
+};
+
 export default async function SchoolDashboardPage({
   params,
 }: {
   params: Promise<{ tenant: string }>;
 }) {
-  const resolvedParams = await params;
-  const tenant = resolvedParams.tenant;
+  const { tenant } = await params;
+  const { school } = await requireSchoolAdmin(tenant);
   const basePath = tenantPath(tenant, '/admin');
 
-  let tenantData: { id: string; name: string | null; type: string | null } | null = null;
-  let studentCount = 0;
-  let teacherCount = 0;
-  let sectionCount = 0;
-  let feePayments: Array<{ amount: number | string | null }> = [];
-  let attendancePresentCount = 0;
-  let recentStudents: Array<{
-    id: string;
-    first_name: string | null;
-    last_name: string | null;
-    is_active: boolean | null;
-    admitted_at: string | null;
-  }> = [];
-  let dataLoadWarning = false;
-
-  let isOrgPortal = false;
-  let orgTenantId = '';
-
-  try {
-    const supabase = await createClient();
-
-    const { data: fetchedTenant, error: tenantError } = await supabase
-      .from('tenants')
-      .select('id, name, type')
-      .eq('slug', tenant)
-      .maybeSingle();
-
-    if (tenantError) {
-      console.warn('[SchoolDashboardPage] Tenant lookup error:', tenantError.message);
-      dataLoadWarning = true;
-    } else if (fetchedTenant) {
-      tenantData = fetchedTenant;
-    }
-
-    const tenantId = tenantData?.id;
-
-    if (tenantData?.type === 'organization' && tenantId) {
-      isOrgPortal = true;
-      orgTenantId = tenantId;
-    } else if (tenantId) {
-      const todayIso = new Date().toISOString().split('T')[0];
-      const [
-        studentsRes,
-        teachersRes,
-        sectionsRes,
-        feesRes,
-        attendanceRes,
-        recentStudentsRes,
-      ] = await Promise.allSettled([
-        supabase
-          .from('students')
-          .select('*', { count: 'exact', head: true })
-          .eq('tenant_id', tenantId)
-          .eq('is_active', true),
-        supabase
-          .from('teachers')
-          .select('*', { count: 'exact', head: true })
-          .eq('tenant_id', tenantId)
-          .eq('is_active', true),
-        supabase
-          .from('sections')
-          .select('*', { count: 'exact', head: true })
-          .eq('tenant_id', tenantId),
-        supabase.from('fee_payments').select('amount').eq('tenant_id', tenantId),
-        supabase
-          .from('attendance')
-          .select('*', { count: 'exact', head: true })
-          .eq('tenant_id', tenantId)
-          .eq('date', todayIso)
-          .eq('status', 'present'),
-        supabase
-          .from('students')
-          .select('id, first_name, last_name, is_active, admitted_at')
-          .eq('tenant_id', tenantId)
-          .order('admitted_at', { ascending: false })
-          .limit(5),
-      ]);
-
-      if (studentsRes.status === 'fulfilled' && !studentsRes.value.error) {
-        studentCount = studentsRes.value.count ?? 0;
-      } else {
-        dataLoadWarning = true;
-      }
-
-      if (teachersRes.status === 'fulfilled' && !teachersRes.value.error) {
-        teacherCount = teachersRes.value.count ?? 0;
-      } else {
-        dataLoadWarning = true;
-      }
-
-      if (sectionsRes.status === 'fulfilled' && !sectionsRes.value.error) {
-        sectionCount = sectionsRes.value.count ?? 0;
-      } else {
-        dataLoadWarning = true;
-      }
-
-      if (feesRes.status === 'fulfilled' && !feesRes.value.error) {
-        feePayments = feesRes.value.data ?? [];
-      } else {
-        dataLoadWarning = true;
-      }
-
-      if (attendanceRes.status === 'fulfilled' && !attendanceRes.value.error) {
-        attendancePresentCount = attendanceRes.value.count ?? 0;
-      } else {
-        dataLoadWarning = true;
-      }
-
-      if (recentStudentsRes.status === 'fulfilled' && !recentStudentsRes.value.error) {
-        recentStudents = recentStudentsRes.value.data ?? [];
-      } else {
-        dataLoadWarning = true;
-      }
-    }
-  } catch (err) {
-    console.warn(
-      '[SchoolDashboardPage] Failed to load dashboard data:',
-      err instanceof Error ? err.message : 'Unknown error'
-    );
-    dataLoadWarning = true;
-  }
-
-  // ── Branch: if this is an Organization portal, render Org Dashboard ──────
-  if (isOrgPortal && orgTenantId) {
+  if (school.type === 'organization') {
     return (
       <OrgDashboard
         tenant={tenant}
-        orgId={orgTenantId}
-        orgName={tenantData?.name ?? tenant}
+        orgId={school.id}
+        orgName={school.name ?? tenant}
       />
     );
   }
 
-  const totalFeesCollected = (feePayments || []).reduce(
-    (sum, p) => sum + Number(p.amount),
-    0
-  );
-  const formattedFees = new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    maximumFractionDigits: 0,
-  }).format(totalFeesCollected);
+  const snapshotRes = await getSchoolAdminDashboardData(tenant);
+  const dataLoadWarning = !snapshotRes.success || (snapshotRes.data?.warnings.length ?? 0) > 0;
+  const snapshot = snapshotRes.data;
 
-  const attendanceRate =
-    studentCount && studentCount > 0
-      ? Math.round(((attendancePresentCount || 0) / studentCount) * 100)
-      : 0;
-
-  // Demo values for KPIs not yet in DB
-  const demoKpis = {
-    parents: 312,
-    staffAttendance: 96,
-    pendingAdmissions: 17,
-    pendingApprovals: 5,
-    outstandingFees: 28400,
-    upcomingExams: 3,
-    eventsThisWeek: 2,
+  const kpis = snapshot?.kpis ?? {
+    activeStudents: 0,
+    totalStudents: 0,
+    activeTeachers: 0,
+    totalStaffHeadcount: 0,
+    activeParents: 0,
+    totalParents: 0,
+    studentAttendanceRate: 0,
+    studentPresentToday: 0,
+    studentMarkedToday: 0,
+    staffAttendanceRate: 0,
+    staffPresentToday: 0,
+    staffMarkedToday: 0,
+    activeSections: 0,
+    activeClasses: 0,
+    pendingApplications: 0,
+    totalApplications: 0,
+    pendingApprovals: 0,
+    urgentApprovals: 0,
+    feesCollected: 0,
+    paymentsCount: 0,
+    outstandingFees: 0,
+    openInvoicesCount: 0,
+    upcomingExams: 0,
+    upcomingExamSessions: 0,
+    eventsThisWeek: 0,
+    upcomingEventsTotal: 0,
   };
+
+  const currency = snapshot?.currency ?? 'USD';
+  const weeklyAttendance = snapshot?.weeklyAttendance ?? [];
+  const weeklyAttendanceAverage = snapshot?.weeklyAttendanceAverage ?? null;
+  const monthlyFees = snapshot?.monthlyFees ?? [];
+  const recentStudents = snapshot?.recentStudents ?? [];
+  const recentActivities = snapshot?.recentActivities ?? [];
+  const upcomingEvents = snapshot?.upcomingEvents ?? [];
+
+  const hasAttendanceData = weeklyAttendance.some((d) => d.marked > 0);
+  const hasFeeData = monthlyFees.some((m) => m.collected > 0 || m.pending > 0);
 
   const kpiCards = [
     {
       title: 'Total Students',
-      value: (studentCount || 0).toString(),
+      value: kpis.activeStudents.toLocaleString(),
       icon: Users,
-      trend: 4,
-      trendLabel: 'Active enrollments',
+      subtitle:
+        kpis.totalStudents > kpis.activeStudents
+          ? `${kpis.totalStudents.toLocaleString()} total records`
+          : 'Active enrollments',
       accentColor: 'hsl(250, 90%, 65%)',
+      href: `${basePath}/students`,
     },
     {
       title: 'Total Teachers',
-      value: (teacherCount || 0).toString(),
+      value: kpis.activeTeachers.toLocaleString(),
       icon: GraduationCap,
-      trend: 2,
-      trendLabel: 'Active staff',
+      subtitle:
+        kpis.totalStaffHeadcount > kpis.activeTeachers
+          ? `${kpis.totalStaffHeadcount.toLocaleString()} total active staff`
+          : 'Active faculty',
       accentColor: 'hsl(142, 71%, 45%)',
+      href: `${basePath}/staff/teachers`,
     },
     {
-      title: 'Total Parents',
-      value: demoKpis.parents.toString(),
+      title: 'Registered Parents',
+      value: kpis.activeParents.toLocaleString(),
       icon: UserCheck,
-      trend: 1,
-      trendLabel: 'Registered guardians',
+      subtitle:
+        kpis.totalParents > kpis.activeParents
+          ? `${kpis.totalParents.toLocaleString()} total contacts`
+          : 'Active guardians',
       accentColor: 'hsl(217, 91%, 60%)',
+      href: `${basePath}/parents`,
     },
     {
       title: 'Student Attendance',
-      value: `${attendanceRate}%`,
+      value: kpis.studentMarkedToday > 0 ? `${kpis.studentAttendanceRate}%` : '—',
       icon: CalendarCheck,
-      trend: attendanceRate > 90 ? 2 : -3,
-      trendLabel: `${attendancePresentCount || 0} present today`,
+      subtitle:
+        kpis.studentMarkedToday > 0
+          ? `${kpis.studentPresentToday}/${kpis.studentMarkedToday} present today`
+          : 'Not marked today',
+      statusTone:
+        kpis.studentMarkedToday > 0 && kpis.studentAttendanceRate < 80
+          ? ('warning' as const)
+          : ('neutral' as const),
       accentColor: 'hsl(38, 92%, 50%)',
+      href: `${basePath}/attendance`,
     },
     {
       title: 'Staff Attendance',
-      value: `${demoKpis.staffAttendance}%`,
+      value: kpis.staffMarkedToday > 0 ? `${kpis.staffAttendanceRate}%` : '—',
       icon: Activity,
-      trend: 1,
-      trendLabel: 'Staff present today',
+      subtitle:
+        kpis.staffMarkedToday > 0
+          ? `${kpis.staffPresentToday}/${kpis.staffMarkedToday} marked today`
+          : 'Not marked today',
       accentColor: 'hsl(168, 76%, 42%)',
+      href: `${basePath}/staff/attendance`,
     },
     {
-      title: 'Total Classes',
-      value: (sectionCount || 0).toString(),
+      title: 'Classes & Sections',
+      value: kpis.activeSections.toLocaleString(),
       icon: Layers,
-      trend: 0,
-      trendLabel: 'Active class sections',
+      subtitle: `${kpis.activeClasses.toLocaleString()} grade classes`,
       accentColor: 'hsl(280, 87%, 65%)',
+      href: `${basePath}/academics/classes`,
     },
     {
-      title: 'Pending Admissions',
-      value: demoKpis.pendingAdmissions.toString(),
+      title: 'Pending Applications',
+      value: kpis.pendingApplications.toLocaleString(),
       icon: UserPlus,
-      trend: 0,
-      trendLabel: 'Awaiting review',
+      subtitle: `${kpis.totalApplications.toLocaleString()} total applications`,
       accentColor: 'hsl(38, 92%, 50%)',
+      href: `${basePath}/students/applications`,
     },
     {
       title: 'Pending Approvals',
-      value: demoKpis.pendingApprovals.toString(),
+      value: kpis.pendingApprovals.toLocaleString(),
       icon: ClipboardList,
-      trend: 0,
-      trendLabel: 'Requires action',
+      subtitle:
+        kpis.urgentApprovals > 0
+          ? `${kpis.urgentApprovals} urgent priority`
+          : kpis.pendingApprovals === 0
+            ? 'All caught up'
+            : 'Awaiting review',
+      statusTone: kpis.urgentApprovals > 0 ? ('danger' as const) : ('neutral' as const),
       accentColor: 'hsl(0, 84%, 60%)',
+      href: `${basePath}/approvals`,
     },
     {
       title: 'Fees Collected',
-      value: formattedFees,
+      value: formatCurrency(kpis.feesCollected, currency),
       icon: Wallet,
-      trend: 12,
-      trendLabel: 'Total this term',
+      subtitle: `${kpis.paymentsCount.toLocaleString()} recorded payment${kpis.paymentsCount === 1 ? '' : 's'}`,
       accentColor: 'hsl(142, 71%, 45%)',
+      href: `${basePath}/bursary`,
     },
     {
       title: 'Outstanding Fees',
-      value: new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(demoKpis.outstandingFees),
+      value: formatCurrency(kpis.outstandingFees, currency),
       icon: DollarSign,
-      trend: -5,
-      trendLabel: 'Remaining balances',
+      subtitle: `${kpis.openInvoicesCount.toLocaleString()} open invoice${kpis.openInvoicesCount === 1 ? '' : 's'}`,
+      statusTone: kpis.outstandingFees > 0 ? ('warning' as const) : ('neutral' as const),
       accentColor: 'hsl(0, 84%, 60%)',
+      href: `${basePath}/bursary`,
     },
     {
       title: 'Upcoming Exams',
-      value: demoKpis.upcomingExams.toString(),
+      value: kpis.upcomingExams.toLocaleString(),
       icon: BarChart3,
-      trend: 0,
-      trendLabel: 'Next 30 days',
+      subtitle: `${kpis.upcomingExamSessions} active or upcoming session${kpis.upcomingExamSessions === 1 ? '' : 's'}`,
       accentColor: 'hsl(250, 90%, 65%)',
+      href: `${basePath}/academics/examinations`,
     },
     {
       title: 'Events This Week',
-      value: demoKpis.eventsThisWeek.toString(),
+      value: kpis.eventsThisWeek.toLocaleString(),
       icon: Trophy,
-      trend: 0,
-      trendLabel: 'Scheduled activities',
+      subtitle: `${kpis.upcomingEventsTotal} upcoming scheduled`,
       accentColor: 'hsl(168, 76%, 42%)',
+      href: `${basePath}/academics/calendar`,
     },
   ];
 
-  const typeColors: Record<string, string> = {
-    exam: 'bg-red-500/15 text-red-400',
-    meeting: 'bg-blue-500/15 text-blue-400',
-    event: 'bg-emerald-500/15 text-emerald-400',
-    report: 'bg-purple-500/15 text-purple-400',
-    training: 'bg-amber-500/15 text-amber-400',
-  };
-
   return (
-    <div className="space-y-6 max-w-[1600px]">
-      {/* ── Header ─────────────────────────────────────────────────── */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-[hsl(var(--text-primary))]">Dashboard</h1>
+    <div className="space-y-6 max-w-[1600px] min-w-0">
+      {/* Header */}
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-bold text-[hsl(var(--text-primary))] truncate">
+            Dashboard
+          </h1>
           <p className="text-sm text-[hsl(var(--text-secondary))] mt-1">
             Welcome back to{' '}
             <span className="font-medium text-[hsl(var(--text-primary))]">
-              {tenantData?.name || 'your school'}
+              {snapshot?.tenantName ?? school.name ?? tenant}
             </span>
-            ! Here&apos;s what&apos;s happening today.
+            . Here is your live school overview.
           </p>
         </div>
-        <div className="flex items-center gap-2 flex-shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <Link
             href={`${basePath}/reports`}
-            className="flex items-center gap-2 px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-sm font-medium text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] transition-all"
+            className="inline-flex items-center justify-center gap-2 px-4 min-h-[44px] sm:min-h-[40px] rounded-lg border border-[hsl(var(--border))] text-sm font-medium text-[hsl(var(--text-secondary))] hover:bg-[hsl(var(--bg-tertiary))] transition-all whitespace-nowrap"
           >
-            <TrendingUp className="w-4 h-4" />
-            <span className="hidden sm:inline">Reports</span>
+            <TrendingUp className="w-4 h-4 shrink-0" />
+            <span>Reports</span>
           </Link>
           <Link
-            href={`${basePath}/admissions`}
-            className="flex items-center gap-2 px-4 py-2 rounded-lg bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-sm font-medium hover:opacity-90 transition-opacity"
+            href={`${basePath}/students/admissions`}
+            className="inline-flex items-center justify-center gap-2 px-4 min-h-[44px] sm:min-h-[40px] rounded-lg bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-sm font-medium hover:opacity-90 transition-opacity whitespace-nowrap"
           >
-            <UserPlus className="w-4 h-4" />
-            <span className="hidden sm:inline">Admit Student</span>
+            <UserPlus className="w-4 h-4 shrink-0" />
+            <span>Admit Student</span>
           </Link>
         </div>
       </div>
@@ -408,11 +359,15 @@ export default async function SchoolDashboardPage({
           className="flex items-center gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-700 dark:text-amber-300"
         >
           <AlertTriangle className="w-4 h-4 shrink-0" />
-          <span>Some live school metrics could not be loaded right now. Showing available data.</span>
+          <span>
+            {snapshotRes.error
+              ? snapshotRes.error
+              : 'Some school metrics could not be loaded cleanly. Showing verified records.'}
+          </span>
         </div>
       )}
 
-      {/* ── KPI Grid — 2 cols mobile, 3 tablet, 4 desktop, 6 xl ─── */}
+      {/* KPI Grid — 2 cols mobile, 3 tablet, 4 desktop, 6 xl */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3">
         {kpiCards.map((card, i) => (
           <StatCard
@@ -420,198 +375,268 @@ export default async function SchoolDashboardPage({
             title={card.title}
             value={card.value}
             icon={card.icon}
-            trend={card.trend}
-            trendLabel={card.trendLabel}
+            subtitle={card.subtitle}
+            statusTone={card.statusTone}
             accentColor={card.accentColor}
-            delay={i * 40}
+            href={card.href}
+            delay={i * 30}
           />
         ))}
       </div>
 
-      {/* ── Charts Row ──────────────────────────────────────────────── */}
+      {/* Charts Row */}
       <DashboardCharts
-        attendanceData={attendanceData}
-        feeData={feeData}
+        attendanceData={weeklyAttendance}
+        weeklyAverage={weeklyAttendanceAverage}
+        hasAttendanceData={hasAttendanceData}
+        feeData={monthlyFees}
+        hasFeeData={hasFeeData}
+        currency={currency}
         basePath={basePath}
       />
 
-      {/* ── Middle Row: Recent Students + Activities + Events ───── */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      {/* Middle Row: Recent Admissions + Activities + Upcoming Events */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {/* Recently Admitted */}
-        <div className="lg:col-span-1 glass-card animate-fade-in" style={{ animationDelay: '300ms' }}>
-          <div className="flex items-center justify-between p-5 border-b border-[hsl(var(--border))]">
-            <div>
+        <div className="glass-card min-w-0 animate-fade-in" style={{ animationDelay: '260ms' }}>
+          <div className="flex items-center justify-between gap-2 p-4 sm:p-5 border-b border-[hsl(var(--border))]">
+            <div className="min-w-0">
               <h2 className="text-base font-semibold text-[hsl(var(--text-primary))]">
                 Recent Admissions
               </h2>
-              <p className="text-xs text-[hsl(var(--text-tertiary))] mt-0.5">Latest students</p>
+              <p className="text-xs text-[hsl(var(--text-tertiary))] mt-0.5">
+                Latest enrolled students
+              </p>
             </div>
             <Link
               href={`${basePath}/students`}
-              className="flex items-center gap-1 text-xs text-[hsl(var(--accent))] hover:underline"
+              className="flex items-center gap-1 text-xs font-medium text-[hsl(var(--accent))] hover:underline shrink-0 py-1"
             >
               View all <ArrowRight className="w-3 h-3" />
             </Link>
           </div>
           <div className="p-3 space-y-1">
-            {!recentStudents || recentStudents.length === 0 ? (
-              <p className="text-center text-sm text-[hsl(var(--text-tertiary))] py-6">
-                No recent admissions.
-              </p>
-            ) : (
-              recentStudents.map((student) => (
-                <div
-                  key={student.id}
-                  className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-[hsl(var(--bg-tertiary)/0.5)] transition-colors"
+            {recentStudents.length === 0 ? (
+              <div className="py-8 text-center px-3 space-y-2">
+                <Users className="w-7 h-7 text-[hsl(var(--text-tertiary))] mx-auto opacity-50" />
+                <p className="text-sm text-[hsl(var(--text-tertiary))]">
+                  No students admitted yet.
+                </p>
+                <Link
+                  href={`${basePath}/students/admissions`}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[hsl(var(--accent))] hover:underline"
                 >
-                  <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[hsl(var(--accent)/0.2)] to-[hsl(var(--info)/0.2)] flex items-center justify-center text-[hsl(var(--accent))] text-xs font-bold flex-shrink-0">
-                    {(student.first_name?.[0] ?? '?')}
-                    {(student.last_name?.[0] ?? '')}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-[hsl(var(--text-primary))] truncate">
-                      {student.first_name || 'Student'} {student.last_name || ''}
-                    </p>
-                    <p className="text-xs text-[hsl(var(--text-tertiary))] flex items-center gap-1 mt-0.5">
-                      <Clock className="w-3 h-3" />
-                      {student.admitted_at
-                        ? new Date(student.admitted_at).toLocaleDateString('en-US', {
-                            month: 'short',
-                            day: 'numeric',
-                          })
-                        : 'Pending'}
-                    </p>
-                  </div>
-                  <StatusBadge status={student.is_active ? 'active' : 'inactive'} />
-                </div>
-              ))
+                  Admit first student <ArrowRight className="w-3 h-3" />
+                </Link>
+              </div>
+            ) : (
+              recentStudents.map((student) => {
+                const fullName =
+                  `${student.first_name ?? ''} ${student.last_name ?? ''}`.trim() || 'Student';
+                return (
+                  <Link
+                    key={student.id}
+                    href={`${basePath}/students/${student.id}`}
+                    className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-[hsl(var(--bg-tertiary)/0.5)] transition-colors"
+                  >
+                    <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[hsl(var(--accent)/0.2)] to-[hsl(var(--info)/0.2)] flex items-center justify-center text-[hsl(var(--accent))] text-xs font-bold shrink-0">
+                      {(student.first_name?.[0] ?? '?').toUpperCase()}
+                      {(student.last_name?.[0] ?? '').toUpperCase()}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-[hsl(var(--text-primary))] truncate">
+                        {fullName}
+                      </p>
+                      <p className="text-xs text-[hsl(var(--text-tertiary))] flex items-center gap-1.5 mt-0.5 truncate tabular-nums">
+                        <Clock className="w-3 h-3 shrink-0" />
+                        <span>
+                          {student.admitted_at
+                            ? new Date(student.admitted_at).toLocaleDateString('en-US', {
+                                month: 'short',
+                                day: 'numeric',
+                              })
+                            : 'Admitted'}
+                        </span>
+                        {student.admission_number && (
+                          <span className="text-[11px] opacity-80">
+                            · {student.admission_number}
+                          </span>
+                        )}
+                      </p>
+                    </div>
+                    <StatusBadge status={student.is_active ? 'active' : 'inactive'} />
+                  </Link>
+                );
+              })
             )}
           </div>
         </div>
 
         {/* Recent Activity Feed */}
-        <div className="lg:col-span-1 glass-card animate-fade-in" style={{ animationDelay: '350ms' }}>
-          <div className="flex items-center justify-between p-5 border-b border-[hsl(var(--border))]">
-            <div>
+        <div className="glass-card min-w-0 animate-fade-in" style={{ animationDelay: '300ms' }}>
+          <div className="flex items-center justify-between gap-2 p-4 sm:p-5 border-b border-[hsl(var(--border))]">
+            <div className="min-w-0">
               <h2 className="text-base font-semibold text-[hsl(var(--text-primary))]">
                 Recent Activity
               </h2>
-              <p className="text-xs text-[hsl(var(--text-tertiary))] mt-0.5">Latest events</p>
+              <p className="text-xs text-[hsl(var(--text-tertiary))] mt-0.5">
+                Live school audit trail
+              </p>
             </div>
             <Link
               href={`${basePath}/audit-logs`}
-              className="flex items-center gap-1 text-xs text-[hsl(var(--accent))] hover:underline"
+              className="flex items-center gap-1 text-xs font-medium text-[hsl(var(--accent))] hover:underline shrink-0 py-1"
             >
               View all <ArrowRight className="w-3 h-3" />
             </Link>
           </div>
           <div className="p-3 space-y-1">
-            {recentActivities.map((activity) => {
-              const Icon = activity.icon;
-              return (
-                <div
-                  key={activity.id}
-                  className="flex items-start gap-3 p-2.5 rounded-lg hover:bg-[hsl(var(--bg-tertiary)/0.5)] transition-colors"
-                >
+            {recentActivities.length === 0 ? (
+              <div className="py-8 text-center px-3 space-y-2">
+                <History className="w-7 h-7 text-[hsl(var(--text-tertiary))] mx-auto opacity-50" />
+                <p className="text-sm text-[hsl(var(--text-tertiary))]">
+                  No recent activity recorded yet.
+                </p>
+              </div>
+            ) : (
+              recentActivities.map((activity) => {
+                const style = activityStyleMap[activity.category] ?? activityStyleMap.system;
+                const Icon = style.icon;
+                return (
                   <div
-                    className={`mt-0.5 w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0 ${activity.bg}`}
+                    key={activity.id}
+                    className="flex items-start gap-3 p-2.5 rounded-lg hover:bg-[hsl(var(--bg-tertiary)/0.5)] transition-colors"
                   >
-                    <Icon className={`w-3.5 h-3.5 ${activity.color}`} />
+                    <div
+                      className={`mt-0.5 w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${style.bg}`}
+                    >
+                      <Icon className={`w-3.5 h-3.5 ${style.color}`} />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-xs text-[hsl(var(--text-primary))] leading-relaxed line-clamp-2">
+                        {activity.text}
+                      </p>
+                      <p className="text-[11px] text-[hsl(var(--text-tertiary))] mt-1 flex items-center gap-1.5">
+                        <Clock className="w-3 h-3 shrink-0" />
+                        <span className="truncate">
+                          {activity.actorName} · {formatRelativeTime(activity.createdAt)}
+                        </span>
+                      </p>
+                    </div>
                   </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs text-[hsl(var(--text-primary))] leading-relaxed">
-                      {activity.text}
-                    </p>
-                    <p className="text-[10px] text-[hsl(var(--text-tertiary))] mt-1 flex items-center gap-1">
-                      <Clock className="w-3 h-3" />
-                      {activity.time}
-                    </p>
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
         </div>
 
         {/* Upcoming Events */}
-        <div className="lg:col-span-1 glass-card animate-fade-in" style={{ animationDelay: '400ms' }}>
-          <div className="flex items-center justify-between p-5 border-b border-[hsl(var(--border))]">
-            <div>
+        <div
+          className="glass-card min-w-0 md:col-span-2 xl:col-span-1 animate-fade-in"
+          style={{ animationDelay: '340ms' }}
+        >
+          <div className="flex items-center justify-between gap-2 p-4 sm:p-5 border-b border-[hsl(var(--border))]">
+            <div className="min-w-0">
               <h2 className="text-base font-semibold text-[hsl(var(--text-primary))]">
                 Upcoming Events
               </h2>
-              <p className="text-xs text-[hsl(var(--text-tertiary))] mt-0.5">This month</p>
+              <p className="text-xs text-[hsl(var(--text-tertiary))] mt-0.5">
+                From the academic calendar
+              </p>
             </div>
             <Link
-              href={`${basePath}/events`}
-              className="flex items-center gap-1 text-xs text-[hsl(var(--accent))] hover:underline"
+              href={`${basePath}/academics/calendar`}
+              className="flex items-center gap-1 text-xs font-medium text-[hsl(var(--accent))] hover:underline shrink-0 py-1"
             >
-              View all <ArrowRight className="w-3 h-3" />
+              Calendar <ArrowRight className="w-3 h-3" />
             </Link>
           </div>
           <div className="p-3 space-y-1">
-            {upcomingEvents.map((event) => (
-              <div
-                key={event.id}
-                className="flex items-start gap-3 p-2.5 rounded-lg hover:bg-[hsl(var(--bg-tertiary)/0.5)] transition-colors"
-              >
-                <div
-                  className={`mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider flex-shrink-0 ${typeColors[event.type] || 'bg-zinc-500/15 text-zinc-400'}`}
+            {upcomingEvents.length === 0 ? (
+              <div className="py-8 text-center px-3 space-y-2">
+                <CalendarDays className="w-7 h-7 text-[hsl(var(--text-tertiary))] mx-auto opacity-50" />
+                <p className="text-sm text-[hsl(var(--text-tertiary))]">
+                  No upcoming events scheduled.
+                </p>
+                <Link
+                  href={`${basePath}/academics/calendar`}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[hsl(var(--accent))] hover:underline"
                 >
-                  {event.type}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-[hsl(var(--text-primary))] leading-tight">
-                    {event.title}
-                  </p>
-                  <p className="text-xs text-[hsl(var(--text-tertiary))] mt-0.5 flex items-center gap-1">
-                    <Clock className="w-3 h-3" />
-                    {event.date}
-                  </p>
-                </div>
+                  Schedule an event <ArrowRight className="w-3 h-3" />
+                </Link>
               </div>
-            ))}
+            ) : (
+              upcomingEvents.map((event) => {
+                const catKey = event.category.toLowerCase();
+                return (
+                  <Link
+                    key={event.id}
+                    href={`${basePath}/academics/calendar`}
+                    className="flex items-start gap-3 p-2.5 rounded-lg hover:bg-[hsl(var(--bg-tertiary)/0.5)] transition-colors"
+                  >
+                    <div
+                      className={`mt-0.5 px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase tracking-wider shrink-0 ${
+                        eventTypeColors[catKey] ?? 'bg-zinc-500/15 text-zinc-400'
+                      }`}
+                    >
+                      {event.category}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-[hsl(var(--text-primary))] leading-tight truncate">
+                        {event.title}
+                      </p>
+                      <p className="text-xs text-[hsl(var(--text-tertiary))] mt-0.5 flex items-center gap-1.5 truncate">
+                        <Clock className="w-3 h-3 shrink-0" />
+                        <span>{formatEventDateRange(event.startDate, event.endDate)}</span>
+                        {event.location && (
+                          <span className="truncate">· {event.location}</span>
+                        )}
+                      </p>
+                    </div>
+                  </Link>
+                );
+              })
+            )}
           </div>
         </div>
       </div>
 
-      {/* ── AI Assistant Teaser ─────────────────────────────────────── */}
+      {/* AI Assistant Teaser */}
       <div
-        className="glass-card p-5 animate-fade-in relative overflow-hidden"
-        style={{ animationDelay: '450ms' }}
+        className="glass-card p-4 sm:p-5 animate-fade-in relative overflow-hidden"
+        style={{ animationDelay: '380ms' }}
       >
-        <div className="absolute inset-0 bg-gradient-to-r from-[hsl(var(--accent)/0.05)] to-[hsl(var(--info)/0.05)] pointer-events-none" />
         <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 relative">
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[hsl(var(--accent)/0.2)] to-[hsl(var(--info)/0.2)] flex items-center justify-center flex-shrink-0">
+          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-gradient-to-br from-[hsl(var(--accent)/0.2)] to-[hsl(var(--info)/0.2)] flex items-center justify-center shrink-0">
             <Brain className="w-6 h-6 text-[hsl(var(--accent))]" />
           </div>
           <div className="flex-1 min-w-0">
             <h3 className="text-sm font-semibold text-[hsl(var(--text-primary))] flex items-center gap-2">
               AI Administration Assistant
-              <span className="px-2 py-0.5 rounded-full bg-[hsl(var(--accent)/0.15)] text-[hsl(var(--accent))] text-[10px] font-bold uppercase tracking-wider">
+              <span className="px-2 py-0.5 rounded-md bg-[hsl(var(--accent)/0.15)] text-[hsl(var(--accent))] text-[10px] font-bold uppercase tracking-wider">
                 Beta
               </span>
             </h3>
             <p className="text-xs text-[hsl(var(--text-secondary))] mt-1">
-              Summarize attendance trends, detect at-risk students, generate reports, draft emails, forecast enrollment, and more — powered by AI.
+              Summarize attendance trends, review operational alerts, draft communications, and surface academic insights across your school.
             </p>
           </div>
           <Link
             href={`${basePath}/ai-assistant`}
-            className="flex items-center gap-2 px-4 py-2 rounded-lg bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--info))] text-white text-sm font-medium hover:opacity-90 transition-opacity flex-shrink-0"
+            className="inline-flex items-center justify-center gap-2 px-4 min-h-[44px] sm:min-h-[40px] rounded-lg bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--info))] text-white text-sm font-medium hover:opacity-90 transition-opacity shrink-0 whitespace-nowrap"
           >
-            <Zap className="w-4 h-4" />
-            Open Assistant
+            <Zap className="w-4 h-4 shrink-0" />
+            <span>Open Assistant</span>
           </Link>
         </div>
       </div>
 
-      {/* ── Quick Actions ───────────────────────────────────────────── */}
+      {/* Quick Actions */}
       <div>
-        <h2 className="text-sm font-semibold text-[hsl(var(--text-secondary))] uppercase tracking-widest mb-3">
+        <h2 className="text-xs font-semibold text-[hsl(var(--text-secondary))] uppercase tracking-wider mb-3">
           Quick Actions
         </h2>
-        <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 xl:grid-cols-9 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
           {quickActions.map((action, i) => {
             const colorClass = colorMap[action.color] || colorMap.accent;
             const Icon = action.icon;
@@ -619,15 +644,15 @@ export default async function SchoolDashboardPage({
               <Link
                 key={action.label}
                 href={`${basePath}${action.href}`}
-                className="glass-card p-3.5 flex flex-col items-center gap-2.5 group hover:border-[hsl(var(--border-hover))] transition-all animate-fade-in text-center"
-                style={{ animationDelay: `${500 + i * 40}ms` }}
+                className="glass-card p-3.5 flex items-center sm:flex-col sm:text-center gap-3 sm:gap-2.5 group hover:border-[hsl(var(--border-hover))] transition-all animate-fade-in min-h-[56px]"
+                style={{ animationDelay: `${420 + i * 25}ms` }}
               >
                 <div
-                  className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors ${colorClass}`}
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${colorClass}`}
                 >
                   <Icon className="w-5 h-5" />
                 </div>
-                <span className="text-[11px] font-medium text-[hsl(var(--text-secondary))] group-hover:text-[hsl(var(--text-primary))] leading-tight">
+                <span className="text-xs font-medium text-[hsl(var(--text-secondary))] group-hover:text-[hsl(var(--text-primary))] leading-tight truncate">
                   {action.label}
                 </span>
               </Link>
