@@ -32,7 +32,7 @@ previous_completed_task:
   commit: 8ca03cbb75980fa3a1230f088b7c91d5a3c77ad5
   pr_number: 50
   branch: fix/public-registration-entitlement-enforcement
-previous_completed_task:
+earlier_completed_task:
   id: TASK-0007-PHASE-3C-COHORT-4
   status: MERGED_ON_MAIN
   commit: 2727b38
