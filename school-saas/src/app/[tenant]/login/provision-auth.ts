@@ -64,19 +64,63 @@ export function buildSyntheticStudentEmail(identifier: string | null | undefined
   return `${local}@student.schoolsaas.com`;
 }
 
+function buildDisambiguatedSyntheticStudentEmail(
+  identifier: string | null | undefined,
+  fallbackId: string,
+  tenantId: string
+): string {
+  const baseLocal = sanitizeEmailLocal(identifier || '', `stu-${fallbackId.slice(0, 8).toLowerCase()}`);
+  const suffix = sanitizeEmailLocal(fallbackId.slice(0, 6) || tenantId.slice(0, 6), tenantId.slice(0, 6).toLowerCase());
+  const tenantTag = sanitizeEmailLocal(tenantId.slice(0, 4), 'sch');
+  return `${baseLocal}-${tenantTag}${suffix}@student.schoolsaas.com`;
+}
+
 export function buildSyntheticParentEmail(phone: string | null | undefined, fallbackId: string): string {
   const digits = (phone || '').replace(/\D/g, '');
   const local = digits || `parent-${fallbackId.slice(0, 8).toLowerCase()}`;
   return `${local}@parent.schoolsaas.com`;
 }
 
+function buildDisambiguatedSyntheticParentEmail(
+  phone: string | null | undefined,
+  fallbackId: string,
+  tenantId: string
+): string {
+  const digits = (phone || '').replace(/\D/g, '');
+  const baseLocal = digits || `parent-${fallbackId.slice(0, 8).toLowerCase()}`;
+  const suffix = sanitizeEmailLocal(fallbackId.slice(0, 6) || tenantId.slice(0, 6), tenantId.slice(0, 6).toLowerCase());
+  const tenantTag = sanitizeEmailLocal(tenantId.slice(0, 4), 'sch');
+  return `${baseLocal}-${tenantTag}${suffix}@parent.schoolsaas.com`;
+}
+
+function isAlreadyRegisteredAuthError(error: { status?: number; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  return error.status === 422 || Boolean(error.message && error.message.toLowerCase().includes('already registered'));
+}
+
 export function isValidEmailFormat(value: string | null | undefined): boolean {
   return Boolean(value && EMAIL_RE.test(value.trim()));
 }
 
+export interface ProvisionApplicantInput {
+  id?: string | null;
+  tenant_id?: string | null;
+  student_id_number?: string | null;
+  first_name?: string | null;
+  last_name?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  dob?: string | null;
+  address?: string | null;
+  parent_name?: string | null;
+  parent_email?: string | null;
+  parent_phone?: string | null;
+  is_direct_student?: boolean;
+}
+
 export async function provisionApplicantAuth(
   adminSupabase: ReturnType<typeof createAdminClient>,
-  applicant: any,
+  applicant: ProvisionApplicantInput,
   role: 'student' | 'parent',
   passwordUsed: string,
   options: { resetIfExists?: boolean } = {}
@@ -98,13 +142,67 @@ export async function provisionApplicantAuth(
   const tenantId = String(applicant.tenant_id || '');
   const phone = role === 'student' ? applicant.phone || null : applicant.parent_phone || null;
 
+  // Prefer an already-linked student/parent profile inside this tenant before matching solely by synthetic email
+  let linkedProfileFromRecord: { id: string; tenant_id: string; role: string; email?: string | null } | null = null;
+  if (role === 'student' && tenantId) {
+    let linkedProfileId: string | null = null;
+    if (applicant.is_direct_student && applicant.id) {
+      const { data: directStu } = await adminSupabase
+        .from('students')
+        .select('profile_id')
+        .eq('tenant_id', tenantId)
+        .eq('id', applicant.id)
+        .maybeSingle();
+      if (directStu?.profile_id) linkedProfileId = String(directStu.profile_id);
+    }
+    if (!linkedProfileId && applicant.id) {
+      const { data: byApp } = await adminSupabase
+        .from('students')
+        .select('profile_id')
+        .eq('tenant_id', tenantId)
+        .eq('applicant_id', applicant.id)
+        .maybeSingle();
+      if (byApp?.profile_id) linkedProfileId = String(byApp.profile_id);
+    }
+    if (!linkedProfileId && applicant.student_id_number) {
+      const { data: byAdm } = await adminSupabase
+        .from('students')
+        .select('profile_id')
+        .eq('tenant_id', tenantId)
+        .eq('admission_number', applicant.student_id_number)
+        .maybeSingle();
+      if (byAdm?.profile_id) linkedProfileId = String(byAdm.profile_id);
+    }
+    if (linkedProfileId) {
+      const { data: prof } = await adminSupabase
+        .from('profiles')
+        .select('id, tenant_id, role, email')
+        .eq('id', linkedProfileId)
+        .eq('tenant_id', tenantId)
+        .maybeSingle();
+      if (prof?.id) {
+        linkedProfileFromRecord = prof as { id: string; tenant_id: string; role: string; email?: string | null };
+      }
+    }
+  }
+
   // Check if a tenant-scoped profile already exists for this login email
-  const { data: existingProfile } = await adminSupabase
-    .from('profiles')
-    .select('id, tenant_id, role')
-    .eq('tenant_id', tenantId)
-    .ilike('email', email)
-    .maybeSingle();
+  let existingProfile = linkedProfileFromRecord;
+  if (!existingProfile) {
+    const { data: byEmailProfile } = await adminSupabase
+      .from('profiles')
+      .select('id, tenant_id, role, email')
+      .eq('tenant_id', tenantId)
+      .ilike('email', email)
+      .maybeSingle();
+    if (byEmailProfile?.id) {
+      existingProfile = byEmailProfile as { id: string; tenant_id: string; role: string; email?: string | null };
+    }
+  }
+
+  if (existingProfile?.email) {
+    email = String(existingProfile.email).toLowerCase();
+  }
 
   let authUserId = existingProfile?.id ? String(existingProfile.id) : '';
   let mode: 'created' | 'reset' | 'existing' = 'created';
@@ -151,12 +249,35 @@ export async function provisionApplicantAuth(
     });
 
     if (authErr) {
-      if (authErr.status === 422 || (authErr.message && authErr.message.toLowerCase().includes('already registered'))) {
-        // Fallback to synthetic student/parent email if real email conflicts across platform
-        if (role === 'student' && email !== buildSyntheticStudentEmail(applicant.student_id_number, String(applicant.id || 'student'))) {
-          email = buildSyntheticStudentEmail(applicant.student_id_number, String(applicant.id || 'student'));
+      if (isAlreadyRegisteredAuthError(authErr)) {
+        const fallbackCandidates: string[] = [];
+        if (role === 'student') {
+          const synthetic = buildSyntheticStudentEmail(applicant.student_id_number, String(applicant.id || 'student'));
+          if (synthetic !== email) fallbackCandidates.push(synthetic);
+          fallbackCandidates.push(
+            buildDisambiguatedSyntheticStudentEmail(
+              applicant.student_id_number,
+              String(applicant.id || 'student'),
+              tenantId
+            )
+          );
+        } else {
+          const synthetic = buildSyntheticParentEmail(applicant.parent_phone, String(applicant.id || 'parent'));
+          if (synthetic !== email) fallbackCandidates.push(synthetic);
+          fallbackCandidates.push(
+            buildDisambiguatedSyntheticParentEmail(
+              applicant.parent_phone,
+              String(applicant.id || 'parent'),
+              tenantId
+            )
+          );
+        }
+
+        let created = false;
+        for (const candidateEmail of fallbackCandidates) {
+          if (candidateEmail === email) continue;
           const retry = await adminSupabase.auth.admin.createUser({
-            email,
+            email: candidateEmail,
             password: passwordUsed,
             email_confirm: true,
             user_metadata: {
@@ -166,11 +287,17 @@ export async function provisionApplicantAuth(
               requires_password_change: true,
             },
           });
-          if (retry.error || !retry.data?.user) {
-            return { email, mode: 'existing' };
+          if (!retry.error && retry.data?.user) {
+            email = candidateEmail;
+            authUserId = retry.data.user.id;
+            created = true;
+            break;
           }
-          authUserId = retry.data.user.id;
-        } else {
+          if (!isAlreadyRegisteredAuthError(retry.error)) {
+            break;
+          }
+        }
+        if (!created) {
           return { email, mode: 'existing' };
         }
       } else {
@@ -356,51 +483,65 @@ export async function provisionPortalAccountWithPassword(params: {
       .eq('id', linkedProfileId)
       .maybeSingle();
 
-    if (profErr || !existingProf) {
-      throw new Error('Linked portal profile was not found.');
-    }
-    if (existingProf.tenant_id !== tenantId) {
-      throw new Error('Cannot reset credentials for a profile belonging to another school.');
+    if (profErr) {
+      throw new Error(`Failed to verify linked portal profile: ${profErr.message}`);
     }
 
-    const effectiveAuthEmail = existingProf.email ? String(existingProf.email).toLowerCase() : authEmail;
-    const { error: updErr } = await adminSupabase.auth.admin.updateUserById(linkedProfileId, {
-      password,
-      user_metadata: {
-        full_name: cleanFullName,
-        role: existingProf.role || role,
-        tenant_id: tenantId,
-        requires_password_change: true,
-      },
-    });
-    if (updErr) {
-      throw new Error(`Failed to reset login password: ${updErr.message}`);
+    if (!existingProf) {
+      // Stale profile_id reference (deleted/missing profile): clear link and re-provision/re-link cleanly
+      console.warn('[provisionPortalAccountWithPassword] Clearing stale profile_id link:', linkedProfileId);
+      linkedProfileId = '';
+      if (params.recordTable && params.recordId) {
+        await adminSupabase
+          .from(params.recordTable)
+          .update({ profile_id: null })
+          .eq('id', params.recordId)
+          .eq('tenant_id', tenantId);
+      }
+    } else {
+      if (existingProf.tenant_id !== tenantId) {
+        throw new Error('Cannot reset credentials for a profile belonging to another school.');
+      }
+
+      const effectiveAuthEmail = existingProf.email ? String(existingProf.email).toLowerCase() : authEmail;
+      const { error: updErr } = await adminSupabase.auth.admin.updateUserById(linkedProfileId, {
+        password,
+        user_metadata: {
+          full_name: cleanFullName,
+          role: existingProf.role || role,
+          tenant_id: tenantId,
+          requires_password_change: true,
+        },
+      });
+      if (updErr) {
+        throw new Error(`Failed to reset login password: ${updErr.message}`);
+      }
+
+      await adminSupabase
+        .from('profiles')
+        .update({
+          requires_password_change: true,
+          is_active: true,
+        })
+        .eq('id', linkedProfileId);
+
+      const loginId =
+        role === 'student'
+          ? params.identifier?.trim() || effectiveAuthEmail
+          : role === 'parent'
+            ? (isValidEmailFormat(params.email) ? authEmail : params.phone?.trim() || effectiveAuthEmail)
+            : effectiveAuthEmail;
+
+      return {
+        userId: linkedProfileId,
+        role: (existingProf.role as ProvisionableRole) || role,
+        fullName: cleanFullName,
+        loginId,
+        authEmail: effectiveAuthEmail,
+        tempPassword: password,
+        mode: 'reset',
+      };
     }
-
-    await adminSupabase
-      .from('profiles')
-      .update({
-        requires_password_change: true,
-        is_active: true,
-      })
-      .eq('id', linkedProfileId);
-
-    const loginId =
-      role === 'student'
-        ? params.identifier?.trim() || effectiveAuthEmail
-        : role === 'parent'
-          ? (isValidEmailFormat(params.email) ? authEmail : params.phone?.trim() || effectiveAuthEmail)
-          : effectiveAuthEmail;
-
-    return {
-      userId: linkedProfileId,
-      role: (existingProf.role as ProvisionableRole) || role,
-      fullName: cleanFullName,
-      loginId,
-      authEmail: effectiveAuthEmail,
-      tempPassword: password,
-      mode: 'reset',
-    };
   }
 
   // Case 2: Check if a profile with this email already exists inside this tenant
@@ -478,42 +619,35 @@ export async function provisionPortalAccountWithPassword(params: {
     },
   });
 
-  // If student/parent has a personal email already registered on another tenant, fall back to school-scoped login email
-  if (
-    createdAuth.error &&
-    (createdAuth.error.status === 422 || createdAuth.error.message.toLowerCase().includes('already registered'))
-  ) {
+  // If student/parent login email is already registered on another tenant, fall back to a school/record-disambiguated synthetic email
+  if (createdAuth.error && isAlreadyRegisteredAuthError(createdAuth.error)) {
+    const fallbackId = params.recordId || String(randomInt(100000, 999999));
+    const fallbackEmails: string[] = [];
+
     if (role === 'student') {
-      const synthetic = buildSyntheticStudentEmail(params.identifier, params.recordId || String(randomInt(100000, 999999)));
-      if (synthetic !== authEmail) {
-        authEmail = synthetic;
-        createdAuth = await adminSupabase.auth.admin.createUser({
-          email: authEmail,
-          password,
-          email_confirm: true,
-          user_metadata: {
-            full_name: cleanFullName,
-            role,
-            tenant_id: tenantId,
-            requires_password_change: true,
-          },
-        });
-      }
+      fallbackEmails.push(buildSyntheticStudentEmail(params.identifier, fallbackId));
+      fallbackEmails.push(buildDisambiguatedSyntheticStudentEmail(params.identifier, fallbackId, tenantId));
     } else if (role === 'parent') {
-      const synthetic = buildSyntheticParentEmail(params.phone, params.recordId || String(randomInt(100000, 999999)));
-      if (synthetic !== authEmail) {
-        authEmail = synthetic;
-        createdAuth = await adminSupabase.auth.admin.createUser({
-          email: authEmail,
-          password,
-          email_confirm: true,
-          user_metadata: {
-            full_name: cleanFullName,
-            role,
-            tenant_id: tenantId,
-            requires_password_change: true,
-          },
-        });
+      fallbackEmails.push(buildSyntheticParentEmail(params.phone, fallbackId));
+      fallbackEmails.push(buildDisambiguatedSyntheticParentEmail(params.phone, fallbackId, tenantId));
+    }
+
+    for (const candidateEmail of fallbackEmails) {
+      if (candidateEmail === authEmail) continue;
+      authEmail = candidateEmail;
+      createdAuth = await adminSupabase.auth.admin.createUser({
+        email: authEmail,
+        password,
+        email_confirm: true,
+        user_metadata: {
+          full_name: cleanFullName,
+          role,
+          tenant_id: tenantId,
+          requires_password_change: true,
+        },
+      });
+      if (!createdAuth.error || !isAlreadyRegisteredAuthError(createdAuth.error)) {
+        break;
       }
     }
   }

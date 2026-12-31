@@ -7,7 +7,7 @@ import {
 import { getPgPool } from '@/lib/db/pg-fallback';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { revalidatePath } from 'next/cache';
-import { checkDuplicateContact, DuplicateCheckResult } from '@/lib/validation/uniqueness';
+import { checkDuplicateContact } from '@/lib/validation/uniqueness';
 import {
   provisionPortalAccountWithPassword,
   type ProvisionedCredentialResult,
@@ -662,46 +662,205 @@ export async function deleteStudent(
   }
 }
 
+interface AuthorizedStudentLookupRow {
+  id: string;
+  tenant_id: string;
+  profile_id: string | null;
+  admission_number: string | null;
+  first_name: string;
+  last_name: string;
+  email: string | null;
+  phone: string | null;
+}
+
+type AuthorizedStudentsActionContext = Extract<
+  Awaited<ReturnType<typeof authorizeServerAction>>,
+  { ok: true }
+>;
+
+function getAuthorizedStudentTenantIds(authorization: AuthorizedStudentsActionContext): string[] {
+  const tenantId = authorization.target.tenantId;
+  if (
+    authorization.authContext.baseRole === 'org_admin' &&
+    tenantId === authorization.authContext.tenantId &&
+    authorization.authContext.organizationSubtenantIds.length > 0
+  ) {
+    return Array.from(new Set([tenantId, ...authorization.authContext.organizationSubtenantIds]));
+  }
+  return [tenantId];
+}
+
+async function resolveAuthorizedStudentRecord(
+  authorization: AuthorizedStudentsActionContext,
+  studentIdentifier: string
+): Promise<{
+  student: AuthorizedStudentLookupRow | null;
+  allowedTenantIds: string[];
+  lookupError?: string;
+}> {
+  const allowedTenantIds = getAuthorizedStudentTenantIds(authorization);
+  let hadSuccessfulLookup = false;
+  let lastLookupError: string | undefined;
+
+  const pool = getPgPool();
+  if (pool) {
+    try {
+      const byIdRes = await pool.query<AuthorizedStudentLookupRow>(
+        `SELECT id, tenant_id, profile_id, admission_number, first_name, last_name, email, phone
+           FROM public.students
+          WHERE id = $1
+            AND tenant_id = ANY($2::uuid[])
+          LIMIT 1`,
+        [studentIdentifier, allowedTenantIds]
+      );
+      hadSuccessfulLookup = true;
+      if (byIdRes.rows[0]) {
+        return { student: byIdRes.rows[0], allowedTenantIds };
+      }
+
+      const byLinkedIdRes = await pool.query<AuthorizedStudentLookupRow>(
+        `SELECT id, tenant_id, profile_id, admission_number, first_name, last_name, email, phone
+           FROM public.students
+          WHERE (profile_id = $1 OR applicant_id = $1)
+            AND tenant_id = ANY($2::uuid[])
+          LIMIT 1`,
+        [studentIdentifier, allowedTenantIds]
+      );
+      if (byLinkedIdRes.rows[0]) {
+        return { student: byLinkedIdRes.rows[0], allowedTenantIds };
+      }
+    } catch (pgErr) {
+      lastLookupError = getErrorMessage(pgErr);
+      console.warn('resolveAuthorizedStudentRecord pg lookup failed:', lastLookupError);
+    }
+  }
+
+  const trySupabaseClientLookup = async (
+    client: ReturnType<typeof createAdminClient> | AuthorizedStudentsActionContext['supabase'],
+    label: string
+  ): Promise<AuthorizedStudentLookupRow | null> => {
+    const columns = 'id, tenant_id, profile_id, admission_number, first_name, last_name, email, phone';
+    const { data: byId, error: byIdErr } = await client
+      .from('students')
+      .select(columns)
+      .eq('id', studentIdentifier)
+      .in('tenant_id', allowedTenantIds)
+      .maybeSingle();
+
+    if (byIdErr) {
+      lastLookupError = byIdErr.message;
+      console.warn(`resolveAuthorizedStudentRecord ${label} id lookup failed:`, byIdErr.message);
+      return null;
+    }
+
+    hadSuccessfulLookup = true;
+    if (byId) {
+      return byId as AuthorizedStudentLookupRow;
+    }
+
+    for (const column of ['profile_id', 'applicant_id'] as const) {
+      const { data: byLinked, error: byLinkedErr } = await client
+        .from('students')
+        .select(columns)
+        .eq(column, studentIdentifier)
+        .in('tenant_id', allowedTenantIds)
+        .maybeSingle();
+
+      if (!byLinkedErr && byLinked) {
+        return byLinked as AuthorizedStudentLookupRow;
+      }
+    }
+
+    return null;
+  };
+
+  try {
+    const admin = createAdminClient();
+    const adminMatch = await trySupabaseClientLookup(admin, 'admin');
+    if (adminMatch) {
+      return { student: adminMatch, allowedTenantIds };
+    }
+  } catch (adminErr) {
+    lastLookupError = getErrorMessage(adminErr);
+    console.warn('resolveAuthorizedStudentRecord admin client unavailable:', lastLookupError);
+  }
+
+  if (!hadSuccessfulLookup) {
+    const sessionMatch = await trySupabaseClientLookup(authorization.supabase, 'session');
+    if (sessionMatch) {
+      return { student: sessionMatch, allowedTenantIds };
+    }
+  }
+
+  if (!hadSuccessfulLookup) {
+    return {
+      student: null,
+      allowedTenantIds,
+      lookupError: lastLookupError || 'Unable to verify student record.',
+    };
+  }
+
+  return { student: null, allowedTenantIds };
+}
+
 export async function toggleStudentActive(
   tenantSlug: string,
   studentId: string,
   isActive: boolean
 ): Promise<{ success: boolean; error?: string }> {
-  const authorization = await requireServerActionAuthorization({
+  const authorization = await authorizeServerAction({
     permission: 'students.records.manage',
     requestedTenantSlug: tenantSlug,
   });
 
-  const tenantId = authorization.target.tenantId;
+  if (!authorization.ok) {
+    return { success: false, error: authorization.error };
+  }
 
   if (!studentId || !UUID_REGEX.test(studentId)) {
     return { success: false, error: 'Invalid student identifier.' };
   }
 
   try {
-    const admin = createAdminClient();
+    const { student: existingStudent, lookupError } = await resolveAuthorizedStudentRecord(
+      authorization,
+      studentId
+    );
 
-    const { data: existingStudent, error: fetchError } = await admin
-      .from('students')
-      .select('id')
-      .eq('id', studentId)
-      .eq('tenant_id', tenantId)
-      .single();
-
-    if (fetchError || !existingStudent) {
+    if (lookupError) {
+      return { success: false, error: lookupError };
+    }
+    if (!existingStudent) {
       return { success: false, error: 'Student not found.' };
     }
 
-    const { error } = await admin
-      .from('students')
-      .update({ is_active: isActive })
-      .eq('id', studentId)
-      .eq('tenant_id', tenantId);
+    const pool = getPgPool();
+    if (pool) {
+      const updRes = await pool.query(
+        `UPDATE public.students
+            SET is_active = $1,
+                updated_at = NOW()
+          WHERE id = $2
+            AND tenant_id = $3
+          RETURNING id`,
+        [isActive, existingStudent.id, existingStudent.tenant_id]
+      );
+      if (updRes.rows.length === 0) {
+        return { success: false, error: 'Student not found.' };
+      }
+    } else {
+      const admin = createAdminClient();
+      const { error } = await admin
+        .from('students')
+        .update({ is_active: isActive })
+        .eq('id', existingStudent.id)
+        .eq('tenant_id', existingStudent.tenant_id);
 
-    if (error) throw error;
+      if (error) throw error;
+    }
 
     revalidatePath(`/${tenantSlug}/admin/students`);
-    revalidatePath(`/${tenantSlug}/admin/students/${studentId}`);
+    revalidatePath(`/${tenantSlug}/admin/students/${existingStudent.id}`);
     return { success: true };
   } catch (err: unknown) {
     console.error('toggleStudentActive error:', err);
@@ -714,42 +873,57 @@ export async function generateStudentPortalCredentials(
   studentId: string,
   options?: { email?: string | null; customPassword?: string | null }
 ): Promise<{ success: boolean; credential?: ProvisionedCredentialResult; error?: string }> {
-  const authorization = await requireServerActionAuthorization({
+  const authorization = await authorizeServerAction({
     permission: 'students.records.manage',
     requestedTenantSlug: tenantSlug,
   });
 
-  const tenantId = authorization.target.tenantId;
+  if (!authorization.ok) {
+    return { success: false, error: authorization.error };
+  }
 
   if (!studentId || !UUID_REGEX.test(studentId)) {
     return { success: false, error: 'Invalid student identifier.' };
   }
 
   try {
-    const admin = createAdminClient();
-    const { data: student, error: fetchError } = await admin
-      .from('students')
-      .select('id, profile_id, admission_number, first_name, last_name, email, phone')
-      .eq('id', studentId)
-      .eq('tenant_id', tenantId)
-      .maybeSingle();
+    const { student, lookupError } = await resolveAuthorizedStudentRecord(authorization, studentId);
 
-    if (fetchError || !student) {
+    if (lookupError) {
+      return { success: false, error: lookupError };
+    }
+    if (!student) {
       return { success: false, error: 'Student not found.' };
     }
 
-    const effectiveEmail = options?.email?.trim() || student.email || null;
-    if (options?.email?.trim() && !student.email) {
+    const studentTenantId = student.tenant_id;
+    const requestedEmail = options?.email?.trim().toLowerCase() || '';
+    const effectiveEmail = requestedEmail || student.email || null;
+
+    const pool = getPgPool();
+    if (requestedEmail && !student.email && pool) {
+      await pool.query(
+        `UPDATE public.students
+            SET email = $1,
+                updated_at = NOW()
+          WHERE id = $2
+            AND tenant_id = $3`,
+        [requestedEmail, student.id, studentTenantId]
+      );
+    }
+
+    const admin = createAdminClient();
+    if (requestedEmail && !student.email && !pool) {
       await admin
         .from('students')
-        .update({ email: options.email.trim().toLowerCase() })
-        .eq('id', studentId)
-        .eq('tenant_id', tenantId);
+        .update({ email: requestedEmail })
+        .eq('id', student.id)
+        .eq('tenant_id', studentTenantId);
     }
 
     const credential = await provisionPortalAccountWithPassword({
       adminSupabase: admin,
-      tenantId,
+      tenantId: studentTenantId,
       role: 'student',
       fullName: `${student.first_name || ''} ${student.last_name || ''}`.trim() || 'Student',
       email: effectiveEmail,
@@ -763,7 +937,7 @@ export async function generateStudentPortalCredentials(
     });
 
     revalidatePath(`/${tenantSlug}/admin/students`);
-    revalidatePath(`/${tenantSlug}/admin/students/${studentId}`);
+    revalidatePath(`/${tenantSlug}/admin/students/${student.id}`);
     revalidatePath(`/${tenantSlug}/admin/users-roles`);
 
     return { success: true, credential };

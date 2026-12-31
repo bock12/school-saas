@@ -7,6 +7,7 @@ import {
   buildSyntheticStudentEmail,
   generateSecureTempPassword,
   isValidEmailFormat,
+  provisionPortalAccountWithPassword,
 } from '../../src/app/[tenant]/login/provision-auth';
 
 const ROOT = path.resolve(process.cwd(), 'src');
@@ -94,4 +95,107 @@ test('client credential UI files contain zero server admin secrets or Math.rando
     assert.ok(!src.includes('@/lib/supabase/admin'), `${rel} imported admin module`);
     assert.ok(!src.includes('Math.random'), `${rel} used Math.random`);
   }
+});
+
+test('generateStudentPortalCredentials authorizes fail-closed, uses pgPool first, and avoids masking DB errors as Student not found', () => {
+  const src = readRel('lib/actions/students.ts');
+  const start = src.indexOf('export async function generateStudentPortalCredentials(');
+  assert.ok(start >= 0, 'generateStudentPortalCredentials must exist');
+  const body = src.slice(start);
+
+  const authIdx = body.indexOf('authorizeServerAction(');
+  const failClosedIdx = body.indexOf('if (!authorization.ok)');
+  const lookupIdx = body.indexOf('resolveAuthorizedStudentRecord(');
+  const adminIdx = body.indexOf('createAdminClient(');
+
+  assert.ok(authIdx >= 0, 'must invoke authorizeServerAction');
+  assert.ok(failClosedIdx > authIdx, 'must fail closed on !authorization.ok');
+  assert.ok(lookupIdx > failClosedIdx, 'must resolve student only after authorization passes');
+  assert.ok(adminIdx > failClosedIdx, 'must not instantiate admin client before authorization passes');
+  assert.ok(body.includes('if (lookupError)'), 'must surface lookup errors instead of returning Student not found');
+
+  const helperStart = src.indexOf('async function resolveAuthorizedStudentRecord(');
+  const helperEnd = src.indexOf('export async function toggleStudentActive(');
+  const helperBody = src.slice(helperStart, helperEnd);
+  assert.ok(helperBody.includes('getPgPool()'), 'student lookup helper must check pgPool first');
+  assert.ok(helperBody.includes('tenant_id = ANY($2::uuid[])'), 'pgPool lookup must parameterize tenant scope');
+  assert.ok(helperBody.includes('authorization.supabase'), 'student lookup helper must support authenticated session fallback');
+});
+
+test('provisionPortalAccountWithPassword recovers from stale profile_id and disambiguates colliding synthetic student emails', async () => {
+  const updatesToStudents: Array<Record<string, unknown>> = [];
+  const createdEmails: string[] = [];
+
+  const mockAdmin = {
+    auth: {
+      admin: {
+        createUser: async ({ email }: { email: string }) => {
+          createdEmails.push(email);
+          if (email === 'adm-001@student.schoolsaas.com') {
+            return {
+              data: { user: null },
+              error: { status: 422, message: 'A user with this email address has already been registered' },
+            };
+          }
+          return {
+            data: { user: { id: 'new-user-123' } },
+            error: null,
+          };
+        },
+        updateUserById: async () => ({ error: null }),
+      },
+    },
+    from: (table: string) => {
+      if (table === 'profiles') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({ data: null, error: null }),
+              ilike: () => ({
+                maybeSingle: async () => ({ data: null, error: null }),
+              }),
+            }),
+          }),
+          upsert: async () => ({ error: null }),
+          update: () => ({ eq: async () => ({ error: null }) }),
+        };
+      }
+      if (table === 'students') {
+        return {
+          update: (fields: Record<string, unknown>) => {
+            updatesToStudents.push(fields);
+            return {
+              eq: () => ({
+                eq: async () => ({ error: null }),
+              }),
+            };
+          },
+        };
+      }
+      throw new Error(`Unexpected table ${table}`);
+    },
+  };
+
+  const result = await provisionPortalAccountWithPassword({
+    adminSupabase: mockAdmin as unknown as Parameters<typeof provisionPortalAccountWithPassword>[0]['adminSupabase'],
+    tenantId: '11111111-2222-3333-4444-555555555555',
+    role: 'student',
+    fullName: 'Ada Lovelace',
+    email: null,
+    phone: null,
+    identifier: 'ADM-001',
+    recordTable: 'students',
+    recordId: 'abcdef12-3456-7890-abcd-ef1234567890',
+    existingProfileId: '99999999-9999-9999-9999-999999999999',
+    resetExistingPassword: true,
+  });
+
+  assert.equal(result.userId, 'new-user-123');
+  assert.equal(result.loginId, 'ADM-001');
+  assert.equal(result.mode, 'created');
+  assert.equal(createdEmails.length, 2);
+  assert.equal(createdEmails[0], 'adm-001@student.schoolsaas.com');
+  assert.match(createdEmails[1], /^adm-001-[a-z0-9]+@student\.schoolsaas\.com$/);
+  assert.deepEqual(updatesToStudents[0], { profile_id: null });
+  assert.deepEqual(updatesToStudents[1], { profile_id: 'new-user-123' });
 });
