@@ -26,5 +26,9 @@ CREATE INDEX IF NOT EXISTS idx_tenants_type ON public.tenants(type);
 ALTER TABLE public.tenants ALTER COLUMN slug DROP NOT NULL;
 
 -- Add a partial unique index: slug must be unique only when it is not null
+-- The original slug uniqueness is declared as a UNIQUE constraint in 001_foundation.sql.
+-- Drop the constraint first (which owns its backing index); also support databases
+-- where an earlier manual change left a standalone index with the same name.
+ALTER TABLE public.tenants DROP CONSTRAINT IF EXISTS tenants_slug_key;
 DROP INDEX IF EXISTS tenants_slug_key;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_tenants_slug_unique ON public.tenants(slug) WHERE slug IS NOT NULL;
