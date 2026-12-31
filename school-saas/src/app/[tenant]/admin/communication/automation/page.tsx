@@ -98,18 +98,20 @@ export default function AutomationRulesPage() {
   };
 
   return (
-    <div className="space-y-6 max-w-[1600px] animate-fade-in">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-[hsl(var(--text-primary))]">Automated Notification Rules</h1>
-          <p className="text-sm text-[hsl(var(--text-secondary))] mt-1">
+    <div className="space-y-5 max-w-[1600px] animate-fade-in">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-bold text-[hsl(var(--text-primary))] tracking-tight">
+            Automated Notification Rules
+          </h1>
+          <p className="text-xs sm:text-sm text-[hsl(var(--text-secondary))] mt-1">
             Configure event-driven trigger rules to automate attendance, invoice, and academic alerts.
           </p>
         </div>
         <button
           type="button"
           onClick={() => setModalOpen(true)}
-          className="flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-sm font-semibold hover:opacity-90 transition-opacity w-full sm:w-auto"
+          className="flex items-center justify-center gap-2 min-h-[44px] sm:min-h-[40px] px-4 py-2 rounded-lg bg-[hsl(var(--accent))] hover:bg-[hsl(var(--accent-hover))] text-white text-sm font-semibold transition-colors w-full sm:w-auto shrink-0 whitespace-nowrap"
         >
           <Plus className="w-4 h-4" /> Add Rule
         </button>
@@ -122,7 +124,66 @@ export default function AutomationRulesPage() {
       )}
 
       <div className="glass-card overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Mobile card list */}
+        <div className="md:hidden divide-y divide-[hsl(var(--border)/0.5)]">
+          {loading ? (
+            <div className="p-6 text-center text-sm text-[hsl(var(--text-tertiary))]">
+              Loading automation rules...
+            </div>
+          ) : rules.length === 0 ? (
+            <div className="p-6 text-center text-sm text-[hsl(var(--text-tertiary))]">
+              No automated notification rules configured yet.
+            </div>
+          ) : (
+            rules.map((row) => (
+              <div key={row.id} className="p-4 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start gap-2 min-w-0">
+                    <ShieldCheck className="w-4 h-4 text-[hsl(var(--accent))] shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-[hsl(var(--text-primary))] leading-snug">
+                        {row.name}
+                      </p>
+                      <p className="text-[11px] text-[hsl(var(--text-tertiary))]">{row.eventType}</p>
+                    </div>
+                  </div>
+                  <span
+                    className={`text-[11px] font-semibold uppercase shrink-0 ${
+                      row.active ? 'text-emerald-400' : 'text-rose-400'
+                    }`}
+                  >
+                    {row.active ? 'Active' : 'Disabled'}
+                  </span>
+                </div>
+                <p className="text-xs font-mono text-[hsl(var(--text-secondary))] break-words">
+                  {row.conditionSummary}
+                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="text-xs text-[hsl(var(--text-secondary))]">
+                    <span className="font-semibold text-[hsl(var(--text-primary))]">{row.targetGroup}</span>
+                    <span> · </span>
+                    <span className="uppercase">{row.channels.join(', ')}</span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busyId === row.id}
+                    onClick={() => void handleToggleRule(row)}
+                    className={`min-h-[40px] px-3.5 py-1.5 rounded-lg text-xs font-semibold hover:opacity-90 transition-opacity disabled:opacity-50 ${
+                      row.active
+                        ? 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
+                        : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                    }`}
+                  >
+                    {row.active ? 'Disable' : 'Enable'}
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Desktop & tablet table */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full">
             <thead>
               <tr className="border-b border-[hsl(var(--border))]">
@@ -177,10 +238,8 @@ export default function AutomationRulesPage() {
                     </td>
                     <td className="px-5 py-3.5">
                       <span
-                        className={`text-[10px] font-semibold px-2 py-0.5 rounded ${
-                          row.active
-                            ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-                            : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
+                        className={`text-[11px] font-semibold uppercase ${
+                          row.active ? 'text-emerald-400' : 'text-rose-400'
                         }`}
                       >
                         {row.active ? 'Active' : 'Disabled'}
@@ -191,7 +250,7 @@ export default function AutomationRulesPage() {
                         type="button"
                         disabled={busyId === row.id}
                         onClick={() => void handleToggleRule(row)}
-                        className={`px-3 py-1.5 rounded text-xs font-semibold hover:opacity-90 transition-opacity disabled:opacity-50 ${
+                        className={`min-h-[36px] px-3 py-1.5 rounded text-xs font-semibold hover:opacity-90 transition-opacity disabled:opacity-50 ${
                           row.active
                             ? 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
                             : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
@@ -209,14 +268,15 @@ export default function AutomationRulesPage() {
       </div>
 
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="glass-card w-full max-w-lg rounded-2xl border border-[hsl(var(--border))] p-6 space-y-5">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm p-2 sm:p-4">
+          <div className="glass-card w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl border border-[hsl(var(--border))] p-4 sm:p-6 space-y-5">
             <div className="flex items-center justify-between border-b border-[hsl(var(--border))] pb-3">
               <h2 className="text-lg font-bold text-[hsl(var(--text-primary))]">Create Automation Rule</h2>
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="p-1.5 rounded-lg hover:bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-secondary))]"
+                className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-lg hover:bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-secondary))]"
+                aria-label="Close modal"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -233,7 +293,7 @@ export default function AutomationRulesPage() {
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="e.g., Daily Student Absence SMS"
-                  className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
+                  className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
                 />
               </div>
 
@@ -245,7 +305,7 @@ export default function AutomationRulesPage() {
                   <select
                     value={eventType}
                     onChange={(e) => setEventType(e.target.value)}
-                    className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
+                    className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
                   >
                     <option value="attendance_absent">Student Marked Absent</option>
                     <option value="invoice_overdue">Invoice Overdue</option>
@@ -260,7 +320,7 @@ export default function AutomationRulesPage() {
                   <select
                     value={audienceType}
                     onChange={(e) => setAudienceType(e.target.value as CommAudience)}
-                    className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
+                    className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
                   >
                     <option value="all_parents">Parents &amp; Guardians</option>
                     <option value="all_students">Students</option>
@@ -279,7 +339,7 @@ export default function AutomationRulesPage() {
                   required
                   value={conditionExpression}
                   onChange={(e) => setConditionExpression(e.target.value)}
-                  className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
+                  className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
                 />
               </div>
 
@@ -291,7 +351,7 @@ export default function AutomationRulesPage() {
                   <select
                     value={templateId}
                     onChange={(e) => setTemplateId(e.target.value)}
-                    className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
+                    className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
                   >
                     <option value="">-- Use default event message --</option>
                     {templates.map((t) => (
@@ -315,7 +375,7 @@ export default function AutomationRulesPage() {
                         key={ch}
                         type="button"
                         onClick={() => toggleChannel(ch)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+                        className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold border ${
                           active
                             ? 'bg-[hsl(var(--accent)/0.15)] border-[hsl(var(--accent))] text-[hsl(var(--accent))]'
                             : 'bg-[hsl(var(--bg-tertiary))] border-[hsl(var(--border))] text-[hsl(var(--text-secondary))]'
@@ -328,18 +388,18 @@ export default function AutomationRulesPage() {
                 </div>
               </div>
 
-              <div className="flex justify-end gap-3 pt-2">
+              <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5 pt-2">
                 <button
                   type="button"
                   onClick={() => setModalOpen(false)}
-                  className="px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-secondary))]"
+                  className="min-h-[44px] sm:min-h-[40px] px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-secondary))] w-full sm:w-auto"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="flex items-center gap-2 px-5 py-2 rounded-lg bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-sm font-semibold disabled:opacity-50"
+                  className="flex items-center justify-center gap-2 min-h-[44px] sm:min-h-[40px] px-5 py-2 rounded-lg bg-[hsl(var(--accent))] hover:bg-[hsl(var(--accent-hover))] text-white text-sm font-semibold disabled:opacity-50 w-full sm:w-auto"
                 >
                   {saving && <Loader2 className="w-4 h-4 animate-spin" />}
                   Save Rule

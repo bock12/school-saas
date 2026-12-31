@@ -180,6 +180,21 @@ test('converted admin pages and dashboard components remove static prototype fix
       banned: ["badge: '3'", '💬'],
       required: ['pendingApprovalsCount'],
     },
+    {
+      file: 'src/app/[tenant]/admin/communication/page.tsx',
+      banned: ['rounded-full', 'animate-pulse'],
+      required: ['CommunicationTrendChart', 'getCommunicationDashboardData'],
+    },
+    {
+      file: 'src/app/[tenant]/admin/communication/layout.tsx',
+      banned: [],
+      required: ['CommunicationNav'],
+    },
+    {
+      file: 'src/app/[tenant]/admin/communication/internal/page.tsx',
+      banned: ['💬', 'animate-pulse'],
+      required: ['100dvh', '/admin/communication'],
+    },
   ];
 
   for (const spec of pages) {

@@ -88,21 +88,21 @@ export default function CommunicationSettingsPage() {
   };
 
   return (
-    <div className="space-y-6 max-w-[1600px] animate-fade-in">
-      <form onSubmit={handleSave} className="space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold text-[hsl(var(--text-primary))]">
+    <div className="space-y-5 max-w-[1600px] animate-fade-in">
+      <form onSubmit={handleSave} className="space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-xl sm:text-2xl font-bold text-[hsl(var(--text-primary))] tracking-tight">
               Communication Gateway Settings
             </h1>
-            <p className="text-sm text-[hsl(var(--text-secondary))] mt-1">
+            <p className="text-xs sm:text-sm text-[hsl(var(--text-secondary))] mt-1">
               Configure school sender identity, SMS cost rate tracking, SMTP relay host, and quiet hours policy.
             </p>
           </div>
           <button
             type="submit"
             disabled={loading || saving}
-            className="flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-sm font-semibold hover:opacity-90 transition-opacity w-full sm:w-auto disabled:opacity-50"
+            className="flex items-center justify-center gap-2 min-h-[44px] sm:min-h-[40px] px-4 py-2 rounded-lg bg-[hsl(var(--accent))] hover:bg-[hsl(var(--accent-hover))] text-white text-sm font-semibold transition-colors w-full sm:w-auto disabled:opacity-50 shrink-0 whitespace-nowrap"
           >
             {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
             Save Settings
@@ -121,7 +121,7 @@ export default function CommunicationSettingsPage() {
           </div>
         )}
 
-        <div className="glass-card p-6 space-y-6 max-w-2xl">
+        <div className="glass-card p-4 sm:p-6 space-y-6 w-full max-w-3xl">
           <div className="p-3.5 rounded-xl bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] flex items-start gap-3 text-xs text-[hsl(var(--text-secondary))]">
             <ShieldCheck className="w-4 h-4 text-[hsl(var(--accent))] shrink-0 mt-0.5" />
             <div>
@@ -149,7 +149,7 @@ export default function CommunicationSettingsPage() {
                   onChange={(e) => setSmsSenderId(e.target.value)}
                   placeholder="SCHOOLNAME"
                   maxLength={15}
-                  className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
+                  className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
                 />
               </div>
               <div>
@@ -162,7 +162,7 @@ export default function CommunicationSettingsPage() {
                   min="0"
                   value={smsUnitCostUsd}
                   onChange={(e) => setSmsUnitCostUsd(e.target.value)}
-                  className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
+                  className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] tabular-nums"
                 />
               </div>
             </div>
@@ -182,7 +182,7 @@ export default function CommunicationSettingsPage() {
                   value={emailSenderName}
                   onChange={(e) => setEmailSenderName(e.target.value)}
                   placeholder="School Administration"
-                  className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
+                  className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
                 />
               </div>
               <div>
@@ -194,7 +194,7 @@ export default function CommunicationSettingsPage() {
                   value={emailReplyTo}
                   onChange={(e) => setEmailReplyTo(e.target.value)}
                   placeholder="office@school.edu"
-                  className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
+                  className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
                 />
               </div>
               <div>
@@ -206,7 +206,7 @@ export default function CommunicationSettingsPage() {
                   value={smtpHost}
                   onChange={(e) => setSmtpHost(e.target.value)}
                   placeholder="smtp.provider.org"
-                  className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
+                  className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
                 />
               </div>
               <div>
@@ -219,21 +219,21 @@ export default function CommunicationSettingsPage() {
                   max="65535"
                   value={smtpPort}
                   onChange={(e) => setSmtpPort(e.target.value)}
-                  className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
+                  className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] tabular-nums"
                 />
               </div>
             </div>
           </div>
 
           <div className="space-y-4">
-            <div className="flex items-center justify-between pb-2 border-b border-[hsl(var(--border))]">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[hsl(var(--border))]">
               <h3 className="text-sm font-bold text-[hsl(var(--text-primary))]">School-Wide Quiet Hours</h3>
-              <label className="inline-flex items-center gap-2 text-xs text-[hsl(var(--text-secondary))] cursor-pointer">
+              <label className="inline-flex items-center gap-2 min-h-[40px] text-xs text-[hsl(var(--text-secondary))] cursor-pointer">
                 <input
                   type="checkbox"
                   checked={quietHoursEnabled}
                   onChange={(e) => setQuietHoursEnabled(e.target.checked)}
-                  className="rounded border-[hsl(var(--border))]"
+                  className="rounded border-[hsl(var(--border))] w-4 h-4"
                 />
                 Enforce Quiet Hours
               </label>
@@ -247,7 +247,7 @@ export default function CommunicationSettingsPage() {
                   type="time"
                   value={quietHoursStart}
                   onChange={(e) => setQuietHoursStart(e.target.value)}
-                  className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
+                  className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] tabular-nums"
                 />
               </div>
               <div>
@@ -258,7 +258,7 @@ export default function CommunicationSettingsPage() {
                   type="time"
                   value={quietHoursEnd}
                   onChange={(e) => setQuietHoursEnd(e.target.value)}
-                  className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
+                  className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))] tabular-nums"
                 />
               </div>
             </div>

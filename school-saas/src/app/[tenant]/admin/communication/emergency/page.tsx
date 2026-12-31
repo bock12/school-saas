@@ -84,18 +84,20 @@ export default function EmergencyAlertsPage() {
   };
 
   return (
-    <div className="space-y-6 max-w-[1600px] animate-fade-in">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-[hsl(var(--text-primary))]">Emergency Alerts Desk</h1>
-          <p className="text-sm text-[hsl(var(--text-secondary))] mt-1">
-            Dispatch high-priority safety and closure notices simultaneously across SMS, Email, Push, and Portal banners.
+    <div className="space-y-5 max-w-[1600px] animate-fade-in">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-bold text-[hsl(var(--text-primary))] tracking-tight">
+            Emergency Alerts Desk
+          </h1>
+          <p className="text-xs sm:text-sm text-[hsl(var(--text-secondary))] mt-1">
+            Dispatch urgent safety notices simultaneously across SMS, Email, Push, and Portal banners.
           </p>
         </div>
         <button
           type="button"
           onClick={() => setModalOpen(true)}
-          className="flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-red-500 hover:bg-red-600 text-white text-sm font-semibold transition-colors w-full sm:w-auto"
+          className="flex items-center justify-center gap-2 min-h-[44px] sm:min-h-[40px] px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-semibold transition-colors w-full sm:w-auto shrink-0 whitespace-nowrap"
         >
           <AlertTriangle className="w-4 h-4" /> Trigger Emergency Alert
         </button>
@@ -114,7 +116,37 @@ export default function EmergencyAlertsPage() {
       )}
 
       <div className="glass-card overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Mobile card list */}
+        <div className="md:hidden divide-y divide-[hsl(var(--border)/0.5)]">
+          {loading ? (
+            <div className="p-6 text-center text-sm text-[hsl(var(--text-tertiary))]">
+              Loading emergency alert history...
+            </div>
+          ) : alerts.length === 0 ? (
+            <div className="p-6 text-center text-sm text-[hsl(var(--text-tertiary))]">
+              No emergency alerts have been triggered for this school.
+            </div>
+          ) : (
+            alerts.map((row) => (
+              <div key={row.id} className="p-4 space-y-2">
+                <div className="flex items-start gap-2 min-w-0">
+                  <AlertTriangle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
+                  <p className="text-sm font-semibold text-red-400 leading-snug">{row.title}</p>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[hsl(var(--text-secondary))] tabular-nums">
+                  <span className="uppercase">{row.channels.join(', ')}</span>
+                  <span>{row.date}</span>
+                </div>
+                <p className="text-xs font-semibold text-emerald-400 tabular-nums">
+                  {row.confirmedPct}% confirmed ({row.readRecipients}/{row.totalRecipients})
+                </p>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Desktop & tablet table */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full">
             <thead>
               <tr className="border-b border-[hsl(var(--border))]">
@@ -153,11 +185,11 @@ export default function EmergencyAlertsPage() {
                         <span>{row.title}</span>
                       </div>
                     </td>
-                    <td className="px-5 py-3.5 text-sm text-[hsl(var(--text-secondary))]">{row.date}</td>
+                    <td className="px-5 py-3.5 text-sm text-[hsl(var(--text-secondary))] tabular-nums">{row.date}</td>
                     <td className="px-5 py-3.5 text-xs text-[hsl(var(--text-secondary))] uppercase">
                       {row.channels.join(', ')}
                     </td>
-                    <td className="px-5 py-3.5 text-xs text-emerald-400 font-bold">
+                    <td className="px-5 py-3.5 text-xs text-emerald-400 font-bold tabular-nums">
                       {row.confirmedPct}% confirmed ({row.readRecipients}/{row.totalRecipients})
                     </td>
                   </tr>
@@ -169,8 +201,8 @@ export default function EmergencyAlertsPage() {
       </div>
 
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="glass-card w-full max-w-lg rounded-2xl border border-red-500/30 p-6 space-y-5">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm p-2 sm:p-4">
+          <div className="glass-card w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl border border-red-500/30 p-4 sm:p-6 space-y-5">
             <div className="flex items-center justify-between border-b border-[hsl(var(--border))] pb-3">
               <div className="flex items-center gap-2 text-red-400">
                 <AlertTriangle className="w-5 h-5" />
@@ -179,7 +211,8 @@ export default function EmergencyAlertsPage() {
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="p-1.5 rounded-lg hover:bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-secondary))]"
+                className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-lg hover:bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-secondary))]"
+                aria-label="Close modal"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -193,7 +226,7 @@ export default function EmergencyAlertsPage() {
                 <select
                   value={audienceType}
                   onChange={(e) => setAudienceType(e.target.value as CommAudience)}
-                  className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
+                  className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
                 >
                   <option value="all_community">Entire School Community</option>
                   <option value="all_parents">All Parents &amp; Guardians</option>
@@ -214,7 +247,7 @@ export default function EmergencyAlertsPage() {
                         key={ch}
                         type="button"
                         onClick={() => toggleChannel(ch)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+                        className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold border ${
                           active
                             ? 'bg-red-500/20 border-red-500 text-red-300'
                             : 'bg-[hsl(var(--bg-tertiary))] border-[hsl(var(--border))] text-[hsl(var(--text-secondary))]'
@@ -237,7 +270,7 @@ export default function EmergencyAlertsPage() {
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="e.g., Immediate Campus Closure Notice"
-                  className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
+                  className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
                 />
               </div>
 
@@ -255,18 +288,18 @@ export default function EmergencyAlertsPage() {
                 />
               </div>
 
-              <div className="flex justify-end gap-3 pt-2">
+              <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5 pt-2">
                 <button
                   type="button"
                   onClick={() => setModalOpen(false)}
-                  className="px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-secondary))]"
+                  className="min-h-[44px] sm:min-h-[40px] px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-secondary))] w-full sm:w-auto"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={sending}
-                  className="flex items-center gap-2 px-5 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-semibold disabled:opacity-50"
+                  className="flex items-center justify-center gap-2 min-h-[44px] sm:min-h-[40px] px-5 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-semibold disabled:opacity-50 w-full sm:w-auto"
                 >
                   {sending && <Loader2 className="w-4 h-4 animate-spin" />}
                   Broadcast Urgent Alert

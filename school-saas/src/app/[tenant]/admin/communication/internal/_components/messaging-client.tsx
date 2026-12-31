@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { AlertTriangle, PhoneCall, Settings, X } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import ChatSidebar from './chat-sidebar';
 import ChatWindow from './chat-window';
@@ -443,7 +444,7 @@ export default function MessagingClient({
     if (peers.length === 0) return;
 
     const primaryPeer = peers[0];
-    setCallingToast(`${type === 'video' ? '🎥' : '📞'} Calling ${isGroup ? channel.name || 'Group' : primaryPeer.full_name}...`);
+    setCallingToast(`${type === 'video' ? 'Video calling' : 'Calling'} ${isGroup ? channel.name || 'Group' : primaryPeer.full_name}...`);
 
     // Send invite to each peer
     await Promise.all(peers.map(async (peer) => {
@@ -497,22 +498,29 @@ export default function MessagingClient({
 
 
   return (
-    <div className="flex h-[calc(100vh-8rem)] min-h-[500px] rounded-xl border border-[hsl(var(--border))] overflow-hidden shadow-xl bg-[hsl(var(--bg-primary))] relative">
+    <div className="flex h-full min-h-0 sm:rounded-xl border-y sm:border border-[hsl(var(--border))] overflow-hidden shadow-xl bg-[hsl(var(--bg-primary))] relative">
 
       {/* Error toasts */}
       {(dmError || groupError) && (
-        <div className="absolute top-4 left-1/2 -translate-x-1/2 z-50 bg-rose-600 text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-lg flex items-center gap-2 max-w-sm animate-fade-in">
-          <span className="shrink-0">⚠️</span>
-          <span>{dmError || groupError}</span>
-          <button onClick={() => { setDmError(null); setGroupError(null); }} className="ml-2 opacity-70 hover:opacity-100">✕</button>
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-50 bg-rose-600 text-white text-xs font-semibold px-3.5 py-2.5 rounded-xl shadow-lg flex items-center gap-2 w-[calc(100%-1.5rem)] sm:w-auto max-w-sm animate-fade-in">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span className="flex-1 min-w-0">{dmError || groupError}</span>
+          <button
+            type="button"
+            onClick={() => { setDmError(null); setGroupError(null); }}
+            className="min-w-[28px] min-h-[28px] inline-flex items-center justify-center rounded opacity-80 hover:opacity-100"
+            aria-label="Dismiss message"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
       {/* Calling toast */}
       {callingToast && (
-        <div className="absolute top-4 left-1/2 -translate-x-1/2 z-50 bg-emerald-700 text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-lg flex items-center gap-2 max-w-sm animate-fade-in">
-          <span className="w-2 h-2 rounded-full bg-white animate-pulse shrink-0" />
-          <span>{callingToast}</span>
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-50 bg-emerald-700 text-white text-xs font-semibold px-3.5 py-2.5 rounded-xl shadow-lg flex items-center gap-2 w-[calc(100%-1.5rem)] sm:w-auto max-w-sm animate-fade-in">
+          <PhoneCall className="w-4 h-4 shrink-0" />
+          <span className="truncate">{callingToast}</span>
         </div>
       )}
 
@@ -520,10 +528,10 @@ export default function MessagingClient({
       {!tenantId && (
         <div className="absolute inset-0 z-40 flex items-center justify-center bg-[hsl(var(--bg-primary)/0.95)] p-6">
           <div className="bg-[hsl(var(--bg-secondary))] border border-amber-500/30 rounded-2xl p-6 max-w-md text-center shadow-xl">
-            <div className="text-3xl mb-3">⚙️</div>
+            <Settings className="w-7 h-7 text-amber-500 mx-auto mb-3" />
             <h3 className="text-sm font-black text-[hsl(var(--text-primary))] mb-2">Database Setup Required</h3>
             <p className="text-xs text-[hsl(var(--text-secondary))] mb-4">Run the chat tables migration in your Supabase SQL Editor to enable messaging.</p>
-            <code className="block bg-[hsl(var(--bg-tertiary))] text-xs p-3 rounded-lg text-left font-mono text-amber-500 mb-3">
+            <code className="block bg-[hsl(var(--bg-tertiary))] text-xs p-3 rounded-lg text-left font-mono text-amber-500 mb-3 overflow-x-auto">
               supabase/migrations/026_chat_tables.sql
             </code>
             <p className="text-[10px] text-[hsl(var(--text-tertiary))]">Then enable Realtime on: chat_messages, chat_channels, chat_members</p>

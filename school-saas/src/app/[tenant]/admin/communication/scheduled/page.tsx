@@ -110,20 +110,20 @@ export default function ScheduledMessagesPage() {
   };
 
   return (
-    <div className="space-y-6 max-w-[1600px] animate-fade-in">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-[hsl(var(--text-primary))]">
-            Scheduled Announcements Timeline
+    <div className="space-y-5 max-w-[1600px] animate-fade-in">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-bold text-[hsl(var(--text-primary))] tracking-tight">
+            Scheduled Announcements
           </h1>
-          <p className="text-sm text-[hsl(var(--text-secondary))] mt-1">
+          <p className="text-xs sm:text-sm text-[hsl(var(--text-secondary))] mt-1">
             Schedule PTA reminders, fee invoice notices, or event countdowns for future delivery.
           </p>
         </div>
         <button
           type="button"
           onClick={() => setModalOpen(true)}
-          className="flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-sm font-semibold hover:opacity-90 transition-opacity w-full sm:w-auto"
+          className="flex items-center justify-center gap-2 min-h-[44px] sm:min-h-[40px] px-4 py-2 rounded-lg bg-[hsl(var(--accent))] hover:bg-[hsl(var(--accent-hover))] text-white text-sm font-semibold transition-colors w-full sm:w-auto shrink-0 whitespace-nowrap"
         >
           <Plus className="w-4 h-4" /> Schedule Message
         </button>
@@ -142,7 +142,58 @@ export default function ScheduledMessagesPage() {
       )}
 
       <div className="glass-card overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Mobile card list */}
+        <div className="md:hidden divide-y divide-[hsl(var(--border)/0.5)]">
+          {loading ? (
+            <div className="p-6 text-center text-sm text-[hsl(var(--text-tertiary))]">
+              Loading scheduled timeline...
+            </div>
+          ) : items.length === 0 ? (
+            <div className="p-6 text-center text-sm text-[hsl(var(--text-tertiary))]">
+              No pending scheduled announcements in queue.
+            </div>
+          ) : (
+            items.map((row) => (
+              <div key={row.id} className="p-4 space-y-3">
+                <div className="flex items-start gap-2 min-w-0">
+                  <Clock className="w-4 h-4 text-[hsl(var(--accent))] shrink-0 mt-0.5" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold text-[hsl(var(--text-primary))] leading-snug">
+                      {row.subject}
+                    </p>
+                    <p className="text-xs text-[hsl(var(--text-secondary))] mt-0.5">
+                      {row.target} · <span className="uppercase font-semibold">{row.channels.join(' + ')}</span>
+                    </p>
+                    <p className="text-[11px] text-[hsl(var(--text-tertiary))] mt-0.5 tabular-nums">
+                      {row.scheduledAt}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busyId === row.id}
+                    onClick={() => void handleSendNow(row.id)}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-xs font-semibold hover:bg-emerald-500/20 disabled:opacity-50"
+                  >
+                    <Send className="w-3.5 h-3.5" /> Send Now
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === row.id}
+                    onClick={() => void handleCancel(row.id)}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-lg bg-rose-500/10 text-rose-400 border border-rose-500/20 text-xs font-semibold hover:bg-rose-500/20 disabled:opacity-50"
+                  >
+                    <XCircle className="w-3.5 h-3.5" /> Cancel
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Desktop & tablet table */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full">
             <thead>
               <tr className="border-b border-[hsl(var(--border))]">
@@ -182,7 +233,9 @@ export default function ScheduledMessagesPage() {
                       </div>
                     </td>
                     <td className="px-5 py-3.5 text-sm text-[hsl(var(--text-secondary))]">{row.target}</td>
-                    <td className="px-5 py-3.5 text-xs text-[hsl(var(--text-secondary))]">{row.scheduledAt}</td>
+                    <td className="px-5 py-3.5 text-xs text-[hsl(var(--text-secondary))] tabular-nums">
+                      {row.scheduledAt}
+                    </td>
                     <td className="px-5 py-3.5 text-xs text-[hsl(var(--text-secondary))] font-bold uppercase">
                       {row.channels.join(' + ')}
                     </td>
@@ -192,7 +245,7 @@ export default function ScheduledMessagesPage() {
                           type="button"
                           disabled={busyId === row.id}
                           onClick={() => void handleSendNow(row.id)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-xs font-semibold hover:bg-emerald-500/20 disabled:opacity-50"
+                          className="inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-xs font-semibold hover:bg-emerald-500/20 disabled:opacity-50 whitespace-nowrap"
                         >
                           <Send className="w-3 h-3" /> Send Now
                         </button>
@@ -200,7 +253,7 @@ export default function ScheduledMessagesPage() {
                           type="button"
                           disabled={busyId === row.id}
                           onClick={() => void handleCancel(row.id)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-rose-500/10 text-rose-400 border border-rose-500/20 text-xs font-semibold hover:bg-rose-500/20 disabled:opacity-50"
+                          className="inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 rounded bg-rose-500/10 text-rose-400 border border-rose-500/20 text-xs font-semibold hover:bg-rose-500/20 disabled:opacity-50 whitespace-nowrap"
                         >
                           <XCircle className="w-3 h-3" /> Cancel
                         </button>
@@ -215,14 +268,15 @@ export default function ScheduledMessagesPage() {
       </div>
 
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="glass-card w-full max-w-lg rounded-2xl border border-[hsl(var(--border))] p-6 space-y-5">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm p-2 sm:p-4">
+          <div className="glass-card w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl border border-[hsl(var(--border))] p-4 sm:p-6 space-y-5">
             <div className="flex items-center justify-between border-b border-[hsl(var(--border))] pb-3">
               <h2 className="text-lg font-bold text-[hsl(var(--text-primary))]">Schedule Future Announcement</h2>
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="p-1.5 rounded-lg hover:bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-secondary))]"
+                className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-lg hover:bg-[hsl(var(--bg-tertiary))] text-[hsl(var(--text-secondary))]"
+                aria-label="Close modal"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -237,7 +291,7 @@ export default function ScheduledMessagesPage() {
                   <select
                     value={audienceType}
                     onChange={(e) => setAudienceType(e.target.value as CommAudience)}
-                    className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
+                    className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
                   >
                     <option value="all_parents">All Parents</option>
                     <option value="all_students">All Students</option>
@@ -255,7 +309,7 @@ export default function ScheduledMessagesPage() {
                     required
                     value={scheduledAt}
                     onChange={(e) => setScheduledAt(e.target.value)}
-                    className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
+                    className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
                   />
                 </div>
               </div>
@@ -272,7 +326,7 @@ export default function ScheduledMessagesPage() {
                         key={ch}
                         type="button"
                         onClick={() => toggleChannel(ch)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+                        className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold border ${
                           active
                             ? 'bg-[hsl(var(--accent)/0.15)] border-[hsl(var(--accent))] text-[hsl(var(--accent))]'
                             : 'bg-[hsl(var(--bg-tertiary))] border-[hsl(var(--border))] text-[hsl(var(--text-secondary))]'
@@ -295,7 +349,7 @@ export default function ScheduledMessagesPage() {
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
                   placeholder="e.g., Term Fee Reminder Notice"
-                  className="w-full h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
+                  className="w-full h-11 sm:h-10 px-3 rounded-lg bg-[hsl(var(--bg-tertiary))] border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-primary))]"
                 />
               </div>
 
@@ -313,18 +367,18 @@ export default function ScheduledMessagesPage() {
                 />
               </div>
 
-              <div className="flex justify-end gap-3 pt-2">
+              <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5 pt-2">
                 <button
                   type="button"
                   onClick={() => setModalOpen(false)}
-                  className="px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-secondary))]"
+                  className="min-h-[44px] sm:min-h-[40px] px-4 py-2 rounded-lg border border-[hsl(var(--border))] text-sm text-[hsl(var(--text-secondary))] w-full sm:w-auto"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="flex items-center gap-2 px-5 py-2 rounded-lg bg-gradient-to-r from-[hsl(var(--accent))] to-[hsl(var(--accent-hover))] text-white text-sm font-semibold disabled:opacity-50"
+                  className="flex items-center justify-center gap-2 min-h-[44px] sm:min-h-[40px] px-5 py-2 rounded-lg bg-[hsl(var(--accent))] hover:bg-[hsl(var(--accent-hover))] text-white text-sm font-semibold disabled:opacity-50 w-full sm:w-auto"
                 >
                   {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
                   Queue Announcement
