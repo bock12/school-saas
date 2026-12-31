@@ -148,7 +148,7 @@ Require typecheck, security tests, dependency audit, production build, and negat
 ## ADR-0007 — Student Directory Data Access and RLS Boundary
 
 **Date:** 2026-12-31  
-**Status:** PROPOSED — human acceptance required before implementation  
+**Status:** APPROVED — human project owner accepted 2026-12-31  
 **Authority:** TASK-0010 / Issue #55; ChatGPT Engineering Authority recommendation  
 **Evidence:** `.ai/05-WORKFLOW/TASK-0010-INITIAL-AUDIT.md`  
 **Related:** `students.records.view`, `students.records.manage`, `students.welfare.manage`, `health.records.view`, `school_staff_assignments`, `parents`, `student_parents`
