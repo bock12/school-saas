@@ -8,7 +8,7 @@ source_of_truth: github
 engineering_memory: .ai/
 previous_active_task:
   id: TASK-0009
-  status: MERGED_POST_MERGE_VERIFICATION_PENDING
+  status: COMPLETED_MERGED_POST_MERGE_VERIFIED
   title: "Mandatory PostgreSQL RLS boundary verification in CI"
   branch: security/task-0009-rls-main-reconciled
   github_issue: 52
@@ -21,6 +21,12 @@ active_task:
   github_issue: 55
   target_migration: null
 last_completed_task:
+  id: TASK-0009
+  status: MERGED_POST_MERGE_CI_CODEQL_VERIFIED
+  commit: d82e5655d1e2fb260324f32f4d1f91dce5b77941
+  pr_number: 54
+  branch: security/task-0009-rls-main-reconciled
+previous_completed_task:
   id: TASK-0008
   status: MERGED_POST_MERGE_CI_VERIFIED
   commit: 8ca03cbb75980fa3a1230f088b7c91d5a3c77ad5
