@@ -143,3 +143,68 @@ Migration 059 is additive and idempotent. Rollback, if required, is a forward mi
 ### Verification
 
 Require typecheck, security tests, dependency audit, production build, and negative authorization tests before merge. No live database migration is authorized by this ADR.
+
+
+## ADR-0007 — Student Directory Data Access and RLS Boundary
+
+**Date:** 2026-12-31  
+**Status:** PROPOSED — human acceptance required before implementation  
+**Authority:** TASK-0010 / Issue #55; ChatGPT Engineering Authority recommendation  
+**Evidence:** `.ai/05-WORKFLOW/TASK-0010-INITIAL-AUDIT.md`  
+**Related:** `students.records.view`, `students.records.manage`, `students.welfare.manage`, `health.records.view`, `school_staff_assignments`, `parents`, `student_parents`
+
+### Context
+
+The current base student RLS policies in migration 002 grant tenant-wide SELECT to any authenticated user whose profile tenant matches the row, and grant `FOR ALL` to same-tenant `school_admin` and `teacher` roles. The canonical application permission model is narrower and contextual: school/org administrators receive school scope; teachers receive department/class/offering scope through active functional assignments; students receive self scope; parents receive self/verified-child scope. The admin Student Directory page directly queries the base table through the session Supabase client and selects sensitive profile and welfare fields. The current PostgreSQL RLS suite does not test `students` or `class_enrollments`.
+
+The canonical TypeScript authorization engine is authoritative for application permissions. The database permission catalog is descriptive; the current database does not contain a normalized role-permission grant table. The trusted authorization context resolver already derives staff assignments and verified child-student IDs. RLS must not silently invent a second, broader permission model or rely on client-supplied tenant/resource identifiers.
+
+### Decision options
+
+**Option A — Scope-aware RLS on base student tables (recommended for evaluation)**
+- Replace broad student SELECT policy with explicit row predicates for: school/org/platform administrators; teacher rows reachable through active and correctly scoped staff assignments; student self row via `profile_id = auth.uid()`; and parent-linked child rows through verified `parents.profile_id` + `student_parents` relationships.
+- Restrict student INSERT/UPDATE/DELETE to school/org/platform administrative authority; teacher assignments do not grant student profile mutation.
+- Use narrowly scoped, `SECURITY DEFINER` predicate helpers only where required to avoid RLS recursion. Fix `search_path`, set a safe owner, revoke PUBLIC/anon execution, grant only the required authenticated execution, and keep helper predicates tenant- and relationship-aware.
+- Keep application action authorization mandatory; RLS is the independent data boundary, not a replacement for `students.records.view/manage` checks.
+- Protect health/welfare data separately. Because RLS is row-level rather than column-level, migrate or isolate legacy `medical_notes` and other sensitive health fields into the existing health module or a separately permissioned read path before allowing broader student-row visibility.
+- Move the admin directory read to a server-side permission-guarded query; do not depend on page layout access alone.
+
+**Option B — Restrict base-table access to privileged server paths**
+- Revoke broad authenticated SELECT/write access to `students`; expose narrowly defined views/RPCs or server actions for admin, teacher, student and parent workflows.
+- All privileged server reads/writes must use the canonical authorization context and explicit tenant/object predicates; all service-role/pg-pool bypasses require dedicated review and tests.
+- This reduces direct table exposure but requires a complete inventory and migration of every current session-client read and may increase privileged-server surface area.
+
+**Option C — Keep tenant-wide SELECT and rely on server guards**
+- Rejected as unsafe: direct PostgREST access remains available to authenticated tenant users, and server route/layout guards do not constrain direct database API requests.
+
+### Recommendation
+
+Proceed with a hybrid evaluation based on Option A: database row visibility should mirror the canonical tenant, staff-assignment, student-self and parent-child relationship boundaries; student profile mutations remain administrative; the admin directory uses an explicit guarded server read; and health/welfare fields are separated from general student profile visibility. Before implementation, complete a repository-wide inventory of direct student-table reads so no existing portal workflow is unintentionally broken.
+
+### Required safeguards and acceptance tests
+
+1. Same-tenant school admin can read/manage permitted student profiles; org admin can reach only verified child-school tenants; super admin retains approved platform scope.
+2. Teacher with active HOD/Form Master/Subject Teacher/Assistant Teacher/VP/Exam Officer assignment can read only the permitted department/class/offering/school student rows for that assignment; wrong, inactive, suspended, expired or foreign assignments deny.
+3. Teacher cannot create/update/delete student identity through direct PostgREST unless an explicit separate permission is approved.
+4. Student can read only the row linked to their authenticated profile; cannot read siblings/peers or change tenant/profile/admission identity.
+5. Parent can read only students linked through a verified parent profile and `student_parents` relation; forged parent/student IDs and cross-tenant links deny.
+6. Anonymous, inactive, missing-tenant, foreign-tenant and unlinked principals see no student rows and cannot mutate.
+7. Health/welfare data is not disclosed by ordinary student-directory reads; only explicitly authorized health/welfare actions return it.
+8. PostgreSQL 17 tests use non-service-role principals and at least two tenants. Test the actual migrations and policies, not source strings alone.
+9. Server action tests prove authorization occurs before privileged client/pg access. Directory pagination/search must retain trusted tenant predicates.
+10. Preserve existing portal functionality and historical records. No live Supabase operation is included.
+
+### Consequences and risks
+
+- Requires a focused RLS migration and likely security-definer helper functions or safe views/RPCs.
+- Requires an audit of all direct `students`/related-table access paths and a test fixture that models staff assignments and parent-child relationships.
+- Health-field separation may require a non-destructive data migration and compatibility reads; do not drop legacy fields until data reconciliation and rollback are proven.
+- Any divergence between TypeScript grants and SQL predicates must be caught by contract tests and documented.
+
+### Rollout and rollback
+
+Use additive, forward-only migrations. Validate existing tenant/relationship data and duplicate/invalid assignments before adding constraints. Do not execute migrations on live Supabase under TASK-0010. Rollback must preserve existing student records and relationships; never restore broad `FOR ALL` policies as a convenience fallback.
+
+### Approval
+
+**Pending Human Project Owner decision.** No RLS, schema or application boundary implementation is authorized under this ADR until the owner accepts or revises the proposed approach.
