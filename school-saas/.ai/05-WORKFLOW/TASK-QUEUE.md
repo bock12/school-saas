@@ -240,3 +240,12 @@ Prevent public self-service registration from granting paid entitlements from cl
 **GitHub Issue:** [#52](https://github.com/bock12/school-saas/issues/52)  
 
 The broad TASK-0006 RLS test currently reads `DATABASE_URL` and silently selects `test.skip` when it is absent. CI provisions PostgreSQL 17 and sets only `TASK_0007_TEST_DATABASE_URL`. Align the harness and workflow so this suite runs against the disposable local PostgreSQL service and cannot silently skip in CI. Reproduce required schema/migrations safely; enforce loopback-only CI connectivity; add regression coverage for environment alignment. Do not weaken RLS or use live Supabase. No live database operation is authorized.
+
+
+## TASK-0010 — Student Directory Comprehensive Audit and Remediation
+**Status:** IN_PROGRESS / AUTHORIZED · **Priority:** HIGH · **Security classification:** HIGH · **Owner:** SchoolSaaS Engineering implementation team · **Supervisor:** ChatGPT Engineering Authority  
+**Specification:** `.ai/05-WORKFLOW/TASK-0010.md`  
+**Authorization:** `.ai/05-WORKFLOW/messages/MSG-0027.md`  
+**GitHub Issue:** [#55](https://github.com/bock12/school-saas/issues/55)
+
+Comprehensively audit and remediate the Admin Dashboard Student Directory across directory UX/data integrity, registration/editing, student identity/lifecycle, academic-year enrollment history, admissions integration, guardians, portal access, ID cards, connected academic/attendance/discipline/finance data, server authorization, tenant isolation, RLS, and automated tests. Preserve historical records; separate permanent student identity from academic-year enrollment; require one authoritative idempotent admissions enrollment path; never allow a lifecycle validation error to trigger weaker direct insertion. Begin with Phase 0 read-only discovery and source-grounded findings. No live Supabase access/migration, production deployment, destructive operation, or merge/release is authorized. See the task specification for scope, invariants, acceptance criteria and phase gates.
