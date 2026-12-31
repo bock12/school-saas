@@ -12,13 +12,19 @@ previous_active_task:
   status: COMPLETED
   title: "Phase 3D Cohort 3D-2: post-merge authorization verification (Issue #31)"
   branch: security/task-0007-issue-31-behavioral-verification
-active_task:
+previous_active_task:
   id: TASK-0009
-  parent_task: SECURITY-TEST-RELIABILITY
-  status: ACTIVE
+  status: COMPLETED_MERGED
   title: "Mandatory PostgreSQL RLS boundary verification in CI"
-  branch: security/task-0009-rls-ci-enforcement
+  branch: security/task-0009-rls-main-reconciled
   github_issue: 52
+active_task:
+  id: TASK-0010
+  parent_task: STUDENT-DIRECTORY
+  status: ACTIVE
+  title: "Student Directory comprehensive audit and remediation"
+  branch: null
+  github_issue: 55
   target_migration: null
 last_completed_task:
   id: TASK-0008
@@ -33,11 +39,11 @@ previous_completed_task:
   pr_number: 19
   branch: ai-eos/task-0007-phase-3c-cohort-4-enrollment-rpc
 last_instruction:
-  id: MSG-0026
+  id: MSG-0027
   from: chatgpt
   to: engineering
   type: AUTHORIZED_TASK
-  task_id: TASK-0009
+  task_id: TASK-0010
   status: ACTIVE
 last_response:
   id: MSG-0022
@@ -167,3 +173,5 @@ protocol:
 
 # Updated 2026-12-29: PR #51 merged as e0f6b999034c816f3eb2c69ef4fdeba9c56d6e20; current main verified. TASK-0008 main primary CI and CodeQL passed; lint baseline remains a known failure.
 # TASK-0009 authorized under MSG-0026 / Issue #52: fix silent skip of the broad TASK-0006 RLS suite by aligning DATABASE_URL vs TASK_0007_TEST_DATABASE_URL and preparing a clean disposable PostgreSQL 17 CI database. No live DB access/migration/deployment.
+
+# Updated 2026-12-31: TASK-0010 authorized by owner, GitHub Issue #55, specification TASK-0010.md, authorization MSG-0027. Phase 0 read-only discovery first. No live Supabase, deployment, destructive action, or merge authorized.
