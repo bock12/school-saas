@@ -38,10 +38,12 @@ CREATE POLICY "Tenant users view calendar events" ON public.academic_calendar_ev
 
 CREATE POLICY "School admins manage calendar events" ON public.academic_calendar_events
     FOR ALL TO authenticated USING (
-        tenant_id = public.get_user_tenant_id() AND
-        EXISTS (
-            SELECT 1 FROM public.user_roles ur
-            JOIN public.roles r ON ur.role_id = r.id
-            WHERE ur.user_id = auth.uid() AND r.name IN ('school_admin', 'super_admin', 'org_admin')
+        tenant_id = public.get_user_tenant_id()
+        AND EXISTS (
+            SELECT 1
+            FROM public.profiles p
+            WHERE p.id = auth.uid()
+              AND p.tenant_id = public.academic_calendar_events.tenant_id
+              AND p.role::text IN ('school_admin', 'super_admin', 'org_admin')
         )
     );

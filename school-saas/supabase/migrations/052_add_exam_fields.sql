@@ -38,6 +38,7 @@ ALTER TABLE public.exam_results_approval ADD COLUMN IF NOT EXISTS principal_appr
 
 -- Add columns to exam_malpractices if they don't exist
 ALTER TABLE public.exam_malpractices ADD COLUMN IF NOT EXISTS student_id TEXT;
+ALTER TABLE public.exam_malpractices ADD COLUMN IF NOT EXISTS subject_id TEXT;
 ALTER TABLE public.exam_malpractices ADD COLUMN IF NOT EXISTS exam_schedule_id UUID;
 ALTER TABLE public.exam_malpractices ADD COLUMN IF NOT EXISTS class_name TEXT;
 ALTER TABLE public.exam_malpractices ADD COLUMN IF NOT EXISTS resolution TEXT;
@@ -49,37 +50,11 @@ ALTER TABLE public.exam_malpractices ADD COLUMN IF NOT EXISTS resolved BOOLEAN D
 ALTER TABLE public.exam_results_approval ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.exam_malpractices ENABLE ROW LEVEL SECURITY;
 
--- Tenant Isolation Policy for exam_results_approval
-CREATE POLICY "Tenant users view exam_results_approval" ON public.exam_results_approval
-    FOR SELECT TO authenticated
-    USING (tenant_id = public.get_user_tenant_id());
-
--- Admin Management Policy for exam_results_approval
-CREATE POLICY "Admins manage exam_results_approval" ON public.exam_results_approval
-    FOR ALL TO authenticated
-    USING (
-        tenant_id = public.get_user_tenant_id()
-        AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin())
-    )
-    WITH CHECK (
-        tenant_id = public.get_user_tenant_id()
-    );
-
--- Tenant Isolation Policy for exam_malpractices
-CREATE POLICY "Tenant users view exam_malpractices" ON public.exam_malpractices
-    FOR SELECT TO authenticated
-    USING (tenant_id = public.get_user_tenant_id());
-
--- Admin Management Policy for exam_malpractices
-CREATE POLICY "Admins manage exam_malpractices" ON public.exam_malpractices
-    FOR ALL TO authenticated
-    USING (
-        tenant_id = public.get_user_tenant_id()
-        AND (public.is_school_admin() OR public.is_org_admin() OR public.is_super_admin())
-    )
-    WITH CHECK (
-        tenant_id = public.get_user_tenant_id()
-    );
+-- RLS policies for these tables are established by migration 046, which
+-- restricts exam approval and malpractice data to privileged tenant roles.
+-- Do not recreate policies here: doing so duplicates policy names and, more
+-- importantly, a tenant-wide SELECT policy would weaken the disciplinary-data
+-- boundary established by migration 046.
 
 -- Indexes for performance
 CREATE INDEX IF NOT EXISTS idx_exam_results_approval_session_id ON public.exam_results_approval(session_id);

@@ -144,14 +144,23 @@ CREATE TABLE IF NOT EXISTS public.stream_subject_rules (
   sort_order          INTEGER NOT NULL DEFAULT 0,
   is_active           BOOLEAN NOT NULL DEFAULT true,
   created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  UNIQUE (stream_id, subject_id, COALESCE(academic_year_id, '00000000-0000-0000-0000-000000000000'::uuid))
+  updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_ssr_tenant  ON public.stream_subject_rules(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_ssr_stream  ON public.stream_subject_rules(stream_id);
 CREATE INDEX IF NOT EXISTS idx_ssr_subject ON public.stream_subject_rules(subject_id);
 CREATE INDEX IF NOT EXISTS idx_ssr_year    ON public.stream_subject_rules(academic_year_id);
+
+-- PostgreSQL does not permit expressions inside table-level UNIQUE constraints.
+-- Preserve the intended NULL-means-all-years uniqueness with two partial indexes.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ssr_stream_subject_year_unique
+  ON public.stream_subject_rules(stream_id, subject_id, academic_year_id)
+  WHERE academic_year_id IS NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ssr_stream_subject_all_years_unique
+  ON public.stream_subject_rules(stream_id, subject_id)
+  WHERE academic_year_id IS NULL;
 
 -- ============================================================
 -- 7. STUDENT STREAM ASSIGNMENTS

@@ -7,7 +7,7 @@ import pg from 'pg';
 const { Client } = pg;
 const migrationPath = path.join(process.cwd(), 'supabase/migrations/063_academic_calendar_tenant_integrity.sql');
 const migrationSql = fs.readFileSync(migrationPath, 'utf8');
-const databaseUrl = process.env.TASK_0007_TEST_DATABASE_URL;
+const databaseUrl = process.env.CALENDAR_TEST_DATABASE_URL;
 
 test('calendar tenant-integrity migration declares all tenant-aware foreign keys', () => {
   assert.match(migrationSql, /terms_tenant_academic_year_fk/);
@@ -23,9 +23,9 @@ test('calendar tenant-integrity migration declares all tenant-aware foreign keys
 
 (databaseUrl ? test : test.skip)('PostgreSQL 17 enforces tenant-safe academic calendar references', async () => {
   const testDatabaseUrl = databaseUrl ?? '';
-  assert.ok(testDatabaseUrl, 'TASK_0007_TEST_DATABASE_URL is required for database integration tests');
+  assert.ok(testDatabaseUrl, 'CALENDAR_TEST_DATABASE_URL is required for isolated calendar integration tests');
   const testHost = new URL(testDatabaseUrl).hostname;
-  assert.ok(['localhost', '127.0.0.1', '::1'].includes(testHost), 'TASK_0007_TEST_DATABASE_URL must use a local disposable PostgreSQL instance');
+  assert.ok(['localhost', '127.0.0.1', '::1'].includes(testHost), 'CALENDAR_TEST_DATABASE_URL must use a local disposable PostgreSQL instance');
 
   const client = new Client({
     connectionString: testDatabaseUrl,
@@ -37,7 +37,7 @@ test('calendar tenant-integrity migration declares all tenant-aware foreign keys
   try {
     const version = await client.query('SHOW server_version_num');
     const versionNum = Number(version.rows[0].server_version_num);
-    assert.ok(versionNum >= 170000 && versionNum < 180000, 'TASK_0007_TEST_DATABASE_URL must point to PostgreSQL 17');
+    assert.ok(versionNum >= 170000 && versionNum < 180000, 'CALENDAR_TEST_DATABASE_URL must point to PostgreSQL 17');
 
     async function createBaselineSchema() {
       await client.query(`

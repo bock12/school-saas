@@ -41,7 +41,7 @@ CREATE POLICY "School admins view tenant inquiries"
         SELECT 1 FROM public.profiles p
         WHERE p.id = auth.uid()
           AND p.tenant_id = public.school_inquiries.tenant_id
-          AND p.role IN ('school_admin', 'org_admin', 'super_admin', 'registrar')
+          AND p.role::text IN ('school_admin', 'org_admin', 'super_admin', 'registrar')
       )
     )
   );
