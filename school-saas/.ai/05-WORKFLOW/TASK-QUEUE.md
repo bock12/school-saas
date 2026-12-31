@@ -234,12 +234,12 @@ Prevent public self-service registration from granting paid entitlements from cl
 
 
 ## TASK-0009 — Mandatory PostgreSQL RLS Boundary Verification in CI
-**Status:** APPROVED / AUTHORIZED · **Priority:** HIGH · **Security classification:** HIGH · **Owner:** Gemini/Antigravity · **Supervisor:** ChatGPT Engineering & Security Authority  
+**Status:** MERGED / POST-MERGE VERIFICATION PENDING · **Priority:** HIGH · **Security classification:** HIGH · **Owner:** Gemini/Antigravity · **Supervisor:** ChatGPT Engineering & Security Authority  
 **Specification:** `.ai/05-WORKFLOW/TASK-0009.md`  
 **Authorization:** `.ai/05-WORKFLOW/messages/MSG-0026.md`  
 **GitHub Issue:** [#52](https://github.com/bock12/school-saas/issues/52)  
 
-The broad TASK-0006 RLS test currently reads `DATABASE_URL` and silently selects `test.skip` when it is absent. CI provisions PostgreSQL 17 and sets only `TASK_0007_TEST_DATABASE_URL`. Align the harness and workflow so this suite runs against the disposable local PostgreSQL service and cannot silently skip in CI. Reproduce required schema/migrations safely; enforce loopback-only CI connectivity; add regression coverage for environment alignment. Do not weaken RLS or use live Supabase. No live database operation is authorized.
+PR #54 merged to main at `d82e5655d1e2fb260324f32f4d1f91dce5b77941`. PR-head primary CI, CodeQL and Dependency Review passed; PostgreSQL 17 bootstrap, full migrations, typecheck, security tests, production audit and build passed. Separate lint baseline remains failing on existing repository-wide debt. Post-merge CodeQL run #333 was still in progress at last verification; confirm it before closing TASK-0009. No live Supabase operation was performed.\n\nOriginal objective: align the broad TASK-0006 RLS test harness with the disposable CI database variable and make CI fail closed. The broad TASK-0006 RLS test previously read `DATABASE_URL` and silently selects `test.skip` when it is absent. CI provisions PostgreSQL 17 and sets only `TASK_0007_TEST_DATABASE_URL`. Align the harness and workflow so this suite runs against the disposable local PostgreSQL service and cannot silently skip in CI. Reproduce required schema/migrations safely; enforce loopback-only CI connectivity; add regression coverage for environment alignment. Do not weaken RLS or use live Supabase. No live database operation is authorized.
 
 
 ## TASK-0010 — Student Directory Comprehensive Audit and Remediation
