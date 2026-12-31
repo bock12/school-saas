@@ -217,3 +217,31 @@ Add focused unit/action contracts, PostgreSQL 17 non-service-role RLS tests, int
 
 **ADR-0007 — Student Directory data access and RLS boundary** is drafted separately in `.ai/02-ARCHITECTURE/DECISIONS.md` and requires human acceptance before the first RLS/application boundary implementation slice. No application implementation should begin on Slice A until the owner accepts the selected approach.
 
+
+
+## Phase 1 evidence addendum — 2026-12-31 (read-only)
+
+Reviewed current-main source for the Student Directory page, student detail page, shared student Server Actions, admissions actions, authorization context resolver, and migrations 002, 016, 047, 048 and 055. This is repository-source evidence only; no live database state, effective deployed grants, browser behavior, or runtime exploitability was tested.
+
+### Confirmed repository findings
+
+1. **Base student and enrollment RLS remain tenant-wide.** Migration 002 enables RLS on `students` and `class_enrollments`, but its SELECT policies use only `tenant_id = get_user_tenant_id()`. Its `FOR ALL` student and class-enrollment policies also include the `teacher` base role alongside `school_admin`. This conflicts with the canonical permission engine's denial of teacher/student/parent requests for school-wide `students.records.view` absent qualifying scope.
+2. **Directory direct read exposes a broad profile projection.** `src/app/[tenant]/admin/students/page.tsx` reads students directly with the session Supabase client and selects DOB, personal contact, guardian contact, blood group and `medical_notes`. It fetches the whole tenant set before client-side pagination.
+3. **Student detail page has another direct access surface.** `src/app/[tenant]/admin/students/[id]/page.tsx` directly reads student profile including `medical_notes`, class enrollments, attendance, grades and fee invoices/payments through the session client. It also uses a PostgreSQL pool path for house allocation. This page needs a full permission and sensitive-field inventory, not just a student-row guard.
+4. **Privileged shared student actions.** `src/lib/actions/students.ts` calls the canonical application authorization guard, then uses `getPgPool()` or `createAdminClient()` for reads/writes. Explicit tenant predicates exist on the inspected student read queries, but the privileged paths bypass RLS; authorization context, scope, and field minimization must therefore be verified for every exported action.
+5. **Authorization context shape.** `resolveAuthorizationContext` loads active school staff assignments for the single current academic year and verified parent-linked student IDs via `parents.profile_id` and `student_parents`. It currently returns those IDs/assignments to the TypeScript authorization engine; they are not automatically available inside PostgreSQL RLS. Multiple current academic years fail closed for assignment resolution.
+6. **Parent relation policies are also broad.** Migration 016 enables RLS on `parents` and `student_parents`, but SELECT is tenant-wide (or org-admin child-tenant-wide); INSERT/UPDATE/DELETE are similarly tenant/org scoped, not constrained to verified parent-child relationships or narrow administrative roles. Junction rows have cascading FKs to students and parents. This is a separate boundary to reconcile, not a safe source of parent authorization by itself.
+7. **Lifecycle schema is additive but current UI/actions are not aligned.** Migration 055 adds `students.lifecycle_status`, `class_enrollments.enrollment_outcome` and `is_current`. The lifecycle trigger synchronizes `is_active` when lifecycle status changes, but an update to `is_active` alone does not change lifecycle status. The current directory and detail page projections inspected do not include lifecycle status or enrollment outcome/current flag.
+8. **History preservation risk is structural.** Migration 002 defines cascading student FKs for class enrollments and other academic/attendance/finance records; migration 055 later adds RESTRICT references for some graduation/lifecycle records. Routine hard deletion can therefore still remove historical records in the earlier cascade-linked domains and may be blocked by later restrictive references.
+9. **Canonical permission model is scope-aware.** Migration 047 describes `students.records.view` as offering-scoped and `students.records.manage` as school-scoped, and persists staff assignments in `school_staff_assignments`. The resolver's active assignment rows include assignment type, department, section and subject offering IDs. SQL policy design must explicitly translate this trusted data model without allowing caller-supplied IDs to establish authority.
+
+### Important evidence limits / unresolved inventory
+
+- The complete set of direct `students`, `class_enrollments`, `parents`, `student_parents`, attendance, grades, fee and health reads/writes across all portals, APIs, background jobs, RPCs, views and migrations has not yet been exhaustively enumerated. Phase 1 remains open.
+- Exact migration filenames and current source show the relevant parent migration as `016_parents_sponsors.sql` and lifecycle migration as `055_academic_lifecycle_foundation.sql`; use these canonical paths in subsequent work.
+- Need inspect complete admission allocation flow and the full migration 048 function body, including parent junction writes and execution grants; inspect health/welfare schema and all consumers; inspect later migrations that may alter student/parent/enrollment policies or grants.
+- No current deployed Supabase policy/grant state has been queried. Migration source alone does not prove the live database has these exact policies.
+
+### Phase 1 disposition
+
+**IN PROGRESS — read-only access-path inventory.** No application source, schema, migration, RLS policy, dependency or infrastructure changes have been made under this phase. Next work is to finish the access matrix, inspect later policy/grant changes and health/welfare consumers, and define compatibility/test coverage before proposing an implementation branch.
