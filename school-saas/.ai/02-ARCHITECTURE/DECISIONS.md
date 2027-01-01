@@ -213,7 +213,7 @@ Use additive, forward-only migrations. Validate existing tenant/relationship dat
 ## ADR-0007A — Parent Relationship Capabilities and Connected Student Data Boundaries
 
 **Date:** 2027-01-01  
-**Status:** PROPOSED — requires Human Project Owner approval before implementation  
+**Status:** APPROVED — human project owner accepted 2027-01-01  
 **Authority:** TASK-0010 / Issue #55  
 **Related:** ADR-0007; `students`, `class_enrollments`, `attendance`, `grades`, `fee_invoices`, `fee_payments`, `parents`, `student_parents`, `discipline_incidents`, health and ID-card tables; canonical student/finance/health/discipline permissions
 
@@ -263,4 +263,4 @@ May require new canonical parent/family permission keys and TypeScript role/func
 
 ### Approval
 
-**Pending Human Project Owner decision.** No parent relationship capability/RLS or parent-permission implementation beyond already-approved ADR-0007 is authorized until the owner accepts or revises this proposal.
+**APPROVED by the Human Project Owner on 2027-01-01 (“proceed”).** This authorizes repository implementation and security-test work within ADR-0007A. It does not authorize live Supabase access or migration execution, production deployment, destructive data operations, or PR merge.
