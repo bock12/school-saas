@@ -368,3 +368,49 @@ Use the canonical trusted authorization context or explicitly require an active 
 - `attendance.ts`: 2 exported async functions; they use canonical attendance permissions and privileged pool queries. Each roster/write must be tested against the teacher's actual section/offering assignment, not just tenant membership.
 
 These findings raise the priority of the parent/health/portal access review. They are not implemented or patched yet; Phase 1 remains open pending the remaining module/API inventory and final design/test plan.
+
+
+## Phase 1 security findings extension II — 2027-01-01
+
+Inspection of additional student-linked action modules found further privileged entry points and public disclosure concerns.
+
+### HIGH-09 — Student ID-card module exports privileged raw-ID helpers without authorization
+
+**Evidence**
+- `src/lib/actions/student-id-card.ts` is a module-level `'use server'` file.
+- Exported helpers `readStudentCardSummariesByTenantId(tenantId)`, `readLatestStudentIdCardSummary(tenantId, studentId)` and `readOpenIncidentForStudent(tenantId, studentId)` call the privileged PostgreSQL pool and accept raw tenant/student IDs without an internal auth/ownership check.
+- `readOpenIncidentForStudent` returns an incident row including descriptive/resolution fields and student identifiers. The summary helpers expose card serial/status/issuance information.
+- `readStudentIdCardConfigByTenantId` is another exported privileged helper; its configuration/signer data also requires an appropriate trusted server-only call boundary.
+
+**Impact**  
+Treat these as privileged exported server-action entry points, not private helpers. A caller may be able to request another tenant's student card history or incident information by supplying IDs. Runtime exploitability has not been tested.
+
+**Required direction**  
+Move internal raw-ID database helpers into a non-`use server` server-only module and keep them non-exported from the action surface where possible. Any remaining exported action must authenticate and authorize internally, derive tenant/student ownership from trusted session context, and apply the correct ID-card/incident permissions. Add negative cross-tenant and arbitrary-student-ID tests.
+
+### MEDIUM-06 — Public ID-card verification returns more student information than its stated privacy contract
+
+**Evidence**
+- Exported `verifyPublicStudentIdCard` is intentionally public and documents that it exposes “zero student PII”.
+- Its response includes full name, admission number, avatar URL, class, section, house, academic year, card serial, issue/expiry/revocation information and open missing/stolen incident alert. The query can be keyed by admission number or card serial.
+- No rate-limiting/abuse-control enforcement is visible in this function; infrastructure-level protection was not inspected.
+
+**Impact**  
+A person who knows or can guess a valid admission number/card serial can retrieve a detailed student identity and school-placement profile. The response contradicts the stated privacy contract and reveals incident status.
+
+**Required direction**  
+Define the minimum public verification payload (prefer valid/invalid/revoked status, school identity and minimal card metadata only); remove student name/photo/house/class/admission number and sensitive incident details unless explicitly required and approved. Add anti-enumeration/rate-limit controls at the API boundary and tests for exact-match behavior and response minimization.
+
+### Cross-module inventory extension
+
+- `discipline.ts`: 10 exported functions. Most use `students.records.view` or `students.welfare.manage` and privileged pool access. `getPortalConductRecords` is a custom portal reader and needs parent/student relationship scope and released/confidential-case checks verified end-to-end.
+- `documents.ts`: 6 exported functions; use canonical `documents.records.view/manage` guards (one transition function delegates). File download authorization, parent/student ownership and storage object tenant boundaries remain to be verified.
+- `allocations.ts`: 9 exported functions; core operations use `students.records.view/manage`; `commitAutoAllocationPlan` delegates to guarded `bulkAllocateStudents`. Verify section/academic-year/student ownership and transaction semantics.
+- `transfers.ts`: 4 exported functions; canonical student view/manage guards and privileged SQL. Verify student lifecycle update, current enrollment, finance balance, destination tenant and audit-history atomicity.
+- `promotions.ts`: 4 exported functions; canonical student view/manage guards and privileged SQL. Verify assignment/academic-year ownership, promotion transaction and reversal semantics.
+- `graduation.ts`: 31 exported functions; canonical graduation permissions and privileged access. Student identity/enrollment reads are present; verify tenant and student ownership in every query, especially certificate verification/public endpoints and candidate bulk operations.
+- `student-id-card.ts`: 16 exported functions; guarded admin actions coexist with the raw-ID unguarded helpers described in HIGH-09 and intentionally public verification described in MEDIUM-06.
+- `portal-lifecycle.ts`: 1 exported server action authenticates the Supabase user and derives student/parent rows by `profile_id`, but does not check profile active status; include it in HIGH-08 remediation.
+- `examinations.ts`: 36 exported functions use canonical exam permissions and privileged access. Transcript/report-card/merit/analytics consumers include student data; complete row-scope and projection mapping is still required.
+
+Phase 1 is still PARTIALLY COMPLETE. This extension records source-level entry points and issues; it does not establish runtime exploitability, current live grants, or full review of every query inside each module.
