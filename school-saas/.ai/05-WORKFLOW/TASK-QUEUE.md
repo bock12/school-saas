@@ -257,3 +257,12 @@ Comprehensively audit and remediate the Admin Dashboard Student Directory across
 - Phase 1 read-only inventory: PARTIALLY COMPLETE; base student/enrollment/parent/health policy lineage and primary app access surfaces documented in `TASK-0010-INITIAL-AUDIT.md`.
 - Remaining Phase 1 work: exhaustive exported-action and portal/API consumer map; student-linked academic/exam/finance/discipline/document/transfer paths; grants/default privileges and view/RPC inventory from repository source; complete role/field/operation matrix.
 - No application or migration changes; no live Supabase access. Continue TASK-0010 Phase 1 before implementation.
+
+
+### TASK-0010 Phase 1 follow-up — 2027-01-01
+
+- Additional HIGH findings recorded: exported unguarded `getParent360Extras` privileged read; unguarded raw-ID student ID-card helpers in a `'use server'` module; inactive-profile omission in shared route guard and student/parent portal contexts.
+- MEDIUM finding recorded: public ID-card verification response returns substantially more student identity/placement/incident detail than its stated zero-PII contract.
+- Verified admin/student/parent layouts use `requireTenantRole`; this guard omits `profiles.is_active`. Direct directory/detail page queries are route-protected but still need minimized server projections and RLS.
+- Connected module export inventories started for discipline, documents, allocations, transfers, promotions, graduation, examinations and ID cards. Per-query review remains outstanding.
+- Phase 1 remains PARTIALLY COMPLETE. Continue read-only inventory; do not start implementation until exit criteria are satisfied.
