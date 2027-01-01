@@ -210,12 +210,12 @@ Use additive, forward-only migrations. Validate existing tenant/relationship dat
 **APPROVED by the Human Project Owner on 2026-12-31 (“Yes, proceed”).** This authorizes repository implementation and security-test work within ADR-0007's safeguards. It does not authorize live Supabase access or migration execution, production deployment, destructive data operations, or PR merge.
 
 
-## ADR-0007A — Parent Relationship Capability and Family Data Boundaries
+## ADR-0007A — Parent Relationship Capabilities and Connected Student Data Boundaries
 
 **Date:** 2027-01-01  
 **Status:** PROPOSED — requires Human Project Owner approval before implementation  
 **Authority:** TASK-0010 / Issue #55  
-**Related:** ADR-0007; `parents`, `student_parents`; `students.records.view`; `finance.invoices.view`; `health.records.view`
+**Related:** ADR-0007; `students`, `class_enrollments`, `attendance`, `grades`, `fee_invoices`, `fee_payments`, `parents`, `student_parents`, `discipline_incidents`, health and ID-card tables; canonical student/finance/health/discipline permissions
 
 ### Context
 
@@ -229,6 +229,18 @@ The current trusted authorization resolver treats every `student_parents` row fo
 4. **Parent portal preview:** admin-preview mode is restricted to designated school/org/platform administrators; it must not be inferred from any school-scoped student-read permission. The target parent and all children must be revalidated against the authorized tenant.
 5. **Self-service:** parent portal reads derive the parent identity and linked student IDs from the authenticated profile. Emergency contacts and sponsors receive only the expressly approved minimum capabilities; they do not become full guardians by virtue of a junction row.
 6. **RLS and privileged actions:** database helpers and privileged server actions must use the same typed relationship semantics. Parent clients cannot create, update, delete or self-elevate relationship edges.
+
+### Connected student-data scope extension
+
+The repository audit also confirms that migration 002's tenant-wide SELECT policies remain on `attendance`, `grades`, `fee_invoices` and `fee_payments`; migration 007 permits any same-tenant teacher to perform `FOR ALL` on attendance and grades without active assignment checks. Discipline migration 061 likewise permits tenant-wide teacher access to non-confidential incidents/notes and minor-incident insertion. These connected tables must follow the same canonical authorization dimensions rather than treating same-tenant membership as sufficient:
+
+- **Attendance and grades:** student self scope; parent relationship capability scope; teacher scope from active HOD/Form Master/Subject Teacher/Assistant Teacher assignments as the canonical permission registry allows; school-wide access only for roles explicitly granted school scope. Mutations must use the operation-specific attendance/exam permissions.
+- **Fee invoices and payments:** student self and permitted parent/sponsor relationship capabilities; school/org/platform finance authority only where canonical `finance.invoices.view/manage` permits. Student-record or exam permissions do not imply finance access.
+- **Discipline/welfare:** dedicated discipline permissions for school-wide case workspace access; assigned student/welfare scope for teacher actions; confidential/released-to-guardian rules preserved independently of row visibility.
+- **Health and ID-card/security records:** explicit health or ID-card/security permissions; no implicit disclosure from ordinary student directory permission. Public verification remains a deliberately minimized exception.
+- **Relationship edges:** all parent/student link writes are privileged administrative operations; direct parent clients cannot create or mutate relationship authority.
+
+The first implementation plan must group these related tables into dependency-aware slices, not apply a broad tenant-only policy replacement to every module at once. Each slice must retain current portal behavior through narrowly scoped server reads/RPCs and have its own PostgreSQL 17 role/operation tests.
 
 ### Alternatives
 
