@@ -521,3 +521,17 @@ If authenticated table grants permit these writes, a tenant user may create a pa
 
 **Required direction**  
 Restrict parent and relationship-edge mutations to authorized administrative server paths/RPCs; deny direct parent-role INSERT/UPDATE/DELETE on these tables. Require relationship creation to validate both parent and student belong to the same tenant, record actor/reason/effective dates, and preserve history on revocation. Add composite tenant-aware FKs or equivalent fail-closed integrity triggers after validating existing data. Parent self-service may update only its own approved contact fields through a guarded action; it cannot change profile binding, student_id, parent_id, relationship type or capability flags. Add PostgreSQL 17 tests for forged links, parent-row hijack, edge rewrites, foreign-tenant IDs and ordinary parent write denial.
+
+
+## Phase 1 test-coverage cross-check — 2027-01-01
+
+The relevant test files were inspected to distinguish source-contract/unit coverage from actual PostgreSQL boundary coverage.
+
+- `tests/security/rls-database-boundary.test.ts` is the PostgreSQL 17 RLS suite enforced by TASK-0009, but its current fixture/tests do not create or assert `students`, `class_enrollments`, `parents` or `student_parents` rows. The student/parent RLS gap is therefore not closed by TASK-0009.
+- `tests/security/enrollment-rpc-security.test.ts` does test the admissions `enroll_applicant` RPC and verifies student/parent creation, tenant checks and idempotency, but it is not a general RLS matrix for student or parent tables.
+- `tests/student/student-portal.test.ts` is a source-contract/UI test; it does not run a real database authorization matrix and does not assert inactive profile denial.
+- `tests/health/health-module.test.ts`, `tests/discipline/discipline-module.test.ts`, `tests/documents/documents-module.test.ts`, `tests/allocations/allocation-transfers.test.ts` and `tests/graduation/grad-001-lifecycle.test.ts` include unit/static source/migration assertions but do not run the full authenticated multi-tenant RLS role/operation matrix required by ADR-0007.
+- No dedicated parent module test file exists in the current test tree. Parent portal relationship semantics, admin preview, parent data redaction, and forged relationship writes lack focused tests.
+- `tests/student/student-id-card-and-settings.test.ts` claims public verification exposes zero PII but only asserts that email/phone/guardian/health/DOB/address columns are not selected. It does not assert that returned `full_name`, `admission_number`, `avatar_url`, `class_name`, `section_name`, `house_name`, academic year and incident status are absent. The current test therefore misses the MEDIUM-06 disclosure.
+
+**Testing disposition:** add dedicated PostgreSQL 17 non-service-role tests for students, class_enrollments, parents and student_parents to the existing CI harness. Add action-level negative tests for HIGH-06 through HIGH-14 and update public ID-card verification contract tests to assert the entire response shape. Static regex assertions alone are insufficient for the RLS boundary.
