@@ -276,3 +276,14 @@ Comprehensively audit and remediate the Admin Dashboard Student Directory across
 - **Confirmed findings:** HIGH-01 through HIGH-17; MEDIUM-01 through MEDIUM-08. Key domains include base student/enrollment RLS, parent relationship self-elevation, attendance/grades/fees RLS, discipline RLS, health-field projection, inactive profiles, unguarded privileged server actions, ID-card runtime DDL/public verification, destructive history paths, and transaction/lifecycle defects.
 - **Next:** complete remaining read-only repository access-path, grant/default-privilege, view/RPC and test inventory; then prepare a dependency-aware implementation plan and test matrix. No application code/migrations/live Supabase changes have occurred.
 - **Execution constraints:** no live Supabase operation, production deployment, destructive data change, or PR merge is authorized by this task.
+
+
+## TASK-0010 supervisory reconciliation — 2027-01-01 (supersedes earlier TASK-0010 status blocks)
+
+- ADR-0007 hybrid scope-aware student RLS design: **OWNER APPROVED**.
+- ADR-0007A Parent Relationship Capabilities and Connected Student Data Boundaries: **OWNER APPROVED 2027-01-01**, recorded in MSG-0028. Earlier text in this queue describing ADR-0007A as proposed/pending is historical and superseded.
+- Phase 1 read-only inventory: **PARTIALLY COMPLETE**. The latest action, directory/detail and portal trace is in TASK-0010-INITIAL-AUDIT.md. Complete query-by-query export matrix, role/permission × resource/operation/scope matrix, repository SQL function/view/ACL review, and disposable PostgreSQL 17 test matrix remain open.
+- HIGH-19 is recorded for admissions stage progression without a server-enforced transition graph/prerequisite checks and automatic docs_verified assertion on Verification-to-Interview. Fee-clearance permission separation remains subject to canonical entitlement review.
+- HIGH-18 overlaps HIGH-08 and is not a distinct root cause. HIGH-15 is narrowed because migration 046 already hardened five core identity helper functions with active-profile checks; only remaining uncovered helpers/paths remain in scope. Earlier broad statements are superseded by the evidence reconciliation in the audit report.
+- Current main was rechecked at 7d36571146556f82f11b9d8e45d2ff29468eb2da. PR #56 remains an open draft documentation PR and is one commit behind main; it has not been merged. The latest documentation branch head is e20817896eb04b0072c16b3567693557c02be1e4 at the time of this note.
+- No application source, SQL migration, infrastructure, live Supabase resource, deployment or destructive operation has been changed/performed under TASK-0010. No TASK-0010 tests/build/browser/live-catalog verification has been performed.
