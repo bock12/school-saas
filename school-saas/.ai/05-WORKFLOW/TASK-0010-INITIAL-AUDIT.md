@@ -446,3 +446,20 @@ Do not use `students.records.view` as a proxy for parent-directory or parent-por
 ### HIGH-07 role-matrix clarification
 
 The emergency contact medical-alert leak is confirmed for `exam_officer`: the role has school-scoped `students.records.view` but does not have `health.records.view`. Thus the existing `authorizeParentsRead` gate can pass for the emergency workspace while omitting the health permission check. This is not merely a future-drift concern.
+
+
+## Phase 1 student ID-card schema fallback finding — 2027-01-01
+
+### HIGH-11 — Runtime ID-card helpers create public tables without applying RLS or migration safeguards
+
+**Evidence**
+- `src/lib/actions/student-id-card.ts` defines `ensureStudentIdCardsTable(pool)` and `ensureIncidentAndAccessTables(pool)`.
+- These functions execute `CREATE TABLE IF NOT EXISTS` and index DDL at runtime for `student_id_cards`, `student_id_card_incidents` and `student_id_card_access_logs`.
+- The runtime DDL does not enable RLS, create the migration-defined policies, add all migration-defined tenant-integrity protections, or verify table grants. The migration files 072/073 do define RLS/policies, but the runtime fallback is not equivalent.
+- `verifyPublicStudentIdCard` calls `ensureIncidentAndAccessTables`, so a public verification request can reach this runtime schema-creation path if the tables are absent. Other exported helper/action paths also call these ensure functions.
+
+**Impact**  
+If the relevant migrations have not been applied, runtime requests can create tables without the intended RLS boundary and with schema/integrity behavior different from the authoritative migrations. This also makes application requests mutate production schema at runtime and creates a migration-order race. Actual live migration state and table grants were not queried.
+
+**Required direction**  
+Remove runtime CREATE TABLE/INDEX fallbacks from application request paths. Treat migrations 072/073 as the only schema authority; fail closed with a controlled migration-required error when tables are absent. Add source-contract tests that prohibit runtime DDL in application modules and PostgreSQL tests proving the migration-created policies/grants/tenant constraints. Do not execute any live migration as part of this task without separate approval.
