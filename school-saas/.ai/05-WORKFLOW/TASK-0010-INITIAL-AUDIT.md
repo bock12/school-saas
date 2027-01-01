@@ -463,3 +463,20 @@ If the relevant migrations have not been applied, runtime requests can create ta
 
 **Required direction**  
 Remove runtime CREATE TABLE/INDEX fallbacks from application request paths. Treat migrations 072/073 as the only schema authority; fail closed with a controlled migration-required error when tables are absent. Add source-contract tests that prohibit runtime DDL in application modules and PostgreSQL tests proving the migration-created policies/grants/tenant constraints. Do not execute any live migration as part of this task without separate approval.
+
+
+## Phase 1 parent relationship-scope finding — 2027-01-01
+
+### HIGH-12 — Canonical parent authorization treats every student-parent link as full verified-child authority
+
+**Evidence**
+- `resolveAuthorizationContext` in `src/lib/auth/authorization-context-resolver.ts` loads a parent row by `profile_id` and tenant, but does not require `parents.is_active = true`.
+- It then selects every `student_parents.student_id` for that parent/tenant without filtering relationship type, `is_primary`, `is_emergency_contact`, or any explicit portal capability/consent state.
+- `authorization-engine.ts` grants parent self-scoped access to a target student whenever `target.ownerId` appears in `verifiedChildStudentIds`.
+- The parent portal UI/service already distinguishes `parent_guardian`, `sponsor`, `emergency_contact` and `authorized_guardian`, with different academic/attendance/fee/health redaction rules. Those relationship-specific restrictions are not represented in the canonical trusted authorization context.
+
+**Impact**  
+An active parent-role profile linked only as an emergency contact or other limited relationship may be treated by the general authorization engine as a full verified parent of that student. An inactive parent record may also contribute child IDs. Any action using a student resource with parent self-scope can consequently over-authorize access beyond the portal role redactions. This is a source-level authorization inconsistency; no exploit was attempted.
+
+**Required direction**  
+Resolve parent relationship capabilities from trusted database state, requiring an active parent record and an explicit authorized relationship type/consent/status. Carry typed relationship grants/capabilities—not a flat student ID list—into the authorization context, and evaluate each permission against the relationship's allowed data domains. Ensure sponsors, emergency contacts and authorized guardians receive only their defined capabilities. Add PostgreSQL and authorization-engine tests for each relationship type, inactive parent, revoked/deleted link, unrelated child and cross-tenant link.
