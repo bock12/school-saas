@@ -245,3 +245,73 @@ Reviewed current-main source for the Student Directory page, student detail page
 ### Phase 1 disposition
 
 **IN PROGRESS — read-only access-path inventory.** No application source, schema, migration, RLS policy, dependency or infrastructure changes have been made under this phase. Next work is to finish the access matrix, inspect later policy/grant changes and health/welfare consumers, and define compatibility/test coverage before proposing an implementation branch.
+
+
+## Phase 1 inventory update — 2027-01-01 (repository-only)
+
+**Reviewed main HEAD:** `148ed576adf6a832da6d31196e52d941c1a1dc69`. The inventory below is based on the checked-in source and migration sequence. It is not a live database audit, runtime exploit test, or claim that every downstream module has been exhaustively traced.
+
+### A. Current policy definitions and migration lineage
+
+- Migration `002_school_modules.sql` enables RLS on `students` and `class_enrollments`. It creates tenant-wide SELECT policies and `FOR ALL` policies for super admins plus tenant `school_admin`/ `teacher` users.
+- Migration `007_academics_rls_refactor.sql` replaces the `FOR ALL` policies but retains both the tenant-wide SELECT policies from 002 and teacher-wide `FOR ALL` access. No later migration in the inspected 008–077 sequence replaces the base `students` or `class_enrollments` policies. Migration 046 hardens other tables/helpers but does not narrow these student policies.
+- Migration `016_parents_sponsors.sql` enables RLS on `parents` and `student_parents`; its four operations on each table are tenant-wide (with org-admin child-tenant expansion). These policies do not require a parent profile to be linked to the child for row visibility and do not enforce narrow staff mutation permissions.
+- Migration `047_rbac_database_foundation.sql` defines the canonical permission catalog and `school_staff_assignments`. `students.records.view` is offering-scoped; `students.records.manage` is school-scoped. Staff assignment types are vice_principal, exam_officer, hod, form_master, subject_teacher and assistant_teacher. Existing SQL helpers validate some assignment types (HOD, Form Master, Exam Officer, Vice Principal), but no reviewed helper yet resolves all student-to-offering/section access types for student RLS.
+- Migration `048_admissions_enrollment_security.sql` makes `enroll_applicant(UUID, UUID)` executable by service_role only. The canonical RPC has security checks and idempotency tests, but the application admissions action still contains the separately identified lifecycle-error fallback/direct-insert path; this must be removed/reconciled in its own slice.
+- Migration `057_medical_health_module.sql` creates dedicated health tables and strict tenant + school/org/super-admin RLS. However, its `FOR ALL` health-table policies use the same broad admin role condition for both read and write; they do not distinguish the separate canonical `health.*.manage` permissions. Direct table grants/effective live behavior were not inspected.
+- Migrations 058–061 add documents, allocation/transfers and discipline records with several RESTRICT student references. Migrations 072–073 add student ID-card policies. These do not replace the base student/enrollment policies. Migrations 054/055/056/057/058/059/061 introduce RESTRICT references in some new domains, but earlier cascade references remain.
+
+### B. Access-path matrix (confirmed samples; inventory remains open)
+
+| Surface | Data / operation | Authorization observed | Database path | Finding / next check |
+|---|---|---|---|---|
+| Admin Student Directory page | Students + nested class_enrollments; personal and guardian contacts, DOB, blood group, medical_notes | No explicit page-level guard in page source; inherited layout protection not yet verified | Session Supabase direct read; full tenant collection then client pagination; pool for house allocations | HIGH: direct read and health field overexposure; move to guarded minimal server query and server pagination |
+| Student detail page | Student, enrollment, attendance, grades, fee invoices/payments; includes medical_notes | No explicit page-level guard in inspected page source; inherited route/layout guard not yet verified | Session Supabase direct reads; pool for house allocation | HIGH: broad sensitive aggregation; separately authorize student profile, health, discipline and finance panels |
+| Shared student Server Actions | list/get/create/update/delete/toggle/credentials | Canonical `students.records.view/manage` guard | Pool or service-role Supabase; explicit tenant predicates on inspected primary queries | HIGH: privileged access bypasses RLS; delete cascades; create/enrollment separate writes; update can edit medical_notes; audit field minimization and all exported methods |
+| Admin parent create/link/delete actions | Parent and student-parent records | `students.records.manage` | Session Supabase; broad RLS permits tenant operations | HIGH: multi-write non-atomic parent + child link; validate all IDs before create; delete parent cascades junction rows; review audit/retention |
+| Parent management shared actions | Family, relationship and parent analytics; student and fee aggregates | `students.records.view` or `students.records.manage` helper | PostgreSQL pool / privileged queries | HIGH: privileged reads need per-function tenant, parent/child scope and field-level review; exhaustive export inventory outstanding |
+| Parent detail page | Parent + linked children; all active students list | `requireSchoolAdmin` | Session Supabase + pool for enrollment lookup | Direct joins and broad RLS; verify the guard binds requested tenant and no non-admin path renders this page |
+| Health actions | Health profiles, allergies, visits, medications, administration logs, immunizations; some base student fields | Canonical `health.records.view`, `health.records.manage`, `health.visits.manage`, `health.medications.manage` | Pool / service-role Supabase | HIGH: privileged queries bypass RLS; review each export; policy's role-only FOR ALL write gate is broader than distinct manage permissions if table grants allow |
+| Student portal | Own student profile, enrollment, grades, attendance, fees, parent links; student can update phone/address | Session identity resolved then pool queries; student row bound by `profile_id` and tenant; staff preview intentionally chooses a tenant student | PostgreSQL pool | HIGH review: profile resolver needs explicit active-profile and tenant binding; staff-preview semantics need separate constrained path; no fallback to another student for student actor was observed |
+| Admissions | Applicant-to-student RPC, student/parent/Auth provisioning, allocation/history | Canonical admission guards; RPC actor validation | Service-role RPC + privileged writes | HIGH: transaction/compensation boundaries and direct-insert lifecycle fallback require dedicated remediation |
+| Attendance | Student/enrollment roster, attendance writes | `attendance.records.view` / `attendance.sessions.mark` | PostgreSQL pool | Scope-aware action guard exists; SQL queries use tenant predicates; verify class/section/subject assignment is applied to every roster/read/write |
+| Discipline / transfers / documents / ID cards | Student-linked records | Module-specific guards and RLS vary | Session / pool / service-role paths vary | Inventory each module's exported actions and direct table access before declaring phase complete |
+
+### C. Sensitive-field classification
+
+- **General directory-safe candidate fields:** student ID, name, admission number, avatar, lifecycle status, current class/section, enrollment state. These still require tenant and row-scope authorization.
+- **Restricted personal data:** DOB, gender, personal email/phone, home address, guardian names/phones/emails/relationships, portal linkage. Return only fields needed by the caller's task and role.
+- **Health-sensitive data:** legacy `students.blood_group` and `students.medical_notes`; dedicated health profile/chronic conditions, allergies/severity, clinic visits/vitals/treatment, medication/prescription and administration, immunization. Do not return these from general directory/list/detail projections. Dedicated health permissions and separate health actions must gate access. Row-level RLS alone cannot hide columns.
+- **Other sensitive linked data:** fees/payments, discipline case notes, confidential documents, safeguarding/welfare information, ID-card incidents. Each needs independent permission and response projection; student row access must not implicitly grant access to all linked modules.
+
+### D. RLS implementation design constraints
+
+1. Replace—not merely add alongside—the existing permissive student, enrollment, parent and junction policies. PostgreSQL permissive policies OR together; leaving a tenant-wide SELECT policy in place would nullify narrower new policies.
+2. Use fixed-search_path, narrowly granted SECURITY DEFINER helpers only where needed. Helpers must derive caller identity from `auth.uid()`, validate active profile/tenant, and derive assignment/child relationships from trusted database rows. Never accept a caller-provided tenant, assignment, student or parent ID as proof of authority.
+3. Define row predicates for school/org/super admins, assigned teachers (subject/assistant teacher, form master, HOD, vice principal, exam officer as canonical permissions allow), student self, and verified parent-child links. Offering-scoped read must be implemented from actual current enrollment + subject offering/section mapping; do not approximate it with any same-tenant teacher role.
+4. Separate row access from column sensitivity. Remove legacy medical fields from general student API projections and move/bridge their management into the dedicated health domain with an auditable, non-lossy data migration plan if schema relocation is required.
+5. Separate SELECT, INSERT, UPDATE and DELETE policy semantics. No broad teacher mutation. Parent self-service must be limited to verified linked child records and the specific portal capabilities; no parent ability to create or rewrite relationship edges.
+6. Privileged server reads/writes remain guarded by canonical application authorization and explicit tenant/resource predicates; they must not become a bypass around the new row/field scopes.
+
+### E. Staged implementation and compatibility plan (proposal)
+
+- **Slice 1 — Authorization helpers + student/enrollment RLS:** add deterministic helper functions and replace base student/enrollment policies; add PG17 tests for anonymous, tenant A/B admins, unassigned/assigned teacher types, student self/other, verified parent child/other, inactive actors and org/super-admin boundaries. Keep service-role tests separate from authenticated RLS tests.
+- **Slice 2 — Parent/junction RLS:** narrow parent profile visibility and relationship-edge management; prevent parents from enumerating unrelated families or changing their own linkage; preserve admin family workflows. Include same-tenant cross-family and cross-tenant tests.
+- **Slice 3 — Health boundary:** separate base student projections from health data; align health table SELECT/INSERT/UPDATE/DELETE policies with distinct canonical permissions; migrate legacy `blood_group`/`medical_notes` without data loss and verify counts/checksums before/after in disposable PostgreSQL tests.
+- **Slice 4 — Application read paths:** route directory and detail reads through guarded minimal projections; split student detail sections by permission; audit privileged Server Actions and parent/health/attendance/portal actions; add server pagination and deterministic enrollment selection.
+- **Slice 5 — lifecycle/admissions/transactions:** replace hard delete with archive/transition; transactional manual student + enrollment + parent linking; remove admissions direct-insert fallback; idempotent provisioning/recovery and audit history.
+- **Compatibility/rollback:** migrations must be additive and repeatable. Before policy replacement, preserve the exact previous policy definitions in the migration/rollback notes. A rollback restores the prior policy set only as a controlled emergency compatibility action (not as an acceptable security steady state). Avoid dropping or rewriting data. For health field relocation, use expand → dual-read/write or backfill+verification → cutover → later deprecation; do not drop legacy columns until owner-approved retention and reconciliation are complete.
+
+### F. Test matrix required before Slice 1 can close
+
+- Authenticated PostgreSQL 17 tests with actual migration policies under distinct `anon`, `authenticated` JWT claims and non-service-role sessions.
+- Tenant A/B isolation for every base and linked table; cross-tenant FKs/relationship edge rejection.
+- Role/scope matrix: school admin; org admin authorized child and unrelated tenant; super admin; teacher with each active assignment type and no assignment; inactive/revoked/expired assignment; student self and another student; parent verified child and unrelated child; anonymous.
+- Operation matrix: SELECT, INSERT, UPDATE (old-row + new-row scope), DELETE. Explicitly prove teacher cannot mutate base student identity and parent cannot mutate relationship links.
+- Health: ordinary directory/admin roles cannot read health fields; only authorized health actors can read/manage; view-only actor cannot write; medication logs append-only; cross-tenant denial.
+- Privileged-action contracts: every exported action authorizes before pool/admin-client access, validates tenant/resource ownership, returns minimal projection, and does not execute on denial.
+- Integrity/regression: cascade/delete preservation, current enrollment, concurrent admission/idempotency, parent linking, portal profile binding, pagination/count correctness, and browser workflows.
+
+### G. Phase 1 status / remaining work
+
+**PARTIALLY COMPLETE — do not mark Phase 1 complete yet.** The key base policies, primary directory/detail paths, student/parent/health shared action entry points, authorization resolver, and principal migration lineage have been inspected. The remaining inventory must enumerate all exported actions in `src/lib/actions/parents.ts`, `health.ts`, `student-portal.ts`, `attendance.ts`, discipline/documents/transfers, all parent/student portal pages, all admissions API routes and student-linked academic/exam/finance consumers; inspect effective table grants/default privileges and all relevant view/RPC definitions from repository migrations; and complete per-path field/scope classification. No app code or migration has been changed in this phase.
