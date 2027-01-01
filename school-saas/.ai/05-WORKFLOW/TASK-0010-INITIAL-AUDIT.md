@@ -535,3 +535,20 @@ The relevant test files were inspected to distinguish source-contract/unit cover
 - `tests/student/student-id-card-and-settings.test.ts` claims public verification exposes zero PII but only asserts that email/phone/guardian/health/DOB/address columns are not selected. It does not assert that returned `full_name`, `admission_number`, `avatar_url`, `class_name`, `section_name`, `house_name`, academic year and incident status are absent. The current test therefore misses the MEDIUM-06 disclosure.
 
 **Testing disposition:** add dedicated PostgreSQL 17 non-service-role tests for students, class_enrollments, parents and student_parents to the existing CI harness. Add action-level negative tests for HIGH-06 through HIGH-14 and update public ID-card verification contract tests to assert the entire response shape. Static regex assertions alone are insufficient for the RLS boundary.
+
+
+## Phase 1 inactive-profile RLS helper finding — 2027-01-01
+
+### HIGH-15 — Existing RLS identity helpers do not reject inactive profiles
+
+**Evidence**
+- Migration 001 defines `public.get_user_tenant_id()` by selecting `profiles.tenant_id` for `auth.uid()` without checking `profiles.is_active`.
+- `public.is_super_admin()` likewise checks only ID + role. Migration 003 defines `public.is_school_admin()` checking only ID + role; migration 014 defines `public.is_org_admin()` checking only ID + role. None of these helper predicates checks `profiles.is_active` in the inspected source.
+- Existing student/enrollment and parent RLS policies call these helpers and tenant predicates. Thus inactive profile sessions may continue to satisfy RLS predicates when Auth sessions remain valid and table grants permit access.
+- Application route guards `requireTenantRole` also omit `is_active` (HIGH-08), so route and database layers share the same lifecycle enforcement gap.
+
+**Impact**  
+Deactivating a profile does not reliably revoke its tenant identity or admin-role RLS predicates. This can preserve direct PostgREST access after the product considers the account inactive. Live session revocation and effective table grants were not tested.
+
+**Required direction**  
+Create a single trusted active-principal predicate (or harden the existing helpers with backward-compatible semantics) that checks authenticated user, active profile, tenant membership and role. Apply it consistently in route guards, RLS helpers, privileged action authorization and parent relationship resolution. Add PG17 tests for inactive admin, inactive teacher, inactive student, inactive parent and still-valid Auth JWTs.
