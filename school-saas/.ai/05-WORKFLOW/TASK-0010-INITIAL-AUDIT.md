@@ -579,3 +579,20 @@ ADR-0007A has been expanded and retitled **Parent Relationship Capabilities and 
 ### MEDIUM-08 — Health RLS omits Vice Principal despite canonical health.records.view grant
 
 Migration 057's health SELECT policies allow only school_admin/org_admin/super_admin. The canonical TypeScript role matrix explicitly grants `vice_principal` school-scoped `health.records.view` (and the health test asserts that grant), but the SQL policies do not include `is_vice_principal()`. Health Server Actions use privileged pool access after the canonical guard, so those paths may work while direct authenticated RLS reads by a Vice Principal fail. Align the SQL read predicate with the canonical view permission while keeping all health writes denied to Vice Principal; add a PostgreSQL 17 allow-read/deny-write test. This is an access inconsistency, not evidence of unauthorized disclosure.
+
+
+## Phase 1 privileged student projection finding — 2027-01-01
+
+### HIGH-17 — General student-read Server Actions return all student columns, including health data, to exam officers
+
+**Evidence**
+- `getStudents` and `getStudentById` in `src/lib/actions/students.ts` authorize only `students.records.view` at the tenant target, then query `SELECT * FROM students` through the privileged PostgreSQL pool or service-role Supabase client.
+- The normalized `StudentRecord` includes general identity/contact fields and legacy sensitive fields such as blood group and `medical_notes` (and other guardian/personal details).
+- The canonical permission matrix grants exam officers school-scoped `students.records.view` but does not grant `health.records.view`. Therefore these privileged actions can return health fields to an exam officer without health authorization. Similar concern applies to any role with school-scoped student view but no health permission.
+- The Student Directory page itself is behind `requireSchoolAdmin`, but these exported actions are a separate server-action boundary and must authorize/project data independently.
+
+**Impact**  
+The action guard's broad school-scoped student permission plus `SELECT *` bypasses field-level health separation. This is an application-level privileged-read exposure even if the base student RLS is corrected.
+
+**Required direction**  
+Replace `SELECT *` with explicit minimal projections. General student read returns only fields needed for the authorized directory task; health data is fetched separately through health-permission-guarded actions. Add negative action tests proving exam officers and other non-health roles never receive blood group, medical notes, allergies or clinical fields; include server-action tests for both pool and admin-client fallback paths.
