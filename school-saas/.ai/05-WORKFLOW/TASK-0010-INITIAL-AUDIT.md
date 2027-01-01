@@ -423,3 +423,26 @@ The admin/student/parent layout guards were inspected to verify whether route pr
 **Additional HIGH-08 evidence:** `requireTenantRole` selects `profiles.id, full_name, role, tenant_id, requires_password_change` but not `profiles.is_active`, and does not reject inactive profiles. Therefore the route layouts themselves do not enforce active-profile status. `resolveStudentSessionContext` similarly omits `is_active`; `getPortalGraduationStatus` and `getPortalConductRecords` authenticate the Supabase user and bind rows by profile/parent relationship but do not check profile active status. This is a shared route and portal authorization gap, not merely a student portal helper issue.
 
 **Correction to earlier wording:** the Admin Student Directory and Student Detail pages are protected by the admin layout's `requireSchoolAdmin` route guard. They are not unguarded routes. However, the guard's inactive-profile omission remains, and the pages still issue direct session-client queries/projections rather than the planned guarded, minimal server read path. RLS remains independently necessary because direct PostgREST access is not limited to those UI routes.
+
+
+## Phase 1 permission-matrix cross-check — 2027-01-01
+
+The canonical `BASE_ROLE_PERMISSIONS` and `FUNCTIONAL_ASSIGNMENT_PERMISSIONS` in `src/lib/auth/permissions-registry.ts` were cross-checked against the parent module's shared read guard.
+
+### HIGH-10 — Parent/family workspace authorization is too broad for parent, finance and health data
+
+**Evidence**
+- `authorizeParentsRead` in `src/lib/actions/parents.ts` authorizes either `students.records.view` or `students.records.manage` at the requested tenant, without a parent-specific resource or relationship scope.
+- The canonical role matrix grants `exam_officer` `students.records.view` at school scope, but does not grant parent-specific access or `finance.invoices.view` / health permissions.
+- Parent workspace exports using this helper include `getFamilyGroupsWorkspace` (parent contacts, children and outstanding fee balances), `getRelationshipsWorkspace` (parent contact data and relationship edges), `getParentPortalApprovalsWorkspace`, `getEmergencyContactsWorkspace` (including medical alerts), `getParentCommunicationsWorkspace`, and `getGatePassRoster`.
+- `getParentPortalWorkspace` treats successful `authorizeParentsRead` as `isAdmin`; if no own active parent record exists, it enters `admin_preview` mode and can select a caller-supplied `adminPreviewParentId` or default to a tenant household. The resulting workspace queries children, attendance, grades, invoices/payments and health-alert summaries. An exam officer with school-scoped `students.records.view` can therefore satisfy the current helper despite lacking the distinct finance/health permissions.
+
+**Impact**  
+A school-scoped exam officer may obtain family contact/relationship data, fee balances/payments, parent communications, and health alerts through privileged parent workspace actions beyond their canonical entitlements. This is a scope/permission escalation in the parent module. No runtime call was attempted.
+
+**Required direction**  
+Do not use `students.records.view` as a proxy for parent-directory or parent-portal administration. Define separate parent/family read/manage and preview capabilities (or an explicitly constrained equivalent using existing canonical permissions) and apply field-specific finance/health/document permissions to nested data. Admin preview must be limited to designated school/org admins and must validate target parent ownership. Parent self-service must derive the caller's parent row and child links from the authenticated profile and must not accept arbitrary parent IDs as authority. Add a negative exam-officer test and per-role nested-data tests.
+
+### HIGH-07 role-matrix clarification
+
+The emergency contact medical-alert leak is confirmed for `exam_officer`: the role has school-scoped `students.records.view` but does not have `health.records.view`. Thus the existing `authorizeParentsRead` gate can pass for the emergency workspace while omitting the health permission check. This is not merely a future-drift concern.
