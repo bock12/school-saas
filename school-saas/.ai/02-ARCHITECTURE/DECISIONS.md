@@ -207,4 +207,48 @@ Use additive, forward-only migrations. Validate existing tenant/relationship dat
 
 ### Approval
 
-**Pending Human Project Owner decision.** No RLS, schema or application boundary implementation is authorized under this ADR until the owner accepts or revises the proposed approach.
+**APPROVED by the Human Project Owner on 2026-12-31 (“Yes, proceed”).** This authorizes repository implementation and security-test work within ADR-0007's safeguards. It does not authorize live Supabase access or migration execution, production deployment, destructive data operations, or PR merge.
+
+
+## ADR-0007A — Parent Relationship Capability and Family Data Boundaries
+
+**Date:** 2027-01-01  
+**Status:** PROPOSED — requires Human Project Owner approval before implementation  
+**Authority:** TASK-0010 / Issue #55  
+**Related:** ADR-0007; `parents`, `student_parents`; `students.records.view`; `finance.invoices.view`; `health.records.view`
+
+### Context
+
+The current trusted authorization resolver treats every `student_parents` row for a parent profile as a verified child relationship. It does not require `parents.is_active`, nor does it distinguish parent/guardian, sponsor, emergency-contact and authorized-guardian relationship semantics. The parent portal itself distinguishes these relationship types and redacts academic, attendance, fee and health fields differently. Separately, parent/family workspace actions use `students.records.view/manage` as a proxy for parent-directory access; school-scoped exam officers currently hold `students.records.view` without parent, finance or health permissions. This can expose parent contacts, family data, fee balances, communications and health alerts through privileged queries.
+
+### Proposed decision
+
+1. **Typed relationship capabilities:** replace the flat parent `verifiedChildStudentIds` authorization input with trusted per-student relationship grants/capabilities derived from an active parent record and valid active relationship row. Relationship labels alone must be normalized to an explicit server-controlled capability map; caller input cannot establish or upgrade a relationship.
+2. **Parent status and link lifecycle:** require active parent portal linkage and active/valid relationship state. Suspended/inactive parent records, revoked links and expired authorizations grant no child scope. Preserve audit history for relationship changes.
+3. **Permission-domain separation:** `students.records.view` is not authority to enumerate parent contacts or family relationships. Parent/family directory and administrative preview require an explicit canonical parent/family capability. Fee, health, document and communication fields require their own canonical permissions or explicit narrowly scoped relationship capabilities.
+4. **Parent portal preview:** admin-preview mode is restricted to designated school/org/platform administrators; it must not be inferred from any school-scoped student-read permission. The target parent and all children must be revalidated against the authorized tenant.
+5. **Self-service:** parent portal reads derive the parent identity and linked student IDs from the authenticated profile. Emergency contacts and sponsors receive only the expressly approved minimum capabilities; they do not become full guardians by virtue of a junction row.
+6. **RLS and privileged actions:** database helpers and privileged server actions must use the same typed relationship semantics. Parent clients cannot create, update, delete or self-elevate relationship edges.
+
+### Alternatives
+
+- **A — Typed relationship capability grants (recommended):** precise, extensible, supports sponsor/emergency-contact limits and maps to canonical permission evaluation.
+- **B — Treat all student-parent links as full parent authority:** rejected because it conflicts with existing portal redaction semantics and over-grants access.
+- **C — Use only parent base role and tenant scope:** rejected because it permits cross-family enumeration and ignores verified relationship edges.
+
+### Required tests
+
+- Parent/guardian, sponsor, emergency contact and authorized guardian each receive only their allowed domains.
+- Inactive parent, inactive profile, revoked/removed relationship, expired relationship and foreign-tenant link deny.
+- Exam officer with school-scoped `students.records.view` cannot access parent/family workspaces or admin-preview mode without explicit parent capability.
+- Parent self-service cannot enumerate unrelated families or forge child IDs.
+- Parent contact, fee, health, document and communications data each enforce their distinct permission boundary.
+- PostgreSQL 17 authenticated non-service-role tests and server-action authorization tests cover both allow and deny cases.
+
+### Consequences
+
+May require new canonical parent/family permission keys and TypeScript role/functional-assignment mappings. Do not add them until the owner approves this ADR and the impact on existing role entitlements is documented. This proposal does not alter the approved ADR-0007 decision for student RLS generally.
+
+### Approval
+
+**Pending Human Project Owner decision.** No parent relationship capability/RLS or parent-permission implementation beyond already-approved ADR-0007 is authorized until the owner accepts or revises this proposal.
