@@ -504,3 +504,20 @@ A teacher can directly query non-confidential discipline incidents/notes for unr
 
 **Required direction**  
 Use dedicated discipline permissions for school-wide discipline workspace access; use scoped `students.welfare.manage`/appropriate assignment capability for teacher operations on assigned students only. Replace tenant-wide teacher policies with trusted assignment/section/student predicates for SELECT and INSERT; constrain case notes similarly and preserve confidential-note separation. Add non-service-role PostgreSQL 17 tests for unassigned teacher, assigned HOD/Form Master/Subject Teacher/Assistant Teacher, exam officer without discipline permission, reporter-only confidentiality, and cross-tenant denial.
+
+
+## Phase 1 parent-link integrity finding — 2027-01-01
+
+### HIGH-14 — Parent and student-parent RLS policies permit tenant-wide relationship creation and mutation
+
+**Evidence**
+- Migration `016_parents_sponsors.sql` creates parent INSERT/UPDATE/DELETE policies and student_parents INSERT/UPDATE/DELETE policies based only on tenant equality (or org-admin child-tenant expansion). They do not restrict writes to designated school/org administrators or require the acting parent profile to match the `parent_id` row.
+- The same policies permit tenant-wide SELECT, allowing tenant users to enumerate parent contacts and relationship edges.
+- The authorization resolver trusts `parents.profile_id` and every matching `student_parents` row to build `verifiedChildStudentIds`. A forged parent row or relationship edge can therefore feed the authorization engine's parent self-scope.
+- Migration 016 defines simple FKs to `students(id)` and `parents(id)`, but the inspected migration does not add composite tenant-aware FKs or a tenant-integrity trigger for the junction row. Effective table grants were not queried.
+
+**Impact**  
+If authenticated table grants permit these writes, a tenant user may create a parent record bound to their own profile, link that record to an unrelated student, or rewrite another parent/link row. Since the resolver trusts those rows, this creates a potential parent-child self-elevation path. Tenant-wide reads also expose family relationship and contact data to unrelated tenant users. Cross-tenant junction-row integrity is not guaranteed by the simple FKs alone.
+
+**Required direction**  
+Restrict parent and relationship-edge mutations to authorized administrative server paths/RPCs; deny direct parent-role INSERT/UPDATE/DELETE on these tables. Require relationship creation to validate both parent and student belong to the same tenant, record actor/reason/effective dates, and preserve history on revocation. Add composite tenant-aware FKs or equivalent fail-closed integrity triggers after validating existing data. Parent self-service may update only its own approved contact fields through a guarded action; it cannot change profile binding, student_id, parent_id, relationship type or capability flags. Add PostgreSQL 17 tests for forged links, parent-row hijack, edge rewrites, foreign-tenant IDs and ordinary parent write denial.
