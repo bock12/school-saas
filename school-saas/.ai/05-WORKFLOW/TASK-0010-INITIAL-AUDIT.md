@@ -487,3 +487,20 @@ Resolve parent relationship capabilities from trusted database state, requiring 
 - Corrected the ADR-0007 approval section in `.ai/02-ARCHITECTURE/DECISIONS.md` so its Approval paragraph matches the approved status and owner authorization recorded above. ADR-0007 remains APPROVED for the general hybrid student RLS design.
 - Added **ADR-0007A — Parent Relationship Capability and Family Data Boundaries**, status **PROPOSED / owner approval pending**. This is required because the newly confirmed parent role/relationship escalation requires typed relationship capabilities and may require new canonical parent/family permission keys. The approved ADR-0007 does not silently authorize changing the canonical role entitlement matrix.
 - Continue Phase 1 read-only inventory while ADR-0007A is pending. Do not implement parent relationship/permission changes until the owner accepts or revises ADR-0007A. No live Supabase operation is authorized.
+
+
+## Phase 1 discipline access finding — 2027-01-01
+
+### HIGH-13 — Discipline module uses student-read permissions and tenant-wide teacher RLS instead of discipline/assignment scope
+
+**Evidence**
+- `getDisciplineWorkspace`, `getStudentDisciplineSummary` and `getTeacherBehaviourWorkspace` authorize with `students.records.view`, then use privileged pool queries to return discipline incidents and/or student rosters. The canonical registry has distinct `discipline.records.view` and `discipline.records.manage` permissions; the role matrix grants discipline view/manage to school/org/super admins, not exam officers.
+- The canonical `exam_officer` role has school-scoped `students.records.view` but no `discipline.records.view`; it can therefore pass the current broad read guard and retrieve tenant-wide non-confidential discipline incidents through privileged actions.
+- Migration `061_discipline_module.sql` creates `Teachers view non-confidential discipline incidents` with only tenant equality + `is_teacher()` + non-confidential/reporter predicate; it does not constrain the teacher to assigned student/section/offering rows.
+- The same migration creates `Teachers insert minor discipline incidents` with tenant equality + `is_teacher()` and sanction-type exclusion, but no active assignment or student-scope predicate. Teacher case-note SELECT is likewise tenant-wide for non-confidential notes; INSERT permits any tenant teacher.
+
+**Impact**  
+A teacher can directly query non-confidential discipline incidents/notes for unrelated students across the tenant and insert minor incidents against unrelated students if the underlying table grants permit. An exam officer may obtain discipline workspace data through a student-record permission despite lacking the dedicated discipline view permission. This conflicts with canonical scoped welfare/discipline entitlements. Runtime table grants/exploitability were not tested.
+
+**Required direction**  
+Use dedicated discipline permissions for school-wide discipline workspace access; use scoped `students.welfare.manage`/appropriate assignment capability for teacher operations on assigned students only. Replace tenant-wide teacher policies with trusted assignment/section/student predicates for SELECT and INSERT; constrain case notes similarly and preserve confidential-note separation. Add non-service-role PostgreSQL 17 tests for unassigned teacher, assigned HOD/Form Master/Subject Teacher/Assistant Teacher, exam officer without discipline permission, reporter-only confidentiality, and cross-tenant denial.
