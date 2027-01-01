@@ -574,3 +574,8 @@ Extend the scope-aware boundary beyond `students`/ `class_enrollments`: self/ver
 ## ADR-0007A scope update — 2027-01-01
 
 ADR-0007A has been expanded and retitled **Parent Relationship Capabilities and Connected Student Data Boundaries**. Its proposal now includes the related attendance, grades, fee invoices/payments, discipline/welfare, health and ID-card/security row scopes discovered in HIGH-07, HIGH-10, HIGH-12 through HIGH-16. It remains PROPOSED and awaits owner approval. This avoids creating separate overlapping ADRs for each linked table family while keeping the approved ADR-0007 hybrid student RLS decision intact.
+
+
+### MEDIUM-08 — Health RLS omits Vice Principal despite canonical health.records.view grant
+
+Migration 057's health SELECT policies allow only school_admin/org_admin/super_admin. The canonical TypeScript role matrix explicitly grants `vice_principal` school-scoped `health.records.view` (and the health test asserts that grant), but the SQL policies do not include `is_vice_principal()`. Health Server Actions use privileged pool access after the canonical guard, so those paths may work while direct authenticated RLS reads by a Vice Principal fail. Align the SQL read predicate with the canonical view permission while keeping all health writes denied to Vice Principal; add a PostgreSQL 17 allow-read/deny-write test. This is an access inconsistency, not evidence of unauthorized disclosure.
