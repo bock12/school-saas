@@ -480,3 +480,10 @@ An active parent-role profile linked only as an emergency contact or other limit
 
 **Required direction**  
 Resolve parent relationship capabilities from trusted database state, requiring an active parent record and an explicit authorized relationship type/consent/status. Carry typed relationship grants/capabilities—not a flat student ID list—into the authorization context, and evaluate each permission against the relationship's allowed data domains. Ensure sponsors, emergency contacts and authorized guardians receive only their defined capabilities. Add PostgreSQL and authorization-engine tests for each relationship type, inactive parent, revoked/deleted link, unrelated child and cross-tenant link.
+
+
+## Architecture governance update — 2027-01-01
+
+- Corrected the ADR-0007 approval section in `.ai/02-ARCHITECTURE/DECISIONS.md` so its Approval paragraph matches the approved status and owner authorization recorded above. ADR-0007 remains APPROVED for the general hybrid student RLS design.
+- Added **ADR-0007A — Parent Relationship Capability and Family Data Boundaries**, status **PROPOSED / owner approval pending**. This is required because the newly confirmed parent role/relationship escalation requires typed relationship capabilities and may require new canonical parent/family permission keys. The approved ADR-0007 does not silently authorize changing the canonical role entitlement matrix.
+- Continue Phase 1 read-only inventory while ADR-0007A is pending. Do not implement parent relationship/permission changes until the owner accepts or revises ADR-0007A. No live Supabase operation is authorized.
