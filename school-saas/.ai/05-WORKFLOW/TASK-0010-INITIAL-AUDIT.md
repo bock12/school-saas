@@ -552,3 +552,20 @@ Deactivating a profile does not reliably revoke its tenant identity or admin-rol
 
 **Required direction**  
 Create a single trusted active-principal predicate (or harden the existing helpers with backward-compatible semantics) that checks authenticated user, active profile, tenant membership and role. Apply it consistently in route guards, RLS helpers, privileged action authorization and parent relationship resolution. Add PG17 tests for inactive admin, inactive teacher, inactive student, inactive parent and still-valid Auth JWTs.
+
+
+## Phase 1 student-linked academic and finance RLS finding — 2027-01-01
+
+### HIGH-16 — Tenant-wide SELECT exposes attendance, grades and fee records; teachers can mutate all attendance/grades
+
+**Evidence**
+- Migration `002_school_modules.sql` creates tenant-wide SELECT policies on `attendance`, `grades`, `fee_invoices` and `fee_payments` using only `tenant_id = get_user_tenant_id()`.
+- Migration `007_academics_rls_refactor.sql` replaces teacher management policies but retains the tenant-wide SELECT policies. It grants `FOR ALL` on attendance and grades to any same-tenant `school_admin` or `teacher`, without consulting active `school_staff_assignments`.
+- Canonical permissions in `permissions-registry.ts` are narrower: students/parents have self scope for attendance/finance; teachers receive class/offering/department scope for attendance/grades; exam officers and vice principals have school-scoped academic permissions but not finance invoice view.
+- No later inspected migration 008–077 replaces these base attendance/grades/fee invoice/payment policies.
+
+**Impact**  
+An authenticated student or parent can query attendance, grades, invoices and payments for other students in the same tenant through direct PostgREST if table grants permit. Any teacher can directly read and mutate attendance/grades for all students in the tenant, beyond active teaching assignments. An exam officer can directly read tenant-wide fee invoices/payments despite lacking `finance.invoices.view`. This is a wider linked-data exposure than the base student row alone. Effective grants and runtime exploitability were not inspected.
+
+**Required direction**  
+Extend the scope-aware boundary beyond `students`/ `class_enrollments`: self/verified-parent relationship predicates for attendance, grades and fee records; assignment-aware teacher reads/writes for attendance/grades; finance-specific permission checks for invoices/payments; separate INSERT/UPDATE/DELETE semantics and no teacher tenant-wide mutation. Preserve parent/student portal features through explicit self/relationship-scoped views/RPCs or guarded server reads. Add PG17 authenticated role/operation tests for each table and each tenant.
