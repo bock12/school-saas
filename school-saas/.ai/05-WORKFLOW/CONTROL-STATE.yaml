@@ -178,5 +178,5 @@ protocol:
 
 # TASK-0010 supervisory state update (2027-01-01): ADR-0007 hybrid student RLS design approved by owner.
 # ADR-0007A Parent Relationship Capabilities and Connected Student Data Boundaries is PROPOSED; owner approval pending before implementing its new relationship/connected-data permission boundaries.
-# Phase 1 read-only inventory is PARTIALLY COMPLETE. Audit evidence HIGH-01..HIGH-17 and MEDIUM-01..MEDIUM-08 is in .ai/05-WORKFLOW/TASK-0010-INITIAL-AUDIT.md.
+# Phase 1 read-only inventory is PARTIALLY COMPLETE. Audit evidence includes HIGH-01..HIGH-04 and HIGH-06..HIGH-17 (16 HIGH findings), plus MEDIUM-01..MEDIUM-06 and MEDIUM-08 (7 MEDIUM findings), in .ai/05-WORKFLOW/TASK-0010-INITIAL-AUDIT.md.
 # No application code, migration, live Supabase resource, or deployment changed under TASK-0010. Continue read-only inventory before implementation planning.
