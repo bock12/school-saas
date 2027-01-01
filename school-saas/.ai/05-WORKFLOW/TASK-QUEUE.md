@@ -249,3 +249,11 @@ PR #54 merged to main at `d82e5655d1e2fb260324f32f4d1f91dce5b77941`. PR-head pri
 **GitHub Issue:** [#55](https://github.com/bock12/school-saas/issues/55)
 
 Comprehensively audit and remediate the Admin Dashboard Student Directory across directory UX/data integrity, registration/editing, student identity/lifecycle, academic-year enrollment history, admissions integration, guardians, portal access, ID cards, connected academic/attendance/discipline/finance data, server authorization, tenant isolation, RLS, and automated tests. Preserve historical records; separate permanent student identity from academic-year enrollment; require one authoritative idempotent admissions enrollment path; never allow a lifecycle validation error to trigger weaker direct insertion. Begin with Phase 0 read-only discovery and source-grounded findings. No live Supabase access/migration, production deployment, destructive operation, or merge/release is authorized. See the task specification for scope, invariants, acceptance criteria and phase gates.
+
+
+### TASK-0010 status update — 2027-01-01
+
+- ADR-0007 hybrid scope-aware RLS design: OWNER APPROVED.
+- Phase 1 read-only inventory: PARTIALLY COMPLETE; base student/enrollment/parent/health policy lineage and primary app access surfaces documented in `TASK-0010-INITIAL-AUDIT.md`.
+- Remaining Phase 1 work: exhaustive exported-action and portal/API consumer map; student-linked academic/exam/finance/discipline/document/transfer paths; grants/default privileges and view/RPC inventory from repository source; complete role/field/operation matrix.
+- No application or migration changes; no live Supabase access. Continue TASK-0010 Phase 1 before implementation.
