@@ -766,3 +766,19 @@ The Admin Dashboard Student Directory page performs a direct session-client quer
 6. Confirm compatibility/data preconditions for composite tenant-aware FKs and relationship status/capability columns before drafting migrations.
 
 **Phase 1 remains PARTIALLY COMPLETE.** No application source, SQL migration, infrastructure or live Supabase resource was changed in this pass. No tests, typecheck, build, browser workflow or live catalog query was run.
+
+
+### HIGH-19 — Admissions stage progression lacks an enforced transition graph and can auto-assert document verification
+
+Evidence: admissions/actions.ts exports progressApplicantStage with a caller-supplied _fromStage that is not used to validate the transition. The action validates only that toStage belongs to a set of stage names, selects permission based on the destination stage, then updates the applicant to that destination. It does not enforce allowed predecessor states or required completion evidence for each transition. In addition, when the stored stage is Verification and the requested destination is Interview, it sets docs_verified=true automatically unless the caller supplies another value. This turns a workflow movement into a document-verification assertion without checking verified document records. Other action paths can also set docs_verified and payment_cleared booleans under admissions.applicants.manage.
+
+Impact: an authorized but lower-privilege admissions actor may skip required stages or screening evidence, and a Verification-to-Interview transition can mark documents verified without a review record. Destination-based permission alone does not prove that the current state and prerequisites permit the transition. Fee clearance is also currently mutable under the generic admissions manage permission; finance/admissions entitlement separation needs explicit product-owner/role-matrix review.
+
+Required remediation:
+1. Define a server-owned transition graph and prerequisite predicates; ignore caller-supplied fromStage and compare against a locked/current DB state.
+2. Separate document verification from stage progression. Only an explicit authorized verification action backed by document review evidence may set docs_verified.
+3. Separate fee clearance from generic admissions management and require the approved finance/bursary permission or documented dual-control workflow.
+4. Perform transition, audit-history insert and required related state updates transactionally; make retries idempotent. Deliver emails after commit through a recoverable outbox/job.
+5. Add tests for skipped stages, forged fromStage, stale/concurrent transitions, missing document evidence, fee-clearance privilege, cross-tenant applicant IDs and duplicate retries.
+
+Severity: HIGH for the stage/prerequisite and document-verification bypass. Fee-clearance permission separation remains a design question pending the canonical entitlement review. Static source evidence only; no runtime exploit or test was performed.
