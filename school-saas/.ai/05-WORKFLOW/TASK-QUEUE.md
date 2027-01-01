@@ -266,3 +266,13 @@ Comprehensively audit and remediate the Admin Dashboard Student Directory across
 - Verified admin/student/parent layouts use `requireTenantRole`; this guard omits `profiles.is_active`. Direct directory/detail page queries are route-protected but still need minimized server projections and RLS.
 - Connected module export inventories started for discipline, documents, allocations, transfers, promotions, graduation, examinations and ID cards. Per-query review remains outstanding.
 - Phase 1 remains PARTIALLY COMPLETE. Continue read-only inventory; do not start implementation until exit criteria are satisfied.
+
+
+## TASK-0010 — Student Directory Comprehensive Audit and Remediation
+**Status:** ACTIVE — PHASE 1 READ-ONLY INVENTORY PARTIALLY COMPLETE · **Priority:** High · **Security:** High · **Owner:** Human Project Owner · **Supervisor:** ChatGPT Engineering Authority
+
+- **Issue:** #55. **Approved architecture:** ADR-0007 hybrid scope-aware student RLS (owner accepted 2026-12-31). **Pending architecture decision:** ADR-0007A, Parent Relationship Capabilities and Connected Student Data Boundaries (proposed; owner approval required before implementing its new parent/connected-data permission boundaries).
+- **Audit report:** `.ai/05-WORKFLOW/TASK-0010-INITIAL-AUDIT.md`. **Task specification:** `.ai/05-WORKFLOW/TASK-0010.md`.
+- **Confirmed findings:** HIGH-01 through HIGH-17; MEDIUM-01 through MEDIUM-08. Key domains include base student/enrollment RLS, parent relationship self-elevation, attendance/grades/fees RLS, discipline RLS, health-field projection, inactive profiles, unguarded privileged server actions, ID-card runtime DDL/public verification, destructive history paths, and transaction/lifecycle defects.
+- **Next:** complete remaining read-only repository access-path, grant/default-privilege, view/RPC and test inventory; then prepare a dependency-aware implementation plan and test matrix. No application code/migrations/live Supabase changes have occurred.
+- **Execution constraints:** no live Supabase operation, production deployment, destructive data change, or PR merge is authorized by this task.
