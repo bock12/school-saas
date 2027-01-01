@@ -782,3 +782,20 @@ Required remediation:
 5. Add tests for skipped stages, forged fromStage, stale/concurrent transitions, missing document evidence, fee-clearance privilege, cross-tenant applicant IDs and duplicate retries.
 
 Severity: HIGH for the stage/prerequisite and document-verification bypass. Fee-clearance permission separation remains a design question pending the canonical entitlement review. Static source evidence only; no runtime exploit or test was performed.
+
+
+### Student detail and client workflow trace
+
+- The Admin Dashboard student detail server page performs direct session-client reads of the student profile (including DOB, blood group, address, guardian contacts and medical_notes), class_enrollments, attendance and grades. All are filtered by tenant and student ID, but the route's outer requireSchoolAdmin guard currently omits profiles.is_active and base RLS is tenant-wide for the affected tables. This reinforces HIGH-01, HIGH-08, HIGH-16 and HIGH-17; the detail page is not protected merely because its parent layout checks a role.
+- The merged directory client receives the entire initial student array, performs search/filter/page slicing in browser memory, and exposes add/edit/delete/active-toggle/credential-generation actions. It includes blood_group and medical_notes in its edit state. The student detail client also exposes delete, active toggle and medical field editing. UI confirmation dialogs are not authorization boundaries; every server action and database policy must independently enforce lifecycle, health permission and tenant/resource scope.
+- The current list tabs model only active/enrolled/inactive. They do not represent the complete lifecycle state machine or enrollment outcome history. Directory and detail pages derive current enrollment from the first row whose academic year is_current, then fall back to the first enrollment; they do not consistently honor class_enrollments.is_current and enrollment_outcome. This remains MEDIUM-04.
+- The detail page and directory page have separate data-fetching paths. A correction to getStudents alone will not close the direct page-query path. The implementation plan must centralize a safe server loader and reuse explicit DTO projections across list/detail views.
+
+### Portal lifecycle and student portal action trace
+
+- The student portal's exported bundle and mutation actions reuse resolveStudentSessionContext. That resolver checks Auth identity, tenant membership and student profile linkage, but does not select/check profiles.is_active. It loads the student with SELECT * through the privileged pool. This is the common root for the portal impact already recorded under HIGH-08/HIGH-18; do not double-count it.
+- The student portal's staff preview branch selects the first active student in the tenant rather than a caller-supplied student ID. Keep this preview explicitly admin-only and never let its data be reused by student self-service paths.
+- Portal profile updates, password changes, assignment submission, leave requests and student chat actions all rely on the shared resolver or related session-derived context. Their object-level checks (assignment ownership, leave state, chat membership, message ownership, attachment paths) require an action-by-action review. A shared active-profile fix is necessary but not sufficient.
+- portal-lifecycle.ts derives student ownership from Auth user ID for student mode and parent linkage for parent mode, which is preferable to trusting a supplied student ID. It still needs the same active-profile/active-parent and typed relationship capability checks as the main portal resolver. The caller-supplied portalRole selects the branch and must not itself confer authority; each branch must independently prove the corresponding linked identity and child capabilities.
+
+**No additional distinct root cause is counted here.** These observations expand the impact and required coverage for existing findings HIGH-01, HIGH-02, HIGH-04, HIGH-08, HIGH-12, HIGH-16 and HIGH-17.
