@@ -658,3 +658,24 @@ Replace `SELECT *` with explicit minimal projections. General student read retur
 
 ### Phase 1 exit status
 The exported-action inventory is materially advanced but not complete. Remaining work includes exhaustive exported-action coverage for admissions, exam/grade actions, parent communications and documents/storage, portal actions beyond the shared resolver, every relevant permission key/role assignment, and repository-wide SQL function/view/ACL inspection. No live catalog access, browser verification, exploit test or local test execution was performed. **Phase 1 remains PARTIALLY COMPLETE.**
+
+
+## Phase 1 admissions and examination action inventory — 2027-01-01
+
+### Admissions actions
+- The admissions module centralizes tenant/permission checks in an internal authorization helper; exported actions include applicant creation, stage progression, interviews, assessments/evaluations, rejection, document/fee verification, bursary settings, allocation/matriculation and credential regeneration. The helper's exact permission mapping and every action's placement of authorization before privileged queries remain to be cross-checked in the detailed action matrix.
+- `allocateAndMatriculateApplicant` is a critical transition path. Existing HIGH-03 remains: a lifecycle-error fallback to direct student insertion bypasses the canonical enrollment RPC invariants and can leave applicant/student/parent/Auth/history state inconsistent. Remove the fallback; use one authoritative, idempotent transactional DB command, with recoverable Auth provisioning after commit.
+- Credential regeneration uses an admin Supabase client. Verify tenant-scoped applicant lookup, ownership of the linked student/profile, duplicate identity handling and audit logging before considering this path safe.
+
+### Examination and academic records actions
+- The examination module exposes a broad set of server actions for sessions, schedules, approvals, malpractice, appeals, publications, invigilation, marks, gradebooks, analytics, report cards and transcripts. Inspected exports generally call `authorizeServerAction` or `requireServerActionAuthorization` before using a privileged PostgreSQL pool/admin client.
+- Several read actions use `SELECT *` on exam-domain tables, so their selected fields and permission scopes require explicit review. Tenant predicates are present in inspected top-level queries, but tenant scope alone does not establish student/parent/teacher assignment scope or protect joined records.
+- The examination actions are a separate access path from base `grades`/attendance policies. Include exam marks, results, approvals, appeals, report cards and transcript artifacts in the student-connected-data authorization matrix; don't assume exam module permission checks repair base-table PostgREST exposure.
+- Existing TASK-0007/ADR scope and role matrix must be preserved. Changes must not accidentally grant exam officers parent/family, health, discipline or finance access. The prior HIGH-01/HIGH-16 and HIGH-17 boundaries remain relevant to exam screens that consume student records.
+
+### Action-inventory limitations
+- This is an exported-symbol and representative guard/query scan, not a complete proof of each action's query-level tenant predicate, object ownership, state transition, transactionality, or all early-return/error branches.
+- No app tests, typecheck, build, runtime/browser workflow, live DB catalog query or exploit attempt was performed during this read-only inventory.
+- Next discovery output must be a per-action matrix (export, permission, principal scope, resource predicate, client privilege, sensitive projection, mutation/transaction, tests), not another unstructured list of source matches.
+
+**Phase 1 remains PARTIALLY COMPLETE.**
