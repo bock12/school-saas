@@ -679,3 +679,26 @@ The exported-action inventory is materially advanced but not complete. Remaining
 - Next discovery output must be a per-action matrix (export, permission, principal scope, resource predicate, client privilege, sensitive projection, mutation/transaction, tests), not another unstructured list of source matches.
 
 **Phase 1 remains PARTIALLY COMPLETE.**
+
+
+## Phase 1 evidence reconciliation — active-principal controls and canonical permissions
+
+A second-pass cross-check found that part of the original HIGH-15 finding was already remediated by migration 046 and must not be carried forward as an unresolved defect:
+
+- Migration 046 replaces `get_user_tenant_id()`, `is_super_admin()`, `is_school_admin()`, `is_org_admin()` and `is_teacher()` with SECURITY DEFINER helpers that explicitly require `profiles.is_active = true`, set a fixed `search_path = public`, disable row security within the helper, and explicitly revoke PUBLIC execute / grant authenticated and service_role execution.
+- The enforced PostgreSQL 17 RLS suite already includes a negative test asserting `get_user_tenant_id()` returns NULL for a deactivated profile.
+- `resolveAuthorizationContext` also selects `profiles.is_active` and returns a fail-closed inactive context before loading assignments or parent links.
+
+**Correction:** remove the broad statement that the core identity helper functions still omit active-profile checks. The residual inactive-profile risk is narrower and remains in direct privileged paths such as `resolveStudentSessionContext` in `student-portal.ts`, which does not select/check `is_active`, and any role guards that do not use the shared authorization context. HIGH-08 remains for those paths. HIGH-15 should be re-scoped to any remaining helper not covered by migration 046, rather than describing the five hardened helpers as vulnerable. No exploitability claim is made.
+
+### Canonical permission registry cross-check
+- Canonical registry already defines distinct `students.records.view/manage`, `attendance.records.view`, `attendance.sessions.mark/approve`, `finance.invoices.view/manage`, `health.records.view/manage` and `discipline.records.view/manage` permissions.
+- Base student and parent roles have self-scoped student, attendance and finance grants; parent relationship capabilities are not represented as typed child grants in the trusted context.
+- Teacher grants are assignment-scoped (department/class/offering) for relevant student and attendance access; exam-officer functional assignments include school-scoped `students.records.view` and `attendance.records.view`. Vice-principal functional assignments include school-scoped health view. This confirms the need to align RLS and privileged actions to the canonical registry rather than broad same-tenant role checks.
+- There is no dedicated parent/family permission key in the inspected canonical registry. ADR-0007A implementation must propose the exact permission key(s), scope, and role/functional-assignment entitlement changes before modifying the registry. Do not infer parent-directory access from student-read.
+
+### Test coverage reconciliation
+- TASK-0009 RLS tests include active-profile identity helper denial, but current fixtures do not yet include comprehensive authenticated non-service-role tests for students, class_enrollments, parents, student_parents, attendance, grades, fee invoices/payments, health and discipline. Existing inactive-profile coverage must be preserved and extended to portal privileged paths.
+- Existing action authorization tests verify generic inactive-context denial, but they do not prove every exported action resolves the live active profile correctly or applies the correct resource/relationship scope.
+
+**Status remains:** Phase 1 PARTIALLY COMPLETE. This reconciliation supersedes any earlier broad claim that migration 046's five identity helpers lack active-profile checks.
