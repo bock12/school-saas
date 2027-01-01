@@ -702,3 +702,67 @@ A second-pass cross-check found that part of the original HIGH-15 finding was al
 - Existing action authorization tests verify generic inactive-context denial, but they do not prove every exported action resolves the live active profile correctly or applies the correct resource/relationship scope.
 
 **Status remains:** Phase 1 PARTIALLY COMPLETE. This reconciliation supersedes any earlier broad claim that migration 046's five identity helpers lack active-profile checks.
+
+
+## Phase 1 connected action inventory — 2027-01-01 (continued)
+
+This pass reviewed exported action signatures and representative authorization/query paths in admissions, parents, student ID cards, student portal, communications, attendance, discipline, health, documents, transfers, promotions and graduation. It remains a static source review; a full query-by-query matrix and execution tests are still outstanding.
+
+### Admissions — exported action permission map
+
+The internal authorizeAdmissionsTenant helper resolves the requested tenant slug through authorizeServerAction and returns the authenticated user, target tenant ID and session Supabase client. The exported actions use these canonical permission families:
+
+| Exported action | Permission used by the helper |
+|---|---|
+| createApplicant | admissions.applicants.create |
+| progressApplicantStage | Dynamic: enroll for Allocation, approve for Acceptance, manage for other stages |
+| scheduleApplicantInterview, scheduleApplicantAssessment, saveApplicantEvaluation | admissions.applicants.evaluate |
+| rejectApplicant | admissions.applicants.approve |
+| toggleApplicantDocsVerified, toggleApplicantFeeCleared, updateTenantBursarySettings | admissions.applicants.manage |
+| allocateAndMatriculateApplicant | admissions.applicants.enroll |
+| regenerateApplicantPortalCredentials | Requires separate exact-path review of the credential action and linked profile/student ownership |
+
+The tenant-scoped applicant DB helpers constrain lookups and updates by tenant ID and applicant ID. This is a useful boundary, but the exported transition sequence is not uniformly atomic: applicant updates and history inserts occur as separate operations, and email delivery is a separate side effect. The highest-risk enrollment path remains HIGH-03: remove the lifecycle-error direct-insert fallback and make enrollment idempotent/transactional, with Auth provisioning handled as a recoverable post-commit step. Credential regeneration must independently verify active actor, tenant, applicant, student and linked profile before using the admin client.
+
+### Parent and family actions
+
+- The module's shared read helper tries students.records.view and its manage helper uses students.records.manage. Consequently, family directory, relationship, emergency-contact, parent communication and gate-pass workspace access is still coupled to generic student-record permissions. This confirms HIGH-10 and HIGH-07; the parent/family admin permission and domain-specific nested-data gates must be designed before implementation.
+- Relationship upsert/delete actions have an internal manage check and tenant-scoped SQL, but must be aligned with ADR-0007A typed relationship capabilities, active/revoked/expiry state, same-tenant parent/student integrity and append-only relationship history.
+- getParent360Extras remains an exported privileged action with caller-provided identifiers and no internal authorization. Caller-side page protection does not protect the independently invocable action (HIGH-06).
+- getParentPortalWorkspace performs its own authenticated-user lookup and active same-tenant parent lookup for self-service. Its admin-preview branch still needs a dedicated preview permission and explicit nested permission checks; generic student-read must not confer family preview.
+- Parent communications and update-request actions require a full per-export resource/relationship review; the initial guard scan is not evidence that every supplied parent/student ID is authorized.
+
+### Student ID-card actions and portal
+
+- Exported low-level helpers readStudentIdCardConfigByTenantId, readStudentCardSummariesByTenantId, readLatestStudentIdCardSummary and readOpenIncidentForStudent accept raw tenant/student identifiers and use privileged queries without an internal authorization boundary. They should be moved to a non-exported server-only module or wrapped by trusted, caller-specific authorization. Preserve legitimate server-component and student-self use cases with explicit typed entry points (HIGH-09).
+- ID-card issue/revoke and incident workflows have some transaction boundaries, but runtime ensureStudentIdCardsTable / ensureIncidentAndAccessTables DDL remains in request paths (HIGH-11).
+- The staff card-security workspace and facility scan use students.records.view; this is broader than an explicit ID-card/security capability. Determine whether a dedicated permission is required and prevent unrelated student-read roles from receiving incident narratives or access logs.
+- resolveStudentSessionContext still omits profiles.is_active and loads a full student row through a privileged pool (HIGH-08/HIGH-18). Staff preview is a separate high-trust path and must not be confused with student self-service.
+
+### Communications, attendance and discipline
+
+- Communications exports generally call internal helpers before privileged queries. However, template and automation-rule authorization helpers fall back from their dedicated manage permission to communications.broadcast.send. Review whether this fallback intentionally grants template/rule administration to all broadcast senders; if not, separate the entitlements. Audience resolution and parent targeting must use only approved active relationship capabilities, not every tenant parent/student record.
+- Attendance workspace reads use attendance.records.view; section attendance writes use attendance.sessions.mark. The write path verifies the section belongs to the tenant and verifies submitted student IDs belong to the tenant. This scan did not yet establish that every submitted student is actively enrolled in the selected section/year, nor that the actor has a current teacher assignment for that section. These remain explicit query-level review and negative-test requirements under HIGH-16, not confirmed additional findings.
+- Discipline workspace/student/teacher reads use students.records.view, while create/update/follow-up mutations use students.welfare.manage. The read-side permission mismatch remains HIGH-13. The migration 061 RLS issue is independent: tenant-wide teacher policies can bypass action guards where table grants permit.
+
+### Other connected modules
+
+- Health actions use domain-specific health.records.view/manage, health.visits.manage and health.medications.manage permissions; several mutation paths pass a student or child resource resolver. Continue checking every write for exact resource resolution and tenant binding, and align vice-principal SELECT RLS with the canonical role grant (MEDIUM-08).
+- Documents actions use documents.records.view/manage and explicit tenant checks. The remaining review must trace storage bucket/object path construction, signed URL lifetime, document subject authorization, and access-log creation/immutability.
+- Transfer actions use student view/manage and tenant-scoped transfer queries. Promotion actions use student view/manage and tenant-scoped run queries. Graduation actions use dedicated lifecycle/session/eligibility/clearance/decision/certificate permissions. These are positive structural observations only; exact student ownership, transaction, concurrency and returned-field review remains necessary.
+- Examination actions generally authorize before privileged DB calls, but broad SELECT * projections and student/teacher/parent scope must be reviewed independently of tenant predicates.
+
+### Directory query and pagination reconciliation
+
+The Admin Dashboard Student Directory page performs a direct session-client query of the tenant's students and nested class enrollments. The projection includes DOB, personal contact/address, guardian contact, blood group and medical_notes; this remains a direct exposure path independent of getStudents and its bounded limit. The page then maps all returned rows into initialStudents, and the merged client filters/paginates in browser memory. The action-level getStudents helper does support a limit/offset on its PostgreSQL path, but that does not bound the direct page query. Remediation must replace the direct full-table query with a server-authorized, field-minimized, bounded page loader and ensure client filters do not receive sensitive fields. Health details must be a separately authorized view.
+
+### Remaining Phase 1 work
+
+1. Finish the action-by-action query and field matrix for every exported function in admissions, parents, portal lifecycle, ID-card, attendance, documents, transfers, promotions, graduation and examinations; include all API routes, server components and service-layer call sites.
+2. Trace storage object ownership, parent portal nested data, gate-pass/communication recipient derivation, and ID-card scan/report paths.
+3. Inspect all relevant SQL policies, function definitions, view definitions, grants, default privileges and role memberships in repository migration/test fixtures. Do not infer effective live Supabase ACLs.
+4. Build the role/permission × resource × operation × scope matrix and confirm every RLS policy matches the canonical permission registry and ADR-0007/0007A.
+5. Define a disposable PostgreSQL 17 test matrix for student, enrollment, parent relationship, attendance, grade, finance, health, discipline, document and ID-card tables, including tenant crossing, inactive principal, inactive/revoked relationship, wrong assignment, wrong section, and write-denial cases.
+6. Confirm compatibility/data preconditions for composite tenant-aware FKs and relationship status/capability columns before drafting migrations.
+
+**Phase 1 remains PARTIALLY COMPLETE.** No application source, SQL migration, infrastructure or live Supabase resource was changed in this pass. No tests, typecheck, build, browser workflow or live catalog query was run.
