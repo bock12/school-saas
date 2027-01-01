@@ -180,3 +180,13 @@ protocol:
 # ADR-0007A Parent Relationship Capabilities and Connected Student Data Boundaries is PROPOSED; owner approval pending before implementing its new relationship/connected-data permission boundaries.
 # Phase 1 read-only inventory is PARTIALLY COMPLETE. Audit evidence includes HIGH-01..HIGH-04 and HIGH-06..HIGH-17 (16 HIGH findings), plus MEDIUM-01..MEDIUM-06 and MEDIUM-08 (7 MEDIUM findings), in .ai/05-WORKFLOW/TASK-0010-INITIAL-AUDIT.md.
 # No application code, migration, live Supabase resource, or deployment changed under TASK-0010. Continue read-only inventory before implementation planning.
+
+
+# TASK-0010 supervisory reconciliation — 2027-01-01 (supersedes earlier TASK-0010 state above)
+# ADR-0007 and ADR-0007A are OWNER APPROVED. ADR-0007A approval is recorded in MSG-0028.
+# Phase 1 remains PARTIALLY COMPLETE; continue read-only access-path, query/field, SQL function/view/ACL and test-matrix inventory before implementation.
+# HIGH-19: admissions stage progression has no enforced server-owned transition graph/prerequisites and can auto-set docs_verified during Verification -> Interview.
+# HIGH-18 overlaps HIGH-08 and is not a distinct root cause. HIGH-15 is narrowed: migration 046 already hardens five core identity helpers with active-profile checks.
+# Latest audit: .ai/05-WORKFLOW/TASK-0010-INITIAL-AUDIT.md. Latest task spec status reconciliation: .ai/05-WORKFLOW/TASK-0010.md.
+# Current main at last check: 7d36571146556f82f11b9d8e45d2ff29468eb2da. PR #56 remains open/draft/unmerged; documentation branch is behind main by one commit.
+# No TASK-0010 app source, migration, infrastructure, live Supabase, deployment, or destructive operation has been changed/performed. No TASK-0010 tests/build/browser/live catalog verification has been run.
