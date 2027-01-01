@@ -315,3 +315,56 @@ Reviewed current-main source for the Student Directory page, student detail page
 ### G. Phase 1 status / remaining work
 
 **PARTIALLY COMPLETE — do not mark Phase 1 complete yet.** The key base policies, primary directory/detail paths, student/parent/health shared action entry points, authorization resolver, and principal migration lineage have been inspected. The remaining inventory must enumerate all exported actions in `src/lib/actions/parents.ts`, `health.ts`, `student-portal.ts`, `attendance.ts`, discipline/documents/transfers, all parent/student portal pages, all admissions API routes and student-linked academic/exam/finance consumers; inspect effective table grants/default privileges and all relevant view/RPC definitions from repository migrations; and complete per-path field/scope classification. No app code or migration has been changed in this phase.
+
+
+## Phase 1 security findings extension — 2027-01-01
+
+Further export-by-export inspection of `parents.ts`, `health.ts`, `student-portal.ts` and `attendance.ts` identified the following high-priority access-path defects. These are static source findings; runtime exploitability has not been tested.
+
+### HIGH-06 — Exported parent 360 Server Action performs privileged reads without authorization
+
+**Evidence**
+- `src/lib/actions/parents.ts` begins with module-level `'use server'`.
+- Exported `getParent360Extras(tenantId, parentId, profileId, studentIds)` calls `getPgPool()` and directly queries fee invoices/payments, notifications and school documents.
+- The function does not authenticate the caller, call `authorizeParentsRead/Manage`, verify the parent belongs to the tenant, or verify that supplied student IDs are actually linked to the supplied parent. Its SQL predicates use caller-supplied tenant/parent/student/profile identifiers.
+- The current ParentDetailPage calls it after `requireSchoolAdmin`, but that caller-side guard does not secure the separately exported server-action entry point.
+
+**Impact**  
+A caller able to invoke the exported server action may be able to retrieve cross-tenant or unrelated parent financial, communication and document metadata by supplying identifiers. Treat as HIGH pending runtime reproduction; no exploit was attempted.
+
+**Required direction**  
+Remove the raw-ID exported action boundary or make the helper private/non-exported and call it only from an already-authorized server-only function. If it must remain exported, authenticate and authorize internally, derive tenant/parent/student/profile IDs from trusted context, verify every relationship, and apply separate finance/communications/documents permissions. Never trust caller-supplied student ID arrays.
+
+### HIGH-07 — Emergency contact workspace returns health alerts under student-record permission
+
+**Evidence**
+- `getEmergencyContactsWorkspace` calls `authorizeParentsRead`, which accepts `students.records.view` or `students.records.manage`.
+- It then uses privileged PostgreSQL queries to read `student_health_profiles.medical_alert_summary` / `allergies_summary` and returns the value as `medicalAlert` for each student.
+- It does not require `health.records.view` or another explicit health/safeguarding permission for this field.
+
+**Impact**  
+A staff actor with student directory read permission but without health permission may receive sensitive health/allergy alert summaries. Emergency response needs can justify a narrow minimum-necessary projection, but that exception must be an explicit, audited permission/role rule, not an accidental consequence of directory access.
+
+**Required direction**  
+Split emergency contact identity/phone data from clinical alert data. Gate clinical alert projection behind a dedicated health/emergency-response capability, return only the minimum necessary alert, and add negative tests for student-record-only roles.
+
+### HIGH-08 — Student portal context does not check profile active status
+
+**Evidence**
+- `resolveStudentSessionContext` loads profile ID, role and tenant ID from `public.profiles` but does not select or validate `profiles.is_active`.
+- Student portal bundle and profile-update actions rely on this resolver; student self-row lookup is bound to `students.profile_id = user.id` and tenant, which is good ownership binding, but an inactive profile is not rejected by this helper.
+
+**Impact**  
+If a school deactivates a profile without revoking the Supabase Auth session, the student portal context may remain usable. Live session and deprovisioning behavior were not tested.
+
+**Required direction**  
+Use the canonical trusted authorization context or explicitly require an active profile, active tenant membership and valid student-to-profile link on every portal request/action. Add tests for inactive/suspended profile and orphaned/foreign profile linkage.
+
+### Additional inventory counts
+
+- `parents.ts`: 22 exported async functions. 21 inspected exports have an internal authorization/ownership check or delegate to an authorization helper; `getParent360Extras` is the unguarded privileged export above. Several exports query sensitive student, fee, health, communication and document data and still need detailed permission/field mapping.
+- `health.ts`: 11 exported async functions; each inspected entry point uses one of the four canonical health permissions and privileged pool/admin access. Resource ownership checks and the policy/action permission mismatch need per-operation tests.
+- `student-portal.ts`: 15 exported async functions; portal entry points use `resolveStudentSessionContext`. The resolver checks Auth identity, tenant slug and role, and student self lookup by profile_id, but omits profile active status. Staff preview is intentionally separate and must not be confused with student self scope.
+- `attendance.ts`: 2 exported async functions; they use canonical attendance permissions and privileged pool queries. Each roster/write must be tested against the teacher's actual section/offering assignment, not just tenant membership.
+
+These findings raise the priority of the parent/health/portal access review. They are not implemented or patched yet; Phase 1 remains open pending the remaining module/API inventory and final design/test plan.
