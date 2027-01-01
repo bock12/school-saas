@@ -596,3 +596,29 @@ The action guard's broad school-scoped student permission plus `SELECT *` bypass
 
 **Required direction**  
 Replace `SELECT *` with explicit minimal projections. General student read returns only fields needed for the authorized directory task; health data is fetched separately through health-permission-guarded actions. Add negative action tests proving exam officers and other non-health roles never receive blood group, medical notes, allergies or clinical fields; include server-action tests for both pool and admin-client fallback paths.
+
+
+## Phase 1 additional migration and database-boundary inventory — 2027-01-01
+
+### Repository migration inventory
+- The current repository tree contains 82 SQL migration files under `school-saas/supabase/migrations`. Migration filenames include duplicate sequence prefixes (018, 022, 024, 054 and 062); the migration runner's filename-order behavior and duplicate-prefix handling remain a compatibility risk to include in the implementation plan.
+- Confirmed authoritative student and connected-table policy definitions in migrations 002 and 007: tenant-wide SELECT remains on `students`, `class_enrollments`, `attendance`, `grades`, `fee_invoices` and `fee_payments`; migration 007 adds same-tenant teacher `FOR ALL` on attendance and grades and same-tenant school-admin/teacher `FOR ALL` on students/enrollments. No inspected later migration replaces these base policies.
+- Migration 016 enables RLS on `parents` and `student_parents` and defines tenant-only SELECT/INSERT/UPDATE/DELETE policies. This corroborates HIGH-14; effective deployed table grants were not queried.
+- Migration 047 adds security-definer staff-assignment predicates and explicit function grants/revokes for those helpers. It does not provide a complete student-row scope predicate. Its helpers use `SECURITY DEFINER`; every future helper must have fixed `search_path`, safe ownership, least-privilege execute grants and explicit tenant checks.
+- Migration 046 explicitly revokes PUBLIC execute and grants authenticated/service_role execution for selected security-definer identity helpers. Earlier migrations 001, 003 and 014 define security-definer identity helpers; active-profile checks are absent from the reviewed helper bodies (HIGH-15). Function ACLs and ownership across the entire schema still require exhaustive catalog-level review in a disposable schema or source inventory; no live catalog access was performed.
+- Migration 048's `enroll_applicant(UUID, UUID)` is SECURITY DEFINER and explicitly revokes execution from PUBLIC, anon and authenticated, granting it only to service_role. This means caller trust and server-side authorization/tenant validation are critical and must remain in the action/RPC review. The fallback path documented under HIGH-03 remains unsafe.
+- Migration 057 enables RLS on health tables and separates view/manage policy names, but policy role predicates require alignment with canonical health permission grants (MEDIUM-08). Migration 058 similarly defines admin-only document policies. Migration 061 teacher discipline policies remain tenant-wide for non-confidential reads/minor inserts (HIGH-13). Migrations 072/073 add ID-card, incident and access-log RLS policies; runtime DDL in the action module remains inconsistent with migration-only schema governance (HIGH-11).
+- Repository source inventory found no clear evidence in the inspected migration files of broad explicit `GRANT ON TABLE` statements or `ALTER DEFAULT PRIVILEGES` statements. This is **not proof that effective grants are absent**: Supabase/PostgreSQL default ACLs, ownership, role membership, schema privileges and platform-managed grants must be inspected in a disposable PostgreSQL 17 environment. Live grants are intentionally not queried.
+
+### Views, RPCs and privileged boundaries
+- Relevant security-definer RPCs include the initial identity helpers (001/003/014), school creation (004), applicant enrollment (017 and hardened replacement 048), staff-assignment predicates and organization subtree helper (047), and later tenant-integrity/lifecycle triggers. Each requires an explicit caller/execute-grant review and tenant/resource validation; do not treat SECURITY DEFINER as an authorization mechanism by itself.
+- The current migration source review did not establish any dedicated student-directory view that safely replaces the base-table query. Do not assume a view exists or is RLS-safe without inspecting its definition, owner, `security_invoker` behavior, grants and underlying predicates.
+- No live Supabase schema, role membership, grants, default privileges, function ACLs, view definitions or deployed migration state has been inspected. Those are explicitly NOT VERIFIED.
+
+### Remaining Phase 1 exit work
+- Complete export-by-export inventory of direct reads/writes across student, parent, portal, health, attendance, grade/exam, finance, discipline, documents, allocation/transfer, graduation and admissions paths.
+- Resolve each action's actual permission check, tenant/resource predicates, selected fields, session versus privileged client, and whether authorization precedes privileged access.
+- Inspect complete function/view/RPC definitions and grants in repository migrations, including duplicate migration prefixes and migration-runner semantics.
+- Build the compatibility matrix and staged PostgreSQL 17 tests before changing policies. Do not implement blanket tenant-policy replacements.
+
+**Status:** Phase 1 remains PARTIALLY COMPLETE. This addendum is repository-source evidence only; no local execution, live database catalog query, runtime exploit test or browser verification was performed.
