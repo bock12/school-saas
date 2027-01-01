@@ -622,3 +622,39 @@ Replace `SELECT *` with explicit minimal projections. General student read retur
 - Build the compatibility matrix and staged PostgreSQL 17 tests before changing policies. Do not implement blanket tenant-policy replacements.
 
 **Status:** Phase 1 remains PARTIALLY COMPLETE. This addendum is repository-source evidence only; no local execution, live database catalog query, runtime exploit test or browser verification was performed.
+
+
+## Phase 1 exported-action and privileged-query inventory — 2027-01-01
+
+### Student directory and lifecycle actions
+- `getStudents` and `getStudentById` each call `authorizeServerAction('students.records.view')` and constrain privileged queries by tenant ID. However, both use `SELECT *` / `.select('*')`, returning the full student row to every caller with student-read permission, including health and sensitive guardian/contact columns. The service-role fallback preserves the same broad projection. This confirms HIGH-17 and means remediation must update both PostgreSQL-pool and Supabase-admin fallback paths.
+- `addStudent` and `updateStudent` have server-action authorization, but the manual creation flow still has separate student/enrollment writes and does not use the canonical parent junction model (MEDIUM-01/02). Their transactionality and Supabase error handling require targeted review before changes.
+- `deleteStudent` requires `students.records.manage` but explicitly deletes class enrollments and then the student. This remains a destructive history-loss path (HIGH-02); replace the user-facing operation with a non-destructive lifecycle/archive command. Do not invoke the current action on real student records.
+- `toggleStudentActive` updates only `students.is_active`, not `lifecycle_status`, confirming HIGH-04. It should be retired or translated to a validated lifecycle transition.
+- Student directory filtering/pagination is partly implemented in `getStudents` (bounded limit up to 500, tenant-scoped query and count) but the directory page's previously identified unbounded loading/client-side pagination path must be reconciled against all callers. Do not assume this action is the only page access path.
+
+### Parent/family actions
+- Most exported parent workspace actions inspected use shared authorization helpers; however, `authorizeParentsRead` maps family access to generic `students.records.view` or `students.records.manage`, confirming the over-broad domain coupling in HIGH-10. `authorizeParentsManage` also uses student-record manage rather than a family relationship permission.
+- `upsertStudentParentRelationship` and `deleteStudentParentRelationship` do perform an action-level manage check and tenant ownership check for parent/student IDs on upsert. Their direct privileged writes still require the ADR-0007A relationship-capability and lifecycle rules; deletion should preserve history/revocation rather than physically remove the link.
+- `getParent360Extras` is exported from the module-level `'use server'` file and takes caller-supplied tenant, parent, profile and student IDs. It performs privileged pool queries without its own authentication or authorization check. This independently confirms HIGH-06. It must be moved into a non-action server-only module or receive a complete independently enforced auth/scope contract.
+- `getParentPortalWorkspace` authenticates the Supabase user and checks a same-tenant active parent record for parent self-service, but its admin preview path is currently derived from `authorizeParentsRead`, which is generic student-read/manage. This confirms HIGH-10. Admin preview must use dedicated designated admin permissions; the caller-supplied preview parent ID must be validated against that authority.
+- Parent relationship context resolution currently queries linked student IDs only and does not load relationship type, active/revoked/expiry state or parent active status. This confirms HIGH-12; the resolver's output must become typed, server-derived capabilities rather than a flat ID allowlist.
+
+### Student portal session and action paths
+- `resolveStudentSessionContext` reads the profile role and tenant, then allows student or staff-preview sessions without checking `profiles.is_active`. It also selects a full student row using `SELECT *`. This independently confirms HIGH-08 for student portal access and reinforces the need to minimize sensitive projections.
+- Student portal profile update and password-change actions rely on this resolver. Fixing the shared resolver must fail closed for inactive profiles and must not inadvertently break the limited staff-preview workflow.
+- Parent and student portal flows use privileged PostgreSQL queries after identity checks. For every such path, verify active profile/parent status, exact tenant and ownership predicates, and relationship capabilities before any child data is loaded. A successful Auth lookup alone is not the application's full authorization decision.
+
+### Connected module action boundary summary
+- Attendance: exported workspace read and section attendance save actions use `authorizeServerAction`; queries use privileged pool. Review teacher assignment scope and operation-level permission checks against RLS (HIGH-16).
+- Health: exported actions generally use health-specific authorization helpers; overview reads multiple health tables through privileged pool/admin clients. Review all branches for same-tenant student ownership and role/permission parity, including vice-principal read parity (MEDIUM-08). Health data must not flow through generic student actions.
+- Discipline: workspace, student summary, teacher workspace and mutation actions are exported server actions with authorization calls, but several reads use student-read rather than discipline-specific permission, and privileged pool access bypasses RLS (HIGH-13).
+- Documents: overview, create, upload, metadata, status and download actions have explicit authorization calls and use privileged clients. Review storage object path tenant binding, document subject authorization, and access-log integrity; the presence of an action guard alone does not prove row/object-level authorization.
+- Allocations and transfers: exported workspace/mutation actions generally have authorization calls and tenant-scoped privileged SQL. Review assignment/transfer state transitions, dual control and student lifecycle consistency; no conclusion of full safety is made from this source inventory.
+- Graduation: inspected exported actions consistently use permission-specific authorization calls and tenant-scoped privileged SQL. Continue to validate candidate/student relationships, state transitions, concurrency and certificate access; no runtime verification performed.
+
+### New finding
+- **HIGH-18 — Student portal privileged data access is not bound to active profile state.** The portal resolver loads the authenticated user's profile without selecting or checking `is_active`, then uses a privileged pool to load student data and power subsequent actions. A still-valid Auth session for a deactivated profile may therefore retain access. This overlaps HIGH-08 but is recorded separately as the student-portal privileged-query impact; remediate through one shared active-principal resolver and cover portal bundle plus mutation actions with negative tests. Avoid double-counting it as a distinct root cause in final severity totals.
+
+### Phase 1 exit status
+The exported-action inventory is materially advanced but not complete. Remaining work includes exhaustive exported-action coverage for admissions, exam/grade actions, parent communications and documents/storage, portal actions beyond the shared resolver, every relevant permission key/role assignment, and repository-wide SQL function/view/ACL inspection. No live catalog access, browser verification, exploit test or local test execution was performed. **Phase 1 remains PARTIALLY COMPLETE.**
