@@ -414,3 +414,12 @@ Define the minimum public verification payload (prefer valid/invalid/revoked sta
 - `examinations.ts`: 36 exported functions use canonical exam permissions and privileged access. Transcript/report-card/merit/analytics consumers include student data; complete row-scope and projection mapping is still required.
 
 Phase 1 is still PARTIALLY COMPLETE. This extension records source-level entry points and issues; it does not establish runtime exploitability, current live grants, or full review of every query inside each module.
+
+
+## Phase 1 route-guard verification — 2027-01-01
+
+The admin/student/parent layout guards were inspected to verify whether route protection compensates for direct page reads. `src/app/[tenant]/admin/layout.tsx` calls `requireSchoolAdmin`; the student and parent layouts call `requireStudent` and `requireParent`. These route guards all delegate to `requireTenantRole` in `src/lib/auth/guards.ts`.
+
+**Additional HIGH-08 evidence:** `requireTenantRole` selects `profiles.id, full_name, role, tenant_id, requires_password_change` but not `profiles.is_active`, and does not reject inactive profiles. Therefore the route layouts themselves do not enforce active-profile status. `resolveStudentSessionContext` similarly omits `is_active`; `getPortalGraduationStatus` and `getPortalConductRecords` authenticate the Supabase user and bind rows by profile/parent relationship but do not check profile active status. This is a shared route and portal authorization gap, not merely a student portal helper issue.
+
+**Correction to earlier wording:** the Admin Student Directory and Student Detail pages are protected by the admin layout's `requireSchoolAdmin` route guard. They are not unguarded routes. However, the guard's inactive-profile omission remains, and the pages still issue direct session-client queries/projections rather than the planned guarded, minimal server read path. RLS remains independently necessary because direct PostgREST access is not limited to those UI routes.
