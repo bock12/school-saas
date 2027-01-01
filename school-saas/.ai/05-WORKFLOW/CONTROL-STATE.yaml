@@ -175,3 +175,8 @@ protocol:
 # TASK-0009 authorized under MSG-0026 / Issue #52: fix silent skip of the broad TASK-0006 RLS suite by aligning DATABASE_URL vs TASK_0007_TEST_DATABASE_URL and preparing a clean disposable PostgreSQL 17 CI database. No live DB access/migration/deployment.
 
 # Updated 2026-12-31: TASK-0010 authorized by owner, GitHub Issue #55, specification TASK-0010.md, authorization MSG-0027. Phase 0 read-only discovery first. No live Supabase, deployment, destructive action, or merge authorized.
+
+# TASK-0010 supervisory state update (2027-01-01): ADR-0007 hybrid student RLS design approved by owner.
+# ADR-0007A Parent Relationship Capabilities and Connected Student Data Boundaries is PROPOSED; owner approval pending before implementing its new relationship/connected-data permission boundaries.
+# Phase 1 read-only inventory is PARTIALLY COMPLETE. Audit evidence HIGH-01..HIGH-17 and MEDIUM-01..MEDIUM-08 is in .ai/05-WORKFLOW/TASK-0010-INITIAL-AUDIT.md.
+# No application code, migration, live Supabase resource, or deployment changed under TASK-0010. Continue read-only inventory before implementation planning.
