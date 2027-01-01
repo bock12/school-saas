@@ -5,12 +5,15 @@ import http from 'node:http';
 import path from 'node:path';
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  createRefreshAwareFetch,
   isInvalidRefreshTokenError,
   isSupabaseAuthCookieName,
 } from '@/lib/supabase/cookie-options';
 import { copyResponseCookies, updateSession } from '@/lib/supabase/middleware';
 
-const ROOT = process.cwd();
+const ROOT = fs.existsSync(path.join(process.cwd(), 'src/proxy.ts'))
+  ? process.cwd()
+  : path.join(process.cwd(), 'school-saas');
 const read = (relPath: string) => fs.readFileSync(path.join(ROOT, relPath), 'utf8');
 
 function encodeBase64UrlSession(payload: Record<string, unknown>): string {
@@ -19,11 +22,14 @@ function encodeBase64UrlSession(payload: Record<string, unknown>): string {
 }
 
 describe('Auth Refresh Token Recovery & Stale Cookie Cleanup', () => {
-  test('isSupabaseAuthCookieName matches session cookies and spares PKCE verifiers', () => {
+  test('isSupabaseAuthCookieName matches session cookies (including hyphenated refs) and spares PKCE verifiers', () => {
     assert.equal(isSupabaseAuthCookieName('sb-abc123-auth-token'), true);
     assert.equal(isSupabaseAuthCookieName('sb-abc123-auth-token.0'), true);
     assert.equal(isSupabaseAuthCookieName('sb-abc123-auth-token.12'), true);
+    assert.equal(isSupabaseAuthCookieName('sb-my-proj-ref-auth-token'), true);
+    assert.equal(isSupabaseAuthCookieName('sb-my-proj-ref-auth-token.1'), true);
     assert.equal(isSupabaseAuthCookieName('sb-abc123-auth-token-code-verifier'), false);
+    assert.equal(isSupabaseAuthCookieName('sb-abc123-auth-token-user'), false);
     assert.equal(isSupabaseAuthCookieName('schoolsaas-theme'), false);
     assert.equal(isSupabaseAuthCookieName('session_id'), false);
   });
@@ -40,8 +46,8 @@ describe('Auth Refresh Token Recovery & Stale Cookie Cleanup', () => {
     );
     assert.equal(
       isInvalidRefreshTokenError({
-        code: 'refresh_token_already_used',
-        message: 'Already used',
+        error_code: 'refresh_token_already_used',
+        msg: 'Already used',
       }),
       true
     );
@@ -49,12 +55,20 @@ describe('Auth Refresh Token Recovery & Stale Cookie Cleanup', () => {
       isInvalidRefreshTokenError(new Error('Invalid Refresh Token: Refresh Token Not Found')),
       true
     );
+    assert.equal(
+      isInvalidRefreshTokenError(
+        new Error('Wrapper error', {
+          cause: { code: 'refresh_token_not_found' },
+        })
+      ),
+      true
+    );
     assert.equal(isInvalidRefreshTokenError({ code: 'invalid_credentials', message: 'Bad login' }), false);
     assert.equal(isInvalidRefreshTokenError(null), false);
     assert.equal(isInvalidRefreshTokenError('refresh_token_not_found'), false);
   });
 
-  test('copyResponseCookies preserves deletion attributes across rewrites and redirects', () => {
+  test('copyResponseCookies preserves deletion attributes and extra Set-Cookie cleanup headers', () => {
     const source = NextResponse.next();
     source.cookies.set('sb-testref-auth-token', '', {
       path: '/',
@@ -65,6 +79,10 @@ describe('Auth Refresh Token Recovery & Stale Cookie Cleanup', () => {
       partitioned: true,
       httpOnly: false,
     });
+    source.headers.append(
+      'set-cookie',
+      'sb-testref-auth-token=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; Secure; SameSite=None'
+    );
 
     const redirectTarget = copyResponseCookies(
       source,
@@ -78,6 +96,14 @@ describe('Auth Refresh Token Recovery & Stale Cookie Cleanup', () => {
     assert.equal(redirectCookie.secure, true);
     assert.equal(redirectCookie.partitioned, true);
 
+    const setCookieHeaders = redirectTarget.headers.getSetCookie();
+    assert.equal(setCookieHeaders.some((h) => h.includes('Partitioned')), true);
+    assert.equal(
+      setCookieHeaders.some((h) => h.includes('Max-Age=0') && !h.includes('Partitioned')),
+      true,
+      'redirect response must also emit unpartitioned deletion header'
+    );
+
     const rewriteTarget = copyResponseCookies(
       source,
       NextResponse.rewrite(new URL('https://greenwood.example.com/greenwood/dashboard'))
@@ -88,9 +114,12 @@ describe('Auth Refresh Token Recovery & Stale Cookie Cleanup', () => {
     assert.equal(rewriteCookie.partitioned, true);
   });
 
-  test('updateSession purges dead refresh token cookies from request and response on AuthApiError', async () => {
+  test('updateSession purges dead refresh token cookies (partitioned + unpartitioned) without logging AuthApiError', async () => {
     const server = http.createServer((req, res) => {
-      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.writeHead(400, {
+        'Content-Type': 'application/json',
+        'X-Supabase-Api-Version': '2024-01-01',
+      });
       res.end(
         JSON.stringify({
           code: 'refresh_token_not_found',
@@ -109,6 +138,22 @@ describe('Auth Refresh Token Recovery & Stale Cookie Cleanup', () => {
     process.env.NEXT_PUBLIC_SUPABASE_URL = mockUrl;
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'test-anon-key';
 
+    const loggedAuthApiErrors: unknown[] = [];
+    const origWarn = console.warn;
+    const origError = console.error;
+    console.warn = (...args: unknown[]) => {
+      if (args.some((a) => isInvalidRefreshTokenError(a))) {
+        loggedAuthApiErrors.push(args);
+      }
+      origWarn(...args);
+    };
+    console.error = (...args: unknown[]) => {
+      if (args.some((a) => isInvalidRefreshTokenError(a))) {
+        loggedAuthApiErrors.push(args);
+      }
+      origError(...args);
+    };
+
     try {
       const expiredSessionCookie = encodeBase64UrlSession({
         access_token: 'expired.jwt.token',
@@ -126,8 +171,14 @@ describe('Auth Refresh Token Recovery & Stale Cookie Cleanup', () => {
       });
 
       const { supabaseResponse, user } = await updateSession(request);
+      await new Promise((resolve) => setTimeout(resolve, 25));
 
       assert.equal(user, null, 'invalid refresh token must fail closed to user: null');
+      assert.equal(
+        loggedAuthApiErrors.length,
+        0,
+        'updateSession must suppress background GoTrue AuthApiError console noise'
+      );
       assert.equal(
         request.cookies.get('sb-127-auth-token'),
         undefined,
@@ -146,10 +197,124 @@ describe('Auth Refresh Token Recovery & Stale Cookie Cleanup', () => {
       assert.equal(clearedResponseCookie.sameSite, 'none');
       assert.equal(clearedResponseCookie.secure, true);
       assert.equal(clearedResponseCookie.partitioned, true);
+
+      const setCookieHeaders = supabaseResponse.headers.getSetCookie();
+      assert.equal(
+        setCookieHeaders.some((h) => h.includes('sb-127-auth-token=') && !h.includes('Partitioned')),
+        true,
+        'HTTPS responses must also clear legacy unpartitioned auth cookies'
+      );
+    } finally {
+      console.warn = origWarn;
+      console.error = origError;
+      delete (console as unknown as Record<symbol, unknown>)[
+        Symbol.for('schoolSaas.suppressedInvalidRefreshTokenLogs')
+      ];
+      process.env.NEXT_PUBLIC_SUPABASE_URL = prevUrl;
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = prevKey;
+      server.closeAllConnections?.();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  test('updateSession purges cookies and fails closed even inside the proactive 90s expiry window', async () => {
+    const server = http.createServer((req, res) => {
+      if (req.url?.includes('/token?grant_type=refresh_token')) {
+        res.writeHead(400, {
+          'Content-Type': 'application/json',
+          'X-Supabase-Api-Version': '2024-01-01',
+        });
+        res.end(
+          JSON.stringify({
+            code: 'refresh_token_not_found',
+            message: 'Invalid Refresh Token: Refresh Token Not Found',
+          })
+        );
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ id: 'should-not-trust-user' }));
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    const mockUrl = `http://127.0.0.1:${address.port}`;
+
+    const prevUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const prevKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    process.env.NEXT_PUBLIC_SUPABASE_URL = mockUrl;
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'test-anon-key';
+
+    try {
+      const proactiveWindowCookie = encodeBase64UrlSession({
+        access_token: 'expiring-soon.jwt.token',
+        refresh_token: 'dead-refresh-token',
+        expires_at: Math.floor(Date.now() / 1000) + 30,
+        expires_in: 3600,
+        token_type: 'bearer',
+      });
+
+      const request = new NextRequest('https://app.example.com/greenwood/admin', {
+        headers: {
+          'x-forwarded-proto': 'https',
+          cookie: `sb-127-auth-token=${proactiveWindowCookie}`,
+        },
+      });
+
+      const { supabaseResponse, user } = await updateSession(request);
+      assert.equal(user, null, 'proactive refresh rejection must fail closed to user: null');
+      assert.equal(request.cookies.get('sb-127-auth-token'), undefined);
+      assert.equal(supabaseResponse.cookies.get('sb-127-auth-token')?.maxAge, 0);
     } finally {
       process.env.NEXT_PUBLIC_SUPABASE_URL = prevUrl;
       process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = prevKey;
+      server.closeAllConnections?.();
       await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  test('createRefreshAwareFetch triggers cleanup only for invalid refresh token responses', async () => {
+    let cleanupCount = 0;
+    const wrappedFetch = createRefreshAwareFetch(
+      async (input) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url.includes('grant_type=refresh_token')) {
+          return new Response(
+            JSON.stringify({
+              code: 'refresh_token_not_found',
+              message: 'Invalid Refresh Token: Refresh Token Not Found',
+            }),
+            { status: 400, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      },
+      () => {
+        cleanupCount += 1;
+      }
+    );
+
+    await wrappedFetch('https://example.supabase.co/rest/v1/profiles');
+    assert.equal(cleanupCount, 0);
+
+    await wrappedFetch('https://example.supabase.co/auth/v1/token?grant_type=refresh_token', {
+      method: 'POST',
+    });
+    assert.equal(cleanupCount, 1);
+  });
+
+  test('server.ts and client.ts wrap getUser, getSession, and refreshSession to fail closed cleanly', () => {
+    const serverSrc = read('src/lib/supabase/server.ts');
+    const clientSrc = read('src/lib/supabase/client.ts');
+
+    for (const src of [serverSrc, clientSrc]) {
+      assert.match(src, /createRefreshAwareFetch/);
+      assert.match(src, /suppressInvalidRefreshTokenConsoleNoise/);
+      assert.match(src, /client\.auth\.getUser\s*=/);
+      assert.match(src, /client\.auth\.getSession\s*=/);
+      assert.match(src, /client\.auth\.refreshSession\s*=/);
+      assert.match(src, /error:\s*null/);
     }
   });
 

@@ -125,7 +125,7 @@ export function getSupabaseCookieOptions(isSecure: boolean): CookieOptions {
   };
 }
 
-const SUPABASE_AUTH_COOKIE_PATTERN = /^sb-[^-]+-auth-token(?:\.\d+)?$/;
+const SUPABASE_AUTH_COOKIE_PATTERN = /^sb-.+-auth-token(?:\.\d+)?$/;
 
 /**
  * Matches Supabase session cookies (both unchunked `sb-<ref>-auth-token` and
@@ -146,14 +146,156 @@ export function isInvalidRefreshTokenError(error: unknown): boolean {
     return false;
   }
 
-  const candidate = error as { code?: unknown; message?: unknown };
-  const code = typeof candidate.code === 'string' ? candidate.code.toLowerCase() : '';
+  const candidate = error as {
+    code?: unknown;
+    error_code?: unknown;
+    message?: unknown;
+    msg?: unknown;
+    cause?: unknown;
+  };
+  const rawCode =
+    typeof candidate.code === 'string'
+      ? candidate.code
+      : typeof candidate.error_code === 'string'
+        ? candidate.error_code
+        : '';
+  const code = rawCode.toLowerCase();
   if (code === 'refresh_token_not_found' || code === 'refresh_token_already_used') {
     return true;
   }
 
-  const message = typeof candidate.message === 'string' ? candidate.message : '';
-  return /invalid refresh token|refresh token not found/i.test(message);
+  const message =
+    typeof candidate.message === 'string'
+      ? candidate.message
+      : typeof candidate.msg === 'string'
+        ? candidate.msg
+        : '';
+  if (/invalid refresh token|refresh token not found/i.test(message)) {
+    return true;
+  }
+
+  if (candidate.cause && candidate.cause !== error) {
+    return isInvalidRefreshTokenError(candidate.cause);
+  }
+
+  return false;
+}
+
+function isInvalidRefreshTokenAuthError(arg: unknown): boolean {
+  if (!arg || typeof arg !== 'object') {
+    return false;
+  }
+  return (
+    (arg as { __isAuthError?: unknown }).__isAuthError === true &&
+    isInvalidRefreshTokenError(arg)
+  );
+}
+
+const SUPPRESSED_CONSOLE_SYMBOL = Symbol.for(
+  'schoolSaas.suppressedInvalidRefreshTokenLogs'
+);
+
+/**
+ * Prevents `@supabase/auth-js` background listeners (`_emitInitialSession`,
+ * `_recoverAndRefresh`, `_autoRefreshTokenTick`) from emitting raw
+ * `AuthApiError` warnings/errors to stderr or browser console when recovering
+ * from a stale refresh token cookie.
+ */
+export function suppressInvalidRefreshTokenConsoleNoise(): void {
+  const target = console as unknown as Record<symbol, unknown>;
+  if (target[SUPPRESSED_CONSOLE_SYMBOL]) {
+    return;
+  }
+  target[SUPPRESSED_CONSOLE_SYMBOL] = true;
+
+  const originalWarn = console.warn.bind(console);
+  const originalError = console.error.bind(console);
+
+  console.warn = (...args: unknown[]) => {
+    if (args.some((arg) => isInvalidRefreshTokenAuthError(arg))) {
+      return;
+    }
+    originalWarn(...args);
+  };
+
+  console.error = (...args: unknown[]) => {
+    if (args.some((arg) => isInvalidRefreshTokenAuthError(arg))) {
+      return;
+    }
+    originalError(...args);
+  };
+}
+
+/**
+ * Builds an unpartitioned expired `Set-Cookie` header for HTTPS contexts so
+ * browsers delete legacy non-partitioned cookies alongside CHIPS `Partitioned`
+ * deletions.
+ */
+export function buildUnpartitionedExpiredSetCookieHeader(name: string): string {
+  return `${encodeURIComponent(name)}=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; Secure; SameSite=None`;
+}
+
+function getRequestUrlString(input: RequestInfo | URL): string {
+  if (typeof input === 'string') return input;
+  if (input instanceof URL) return input.toString();
+  return input.url;
+}
+
+export function isTokenRefreshRequest(input: RequestInfo | URL): boolean {
+  try {
+    const parsed = new URL(getRequestUrlString(input), 'http://localhost');
+    return (
+      parsed.pathname.endsWith('/token') &&
+      parsed.searchParams.get('grant_type') === 'refresh_token'
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function isInvalidRefreshTokenResponse(response: Response): Promise<boolean> {
+  if (response.ok) {
+    return false;
+  }
+  try {
+    const text = await response.clone().text();
+    if (!text) return false;
+    try {
+      const parsed = JSON.parse(text) as unknown;
+      if (isInvalidRefreshTokenError(parsed)) {
+        return true;
+      }
+    } catch {
+      // Fallback to text pattern matching below
+    }
+    return /invalid refresh token|refresh token not found|refresh_token_not_found|refresh_token_already_used/i.test(
+      text
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Wraps `fetch` so invalid/missing refresh token responses from GoTrue
+ * `/token?grant_type=refresh_token` immediately purge stale session cookies,
+ * including during proactive refresh windows where GoTrue would otherwise
+ * keep an expiring token in storage.
+ */
+export function createRefreshAwareFetch(
+  baseFetch: typeof fetch | undefined,
+  onInvalidRefreshToken: () => void
+): typeof fetch {
+  const effectiveFetch = baseFetch ?? globalThis.fetch;
+  return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const response = await effectiveFetch(input, init);
+    if (isTokenRefreshRequest(input) && !response.ok) {
+      if (await isInvalidRefreshTokenResponse(response)) {
+        onInvalidRefreshToken();
+      }
+    }
+    return response;
+  };
 }
 
 /**

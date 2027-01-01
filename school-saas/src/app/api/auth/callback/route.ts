@@ -1,6 +1,10 @@
 import { createServerClient, type CookieOptions } from '@supabase/ssr';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { getSupabaseCookieOptions, isSecureRequest } from '@/lib/supabase/cookie-options';
+import {
+  getSupabaseCookieOptions,
+  isSecureRequest,
+  suppressInvalidRefreshTokenConsoleNoise,
+} from '@/lib/supabase/cookie-options';
 import { validateAndSyncInvitedProfile } from '@/lib/auth/callback-sync';
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
@@ -12,6 +16,7 @@ import {
 } from '@/lib/tenant-url';
 
 export async function GET(request: Request) {
+  suppressInvalidRefreshTokenConsoleNoise();
   const { searchParams } = new URL(request.url);
   const redirectOrigin = resolveSafeRedirectOrigin(request);
   const code = searchParams.get('code');

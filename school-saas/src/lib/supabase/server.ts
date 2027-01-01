@@ -1,13 +1,17 @@
 import { createServerClient } from '@supabase/ssr';
 import { cookies, headers } from 'next/headers';
 import {
+  createRefreshAwareFetch,
   getSupabaseCookieOptions,
   isInvalidRefreshTokenError,
   isSecureHeaderContext,
   isSupabaseAuthCookieName,
+  suppressInvalidRefreshTokenConsoleNoise,
 } from './cookie-options';
 
 export async function createClient() {
+  suppressInvalidRefreshTokenConsoleNoise();
+
   const cookieStore = await cookies();
   let isSecure = false;
   try {
@@ -19,8 +23,10 @@ export async function createClient() {
   const cookieOptions = getSupabaseCookieOptions(isSecure);
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co';
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder-anon-key';
+  let purgedAuthCookies = false;
 
   const clearStaleAuthCookies = () => {
+    purgedAuthCookies = true;
     try {
       cookieStore.getAll().forEach(({ name }) => {
         if (isSupabaseAuthCookieName(name)) {
@@ -41,9 +47,15 @@ export async function createClient() {
     anonKey,
     {
       cookieOptions,
+      global: {
+        fetch: createRefreshAwareFetch(globalThis.fetch, clearStaleAuthCookies),
+      },
       cookies: {
         getAll() {
-          return cookieStore.getAll();
+          const all = cookieStore.getAll();
+          return purgedAuthCookies
+            ? all.filter(({ name }) => !isSupabaseAuthCookieName(name))
+            : all;
         },
         setAll(cookiesToSet) {
           try {
@@ -69,19 +81,66 @@ export async function createClient() {
   client.auth.getUser = (async (jwt?: string) => {
     try {
       const result = await originalGetUser(jwt);
-      if (result.error && isInvalidRefreshTokenError(result.error)) {
+      if (
+        (!jwt && purgedAuthCookies) ||
+        (result.error && isInvalidRefreshTokenError(result.error))
+      ) {
         clearStaleAuthCookies();
-        return { data: { user: null }, error: result.error };
+        return { data: { user: null }, error: null };
       }
       return result;
     } catch (err) {
-      if (isInvalidRefreshTokenError(err)) {
+      if (purgedAuthCookies || isInvalidRefreshTokenError(err)) {
         clearStaleAuthCookies();
-        return { data: { user: null }, error: err as any };
+        return { data: { user: null }, error: null };
       }
       throw err;
     }
   }) as typeof client.auth.getUser;
+
+  const originalGetSession = client.auth.getSession.bind(client.auth);
+  client.auth.getSession = (async () => {
+    try {
+      const result = await originalGetSession();
+      if (
+        purgedAuthCookies ||
+        (result.error && isInvalidRefreshTokenError(result.error))
+      ) {
+        clearStaleAuthCookies();
+        return { data: { session: null }, error: null };
+      }
+      return result;
+    } catch (err) {
+      if (purgedAuthCookies || isInvalidRefreshTokenError(err)) {
+        clearStaleAuthCookies();
+        return { data: { session: null }, error: null };
+      }
+      throw err;
+    }
+  }) as typeof client.auth.getSession;
+
+  const originalRefreshSession = client.auth.refreshSession.bind(client.auth);
+  client.auth.refreshSession = (async (
+    currentSession?: Parameters<typeof originalRefreshSession>[0]
+  ) => {
+    try {
+      const result = await originalRefreshSession(currentSession);
+      if (
+        purgedAuthCookies ||
+        (result.error && isInvalidRefreshTokenError(result.error))
+      ) {
+        clearStaleAuthCookies();
+        return { data: { user: null, session: null }, error: null };
+      }
+      return result;
+    } catch (err) {
+      if (purgedAuthCookies || isInvalidRefreshTokenError(err)) {
+        clearStaleAuthCookies();
+        return { data: { user: null, session: null }, error: null };
+      }
+      throw err;
+    }
+  }) as typeof client.auth.refreshSession;
 
   return client;
 }

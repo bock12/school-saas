@@ -1,16 +1,20 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
 import {
+  buildUnpartitionedExpiredSetCookieHeader,
+  createRefreshAwareFetch,
   getSupabaseCookieOptions,
   isInvalidRefreshTokenError,
   isSecureRequest,
   isSupabaseAuthCookieName,
+  suppressInvalidRefreshTokenConsoleNoise,
 } from './cookie-options';
 
 /**
  * Copies all cookies (including deletion attributes like Max-Age=0, Expires,
- * SameSite, Secure, and Partitioned) from a source response to a rewritten or
- * redirected target response.
+ * SameSite, Secure, and Partitioned, plus any unpartitioned Set-Cookie
+ * cleanup headers) from a source response to a rewritten or redirected target
+ * response.
  */
 export function copyResponseCookies(
   source: NextResponse,
@@ -19,10 +23,27 @@ export function copyResponseCookies(
   source.cookies.getAll().forEach((cookie) => {
     target.cookies.set(cookie);
   });
+  const sourceSetCookies =
+    typeof source.headers.getSetCookie === 'function'
+      ? source.headers.getSetCookie()
+      : [];
+  const targetSetCookies = new Set(
+    typeof target.headers.getSetCookie === 'function'
+      ? target.headers.getSetCookie()
+      : []
+  );
+  for (const header of sourceSetCookies) {
+    if (!targetSetCookies.has(header)) {
+      target.headers.append('set-cookie', header);
+      targetSetCookies.add(header);
+    }
+  }
   return target;
 }
 
 export async function updateSession(request: NextRequest) {
+  suppressInvalidRefreshTokenConsoleNoise();
+
   let supabaseResponse = NextResponse.next({
     request,
   });
@@ -35,8 +56,14 @@ export async function updateSession(request: NextRequest) {
   }
 
   const cookieOptions = getSupabaseCookieOptions(isSecureRequest(request));
+  let purgedAuthCookies = false;
 
   const purgeStaleAuthCookies = () => {
+    if (purgedAuthCookies) {
+      return;
+    }
+    purgedAuthCookies = true;
+
     const authCookieNames = new Set<string>();
     request.cookies.getAll().forEach(({ name }) => {
       if (isSupabaseAuthCookieName(name)) authCookieNames.add(name);
@@ -70,6 +97,12 @@ export async function updateSession(request: NextRequest) {
         maxAge: 0,
         expires: new Date(0),
       });
+      if (cookieOptions.partitioned) {
+        supabaseResponse.headers.append(
+          'set-cookie',
+          buildUnpartitionedExpiredSetCookieHeader(name)
+        );
+      }
     });
   };
 
@@ -78,9 +111,15 @@ export async function updateSession(request: NextRequest) {
     anonKey,
     {
       cookieOptions,
+      global: {
+        fetch: createRefreshAwareFetch(globalThis.fetch, purgeStaleAuthCookies),
+      },
       cookies: {
         getAll() {
-          return request.cookies.getAll();
+          const all = request.cookies.getAll();
+          return purgedAuthCookies
+            ? all.filter(({ name }) => !isSupabaseAuthCookieName(name))
+            : all;
         },
         setAll(cookiesToSet) {
           const previousResponseCookies = supabaseResponse.cookies.getAll();
@@ -111,6 +150,12 @@ export async function updateSession(request: NextRequest) {
               ...cookieOptions,
               ...(isClearing ? { maxAge: 0, expires: new Date(0) } : {}),
             });
+            if (isClearing && cookieOptions.partitioned && isSupabaseAuthCookieName(name)) {
+              supabaseResponse.headers.append(
+                'set-cookie',
+                buildUnpartitionedExpiredSetCookieHeader(name)
+              );
+            }
           });
         },
       },
@@ -125,6 +170,11 @@ export async function updateSession(request: NextRequest) {
       error,
     } = await supabase.auth.getUser();
 
+    if (purgedAuthCookies) {
+      purgeStaleAuthCookies();
+      return { supabaseResponse, user: null };
+    }
+
     if (error) {
       if (isInvalidRefreshTokenError(error)) {
         purgeStaleAuthCookies();
@@ -134,7 +184,7 @@ export async function updateSession(request: NextRequest) {
 
     return { supabaseResponse, user };
   } catch (error) {
-    if (isInvalidRefreshTokenError(error)) {
+    if (purgedAuthCookies || isInvalidRefreshTokenError(error)) {
       purgeStaleAuthCookies();
     } else {
       console.warn(
