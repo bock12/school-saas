@@ -569,3 +569,8 @@ An authenticated student or parent can query attendance, grades, invoices and pa
 
 **Required direction**  
 Extend the scope-aware boundary beyond `students`/ `class_enrollments`: self/verified-parent relationship predicates for attendance, grades and fee records; assignment-aware teacher reads/writes for attendance/grades; finance-specific permission checks for invoices/payments; separate INSERT/UPDATE/DELETE semantics and no teacher tenant-wide mutation. Preserve parent/student portal features through explicit self/relationship-scoped views/RPCs or guarded server reads. Add PG17 authenticated role/operation tests for each table and each tenant.
+
+
+## ADR-0007A scope update — 2027-01-01
+
+ADR-0007A has been expanded and retitled **Parent Relationship Capabilities and Connected Student Data Boundaries**. Its proposal now includes the related attendance, grades, fee invoices/payments, discipline/welfare, health and ID-card/security row scopes discovered in HIGH-07, HIGH-10, HIGH-12 through HIGH-16. It remains PROPOSED and awaits owner approval. This avoids creating separate overlapping ADRs for each linked table family while keeping the approved ADR-0007 hybrid student RLS decision intact.
